@@ -32,8 +32,7 @@ fn check_entrypoints(root: &mut NodeCompound, diagnostic_bag: &mut DiagnosticBag
             match entry.bytecode() {
                 ApicaEntrypointBytecode::Init => entry_init = if entry_init == 0 { 1 } else { 2 },
                 ApicaEntrypointBytecode::Update => entry_update = if entry_update == 0 { 1 } else { 2 },
-                ApicaEntrypointBytecode::Quit => entry_quit = if entry_quit == 0 { 1 } else { 2 },
-                _ => {},
+                ApicaEntrypointBytecode::Quit => entry_quit = if entry_quit == 0 { 1 } else { 2 }
             }
         }
     }
