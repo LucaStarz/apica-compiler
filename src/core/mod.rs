@@ -6,3 +6,4 @@ pub mod emitter;
 pub mod analyzer;
 pub mod id_gen;
 pub mod optimizer;
+pub mod lsp;

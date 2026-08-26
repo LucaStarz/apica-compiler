@@ -1,11 +1,10 @@
-use std::default::Default;
 use std::fs;
 use std::io::Write;
-use lsp_server::{Connection, Message, Notification, Request, Response, ResponseError};
-use lsp_types::{ServerCapabilities, TextDocumentSyncCapability, TextDocumentSyncKind, Uri};
+use lsp_server::Connection;
 use crate::core::analyzer::analyze_node_tree;
 use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
+use crate::core::lsp::{lsp_initialize, lsp_mainloop};
 use crate::core::optimizer::Optimizer;
 use crate::core::parser::Parser;
 use crate::nodes::node::NodeTrait;
@@ -139,112 +138,4 @@ pub fn lsp_entrypoint() {
 
     lsp_mainloop(connection);
     io_threads.join().unwrap_or(());
-}
-
-fn lsp_initialize() -> ServerCapabilities {
-    ServerCapabilities {
-        text_document_sync: Some(
-            TextDocumentSyncCapability::Kind(
-                TextDocumentSyncKind::FULL
-            )
-        ),
-        ..ServerCapabilities::default()
-    }
-}
-
-fn lsp_mainloop(connection: Connection) {
-    for message in &connection.receiver {
-        match message {
-            Message::Request(request) => lsp_request(&connection, request),
-            Message::Notification(notification) => lsp_notification(&connection, notification),
-            Message::Response(_) => {},
-        }
-    }
-}
-
-fn lsp_notification(connection: &Connection, notification: Notification) {
-    match notification.method.as_str() {
-        "textDocument/didOpen" => {
-            eprintln!("[apic-lsp]: handling `didOpen`");
-            let params: lsp_types::DidOpenTextDocumentParams = match serde_json::from_value(notification.params) {
-                Ok(params) => params,
-                Err(_) => {
-                    eprintln!("[apic-lsp]: Failed to deserialize `didOpen` parameters");
-                    return;
-                },
-            };
-
-            let uri = params.text_document.uri;
-            let text = params.text_document.text;
-            lsp_analyze_code(connection, text, uri);
-        },
-
-        "textDocument/didSave" => {
-            eprintln!("[apic-lsp]: handling `didSave`");
-            let params: lsp_types::DidSaveTextDocumentParams = match serde_json::from_value(notification.params) {
-                Ok(params) => params,
-                Err(_) => {
-                    eprintln!("[apic-lsp]: Failed to deserialize `didSave` parameters");
-                    return;
-                },
-            };
-
-            if let Some(text) = params.text {
-                let uri = params.text_document.uri;
-                lsp_analyze_code(connection, text, uri);
-            }
-        },
-
-        "exit" => std::process::exit(0),
-        _ => {}
-    }
-}
-
-fn lsp_request(connection: &Connection, request: Request) {
-    match request.method.as_str() {
-        _ => {
-            let response = Response {
-                id: request.id,
-                response_result: Err(ResponseError {
-                    code: -32601,
-                    message: format!("Unknown method: {}", request.method),
-                    data: None
-                })
-            };
-
-            connection.sender.send(Message::Response(response)).unwrap_or(());
-        }
-    }
-}
-
-fn lsp_analyze_code(connection: &Connection, text: String, uri: Uri) {
-    // File context
-    let mut context = CompilerContext::new();
-    context.push_source(text);
-
-    // Parse the file's code
-    let mut root = {
-        let mut parser = Parser::new(&mut context);
-        parser.parse()
-    };
-
-    // Optimize the node tree
-    {
-        let mut optimizer = Optimizer::new(&mut context);
-        root.optimize(&mut optimizer, Position::new());
-    }
-
-    // Analyze the node tree
-    {
-        analyze_node_tree(&mut root, &mut context);
-    }
-
-    // Check bytecode generation
-    {
-        let mut emitter = Emitter::mock(&mut context);
-        root.emit_root(&mut emitter);
-    }
-
-    // Send diagnostics
-    context.diagnostic_bag.lsp_flush(&context.source, uri, connection);
 }
