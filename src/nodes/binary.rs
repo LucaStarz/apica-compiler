@@ -15,11 +15,12 @@ pub struct NodeBinaryOperation {
     operator: TokenKind,
     left: Box<Node>,
     right: Option<Box<Node>>,
+    id: u64,
 }
 
 impl NodeBinaryOperation {
     pub fn new(operator: TokenKind, left: Box<Node>, right: Option<Box<Node>>) -> NodeBinaryOperation {
-        NodeBinaryOperation { operator, left, right }
+        NodeBinaryOperation { operator, left, right, id: 0 }
     }
 
     fn optimize_operation(&mut self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
@@ -64,21 +65,6 @@ impl NodeBinaryOperation {
             no_optimization
         }
     }
-
-    fn check_correct_var_const_access(&self, opt_modifier: OptimizedResultModifier, optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
-        if opt_modifier.contains(OptimizedResultModifier::VAR_CONST_ACCESS) {
-            optimizer.diagnostic_bag().add(Diagnostic::with_position(
-                DiagnosticKind::Error,
-                errors::OPM_ERROR_UNARY_OPERATOR_EXPECTED_VAR_CONST.into(),
-                position,
-            ));
-        }
-
-        OptimizedResult::new(
-            OptimizedResultModifier::NONE,
-            None
-        )
-    }
 }
 
 impl NodeTrait for NodeBinaryOperation {
@@ -96,10 +82,19 @@ impl NodeTrait for NodeBinaryOperation {
 
     fn emit(&self, emitter: &mut Emitter, position: &Position) {
         match self.operator {
+            TokenKind::PlusPlus => {
+                emitter.write_u64(ApicaBytecode::Increment as u64);
+                emitter.write_u64(self.id);
+                return;
+            },
+            TokenKind::MinusMinus => {
+                emitter.write_u64(ApicaBytecode::Decrement as u64);
+                emitter.write_u64(self.id);
+                return;
+            }
+            
             TokenKind::Plus => emitter.write_u64(ApicaBytecode::Add as u64),
-            TokenKind::PlusPlus => emitter.write_u64(ApicaBytecode::Increment as u64),
             TokenKind::Minus => emitter.write_u64(ApicaBytecode::Subtract as u64),
-            TokenKind::MinusMinus => emitter.write_u64(ApicaBytecode::Decrement as u64),
 
             TokenKind::Star => emitter.write_u64(ApicaBytecode::Multiply as u64),
 
@@ -137,6 +132,8 @@ impl NodeTrait for NodeBinaryOperation {
 
     fn optimize(&mut self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
         let optimized_left = self.left.optimize(optimizer, Position::copy(self.left.position()));
+        let mut id: Option<u64> = None;
+        
         if optimized_left.modifier.contains(OptimizedResultModifier::ALWAYS_NULL) {
             optimizer.diagnostic_bag().add(Diagnostic::with_position(
                 DiagnosticKind::Error,
@@ -145,6 +142,12 @@ impl NodeTrait for NodeBinaryOperation {
             ));
         } else if optimized_left.modifier.contains(OptimizedResultModifier::OPTIMIZED) {
             self.left = Box::new(optimized_left.optimized.unwrap());
+        } else if optimized_left.modifier.contains(OptimizedResultModifier::VAR_CONST_ACCESS) {
+            if let NodeContent::Literal(literal) = optimized_left.optimized.unwrap().content()
+                && let Value::U64(value) = literal.value() && let Some(id_val) = value.value() {
+                id = Some(id_val);
+                self.id = id_val;
+            }
         }
 
         if let Some(right) = &mut self.right {
@@ -161,8 +164,18 @@ impl NodeTrait for NodeBinaryOperation {
         }
 
         match self.operator {
-            TokenKind::PlusPlus | TokenKind::MinusMinus
-                => self.check_correct_var_const_access(optimized_left.modifier, optimizer, position),
+            TokenKind::PlusPlus | TokenKind::MinusMinus => {
+                let result = optimized_left.modifier.check_var_const_access(optimizer, Position::copy(&position));
+                if id.is_none() {
+                    optimizer.diagnostic_bag().add(Diagnostic::with_position(
+                        DiagnosticKind::Error,
+                        errors::OPM_ERROR_OPERATOR_EXPECTED_VAR_CONST.into(),
+                        position,
+                    ));
+                }
+                
+                result
+            },
 
             _ => self.optimize_operation(optimizer, position),
         }

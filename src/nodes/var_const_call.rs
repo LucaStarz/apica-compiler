@@ -1,5 +1,6 @@
 ﻿use apica_common::bytecodes::apica::ApicaBytecode;
-use apica_common::values::value::ValueTrait;
+use apica_common::values::u64::ValueU64;
+use apica_common::values::value::{Value, ValueTrait};
 use crate::core::emitter::{Emitter, EmitterModifier};
 use crate::core::id_gen::{IdGenerator, IdGeneratorModifier};
 use crate::core::optimizer::{Optimizer, OptimizerModifier};
@@ -69,7 +70,7 @@ impl NodeTrait for NodeVarConstCall {
 
         if is_builtin && let Some(builtin) = optimizer.constants().get(&self.name) {
             OptimizedResult::new(
-                OptimizedResultModifier::LITERAL | OptimizedResultModifier::OPTIMIZED | OptimizedResultModifier::VAR_CONST_ACCESS,
+                OptimizedResultModifier::LITERAL | OptimizedResultModifier::OPTIMIZED,
                 Some(Node::new(
                     NodeContent::Literal(NodeLiteral::new(builtin.copy())),
                     position,
@@ -78,7 +79,10 @@ impl NodeTrait for NodeVarConstCall {
         } else {
             OptimizedResult::new(
                 OptimizedResultModifier::VAR_CONST_ACCESS,
-                None
+                Some(Node::new(
+                    NodeContent::Literal(NodeLiteral::new(Value::U64(ValueU64::with_value(self.id)))),
+                    position,
+                ))
             )
         }
     }

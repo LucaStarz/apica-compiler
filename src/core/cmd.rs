@@ -84,15 +84,15 @@ pub fn build_bytecode_file(context: &mut CompilerContext) -> bool {
         parser.parse()
     };
 
+    // Analyze the node tree
+    {
+        analyze_node_tree(&mut root, context);
+    }
+    
     // Optimize the node tree
     {
         let mut optimizer = Optimizer::new(context);
         root.optimize(&mut optimizer, Position::new());
-    }
-
-    // Analyze the node tree
-    {
-        analyze_node_tree(&mut root, context);
     }
 
     // Show nodes

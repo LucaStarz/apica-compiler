@@ -19,6 +19,23 @@ bitflags! {
     }
 }
 
+impl OptimizedResultModifier {
+    pub fn check_var_const_access(&self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
+        if !self.contains(OptimizedResultModifier::VAR_CONST_ACCESS) {
+            optimizer.diagnostic_bag().add(Diagnostic::with_position(
+                DiagnosticKind::Error,
+                errors::OPM_ERROR_OPERATOR_EXPECTED_VAR_CONST.into(),
+                position,
+            ));
+        }
+
+        OptimizedResult::new(
+            OptimizedResultModifier::NONE,
+            None
+        )
+    }
+}
+
 pub struct OptimizedResult {
     pub modifier: OptimizedResultModifier,
     pub optimized: Option<Node>,
@@ -42,15 +59,5 @@ impl OptimizedResult {
         }
 
         false
-    }
-
-    pub fn check_var_const_access(&self, optimizer: &mut Optimizer, position: Position) {
-        if self.modifier.contains(OptimizedResultModifier::VAR_CONST_ACCESS) {
-            optimizer.diagnostic_bag().add(Diagnostic::with_position(
-                DiagnosticKind::Error,
-                errors::OPM_ERROR_UNARY_OPERATOR_EXPECTED_VAR_CONST.into(),
-                position,
-            ));
-        }
     }
 }

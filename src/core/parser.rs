@@ -197,11 +197,13 @@ impl<'a> Parser<'a> {
 
         if modifier.contains(ParserModifier::LOOP_SCOPE) {
             return if current_kind == TokenKind::Break {
+                self.advance();
                 Some(Node::new(
                     NodeContent::Break(NodeBreak::new()),
                     current_position,
                 ))
             } else if current_kind == TokenKind::Continue {
+                self.advance();
                 Some(Node::new(
                     NodeContent::Continue(NodeContinue::new()),
                     current_position,

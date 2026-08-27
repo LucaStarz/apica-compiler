@@ -121,15 +121,15 @@ fn lsp_analyze_code(connection: &Connection, text: String, uri: Uri) {
         parser.parse()
     };
 
+    // Analyze the node tree
+    {
+        analyze_node_tree(&mut root, &mut context);
+    }
+
     // Optimize the node tree
     {
         let mut optimizer = Optimizer::new(&mut context);
         root.optimize(&mut optimizer, Position::new());
-    }
-
-    // Analyze the node tree
-    {
-        analyze_node_tree(&mut root, &mut context);
     }
 
     // Check bytecode generation
