@@ -36,7 +36,7 @@ pub trait NodeTrait {
 
 pub enum NodeContent {
     Bad(NodeBad),
-    BinaryOp(NodeBinaryOperation),
+    BinaryOp(Box<NodeBinaryOperation>),
     Break(NodeBreak),
     Compound(NodeCompound),
     Continue(NodeContinue),

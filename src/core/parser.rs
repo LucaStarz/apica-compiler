@@ -578,14 +578,14 @@ impl<'a> Parser<'a> {
             self.advance();
             if current_kind == TokenKind::PlusPlus || current_kind == TokenKind::MinusMinus {
                 return Node::new(
-                    NodeContent::BinaryOp(NodeBinaryOperation::new(current_kind, Box::new(left), None)),
+                    NodeContent::BinaryOp(Box::new(NodeBinaryOperation::new(current_kind, Box::new(left), None))),
                     current_position,
                 );
             }
 
             let right = self.parse_binary_unary_expression(binary_precedence);
             left = Node::new(
-                NodeContent::BinaryOp(NodeBinaryOperation::new(current_kind, Box::new(left), Some(Box::new(right)))),
+                NodeContent::BinaryOp(Box::new(NodeBinaryOperation::new(current_kind, Box::new(left), Some(Box::new(right))))),
                 current_position,
             );
         }
