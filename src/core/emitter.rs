@@ -158,6 +158,14 @@ impl<'a> Emitter<'a> {
                     errors::EMT_ERROR_WRITING_STRING.into(),
                 ));
             }
+
+            if let Err(_) = file.write_all(&[b'\0']) && !self.write_error_happened {
+                self.write_error_happened = true;
+                self.context.diagnostic_bag.add(Diagnostic::simple_message(
+                    DiagnosticKind::Error,
+                    errors::EMT_ERROR_WRITING_STRING.into(),
+                ));
+            }
         }
     }
 }
