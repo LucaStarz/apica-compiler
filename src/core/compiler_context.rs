@@ -137,12 +137,34 @@ impl CompilerContext {
     
     fn constants() -> HashMap<String, Value> {
         HashMap::from([
-            ("KEY_Q".into(), Value::U32(ValueU32::with_value(20))),
-            ("KEY_W".into(), Value::U32(ValueU32::with_value(26))),
-            ("KEY_E".into(), Value::U32(ValueU32::with_value(8))),
-            ("KEY_R".into(), Value::U32(ValueU32::with_value(21))),
-            ("KEY_T".into(), Value::U32(ValueU32::with_value(23))),
-            ("KEY_Y".into(), Value::U32(ValueU32::with_value(28))),
+            ("KEY_Q".into(), Value::U32(ValueU32::with_value(16))),
+            ("KEY_W".into(), Value::U32(ValueU32::with_value(17))),
+            ("KEY_E".into(), Value::U32(ValueU32::with_value(18))),
+            ("KEY_R".into(), Value::U32(ValueU32::with_value(19))),
+            ("KEY_T".into(), Value::U32(ValueU32::with_value(20))),
+            ("KEY_Y".into(), Value::U32(ValueU32::with_value(21))),
+            ("KEY_U".into(), Value::U32(ValueU32::with_value(22))),
+            ("KEY_I".into(), Value::U32(ValueU32::with_value(23))),
+            ("KEY_O".into(), Value::U32(ValueU32::with_value(24))),
+            ("KEY_P".into(), Value::U32(ValueU32::with_value(25))),
+
+            ("KEY_A".into(), Value::U32(ValueU32::with_value(30))),
+            ("KEY_S".into(), Value::U32(ValueU32::with_value(31))),
+            ("KEY_D".into(), Value::U32(ValueU32::with_value(32))),
+            ("KEY_F".into(), Value::U32(ValueU32::with_value(33))),
+            ("KEY_G".into(), Value::U32(ValueU32::with_value(34))),
+            ("KEY_H".into(), Value::U32(ValueU32::with_value(35))),
+            ("KEY_J".into(), Value::U32(ValueU32::with_value(36))),
+            ("KEY_K".into(), Value::U32(ValueU32::with_value(37))),
+            ("KEY_L".into(), Value::U32(ValueU32::with_value(38))),
+
+            ("KEY_Z".into(), Value::U32(ValueU32::with_value(44))),
+            ("KEY_X".into(), Value::U32(ValueU32::with_value(45))),
+            ("KEY_C".into(), Value::U32(ValueU32::with_value(46))),
+            ("KEY_V".into(), Value::U32(ValueU32::with_value(47))),
+            ("KEY_B".into(), Value::U32(ValueU32::with_value(48))),
+            ("KEY_N".into(), Value::U32(ValueU32::with_value(49))),
+            ("KEY_M".into(), Value::U32(ValueU32::with_value(50))),
         ])
     }
 }
