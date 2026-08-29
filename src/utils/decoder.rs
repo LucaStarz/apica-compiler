@@ -79,6 +79,23 @@ fn decode_special_character(bytes: &[u8], index: &mut usize) -> [u8; 4] {
     }
 }
 
+fn calculate_exponent(bytes: &[u8], index: usize) -> i32 {
+    let mut exponent: i32 = 0;
+    let mut index = index;
+    
+    while index < bytes.len() {
+        let c = bytes[index];
+        index += 1;
+
+        if c == b'_' { continue; }
+        if c < b'0' || c > b'9' { break; }
+
+        exponent = exponent * 10 + (c - b'0') as i32;
+    }
+    
+    exponent
+}
+
 pub fn decode_integer(text: &str) -> u32 {
     let mut result: u32 = 0;
     for c in text.bytes() {
@@ -161,6 +178,98 @@ pub fn decode_big_hexadecimal(text: &str) -> u64 {
     for c in text.bytes() {
         if c != b'_' {
             result = (result << 4) + hexadecimal_value(c) as u64;
+        }
+    }
+
+    result
+}
+
+pub fn decode_decimal(text: &str) -> f32 {
+    let mut result: f32 = 0.0;
+    let mut i: usize = 0;
+
+    let bytes = text.as_bytes();
+    while i < bytes.len() {
+        let c = bytes[i];
+        i += 1;
+
+        if c == b'_' { continue; }
+        if c < b'0' || c > b'9' { break; }
+
+        result = result * 10.0 + (c - b'0') as f32;
+    }
+
+    if i < bytes.len() && bytes[i] == b'.' {
+        i += 1;
+        let mut factor: f32 = 0.1;
+        while i < bytes.len() {
+            let c = bytes[i];
+            i += 1;
+
+            if c == b'_' { continue; }
+            if c < b'0' || c > b'9' { break; }
+
+            result += (c - b'0') as f32 * factor;
+            factor *= 0.1;
+        }
+    }
+
+    if i < bytes.len() && (bytes[i] == b'e' || bytes[i] == b'E') {
+        i += 1;
+        let negative = bytes[i] == b'-';
+        i += 1;
+
+        let power = 10.0_f32.powi(calculate_exponent(bytes, i));
+        if negative {
+            result /= power;
+        } else {
+            result *= power;
+        }
+    }
+
+    result
+}
+
+pub fn decode_big_decimal(text: &str) -> f64 {
+    let mut result: f64 = 0.0;
+    let mut i: usize = 0;
+
+    let bytes = text.as_bytes();
+    while i < bytes.len() {
+        let c = bytes[i];
+        i += 1;
+
+        if c == b'_' { continue; }
+        if c < b'0' || c > b'9' { break; }
+
+        result = result * 10.0 + (c - b'0') as f64;
+    }
+
+    if i < bytes.len() && bytes[i] == b'.' {
+        i += 1;
+        let mut factor: f64 = 0.1;
+        while i < bytes.len() {
+            let c = bytes[i];
+            i += 1;
+
+            if c == b'_' { continue; }
+            if c < b'0' || c > b'9' { break; }
+
+            result += (c - b'0') as f64 * factor;
+            factor *= 0.1;
+        }
+    }
+
+    if i < bytes.len() && (bytes[i] == b'e' || bytes[i] == b'E') {
+        i += 1;
+        let negative = bytes[i] == b'-';
+        i += 1;
+
+        let power = 10.0_f64.powi(calculate_exponent(bytes, i));
+        if negative {
+            result /= power;
+        } else {
+            result *= power;
         }
     }
 

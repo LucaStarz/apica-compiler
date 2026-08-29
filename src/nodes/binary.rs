@@ -15,12 +15,12 @@ pub struct NodeBinaryOperation {
     operator: TokenKind,
     left: Box<Node>,
     right: Option<Box<Node>>,
-    id: u32,
+    id: Option<u32>,
 }
 
 impl NodeBinaryOperation {
     pub fn new(operator: TokenKind, left: Box<Node>, right: Option<Box<Node>>) -> NodeBinaryOperation {
-        NodeBinaryOperation { operator, left, right, id: 0 }
+        NodeBinaryOperation { operator, left, right, id: None }
     }
 
     fn optimize_operation(&mut self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
@@ -81,17 +81,20 @@ impl NodeTrait for NodeBinaryOperation {
     }
 
     fn emit(&self, emitter: &mut Emitter, position: &Position) {
+        let mut is_id_operation = false;
         match self.operator {
             TokenKind::PlusPlus => {
                 emitter.write_bytecode(ApicaBytecode::Increment);
-                emitter.write_u32(self.id);
-                return;
+                is_id_operation = true;
             },
             TokenKind::MinusMinus => {
                 emitter.write_bytecode(ApicaBytecode::Decrement);
-                emitter.write_u32(self.id);
-                return;
-            }
+                is_id_operation = true;
+            },
+            TokenKind::Equals => {
+                emitter.write_bytecode(ApicaBytecode::Assign);
+                is_id_operation = true;
+            },
             
             TokenKind::Plus => emitter.write_bytecode(ApicaBytecode::Add),
             TokenKind::Minus => emitter.write_bytecode(ApicaBytecode::Subtract),
@@ -114,7 +117,14 @@ impl NodeTrait for NodeBinaryOperation {
             }
         }
 
-        self.left.emit(emitter, self.left.position());
+        if is_id_operation {
+            if let Some(id) = self.id {
+                emitter.write_u32(id);
+            }
+        } else {
+            self.left.emit(emitter, self.left.position());   
+        }
+        
         if let Some(right) = &self.right {
             right.emit(emitter, right.position());
         }
@@ -122,6 +132,10 @@ impl NodeTrait for NodeBinaryOperation {
 
     fn set_id(&mut self, id_gen: &mut IdGenerator, _position: Position) {
         self.left.set_id(id_gen, Position::copy(self.left.position()));
+        if let NodeContent::VarConstCall(call) = self.left.content() {
+            self.id = Some(call.id());
+        }
+        
         if let Some(right) = &mut self.right {
             right.set_id(id_gen, Position::copy(right.position()));
         }
@@ -129,8 +143,6 @@ impl NodeTrait for NodeBinaryOperation {
 
     fn optimize(&mut self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
         let optimized_left = self.left.optimize(optimizer, Position::copy(self.left.position()));
-        let mut has_id: bool = false;
-        
         if optimized_left.modifier.contains(OptimizedResultModifier::ALWAYS_NULL) {
             optimizer.diagnostic_bag().add(Diagnostic::with_position(
                 DiagnosticKind::Error,
@@ -139,12 +151,6 @@ impl NodeTrait for NodeBinaryOperation {
             ));
         } else if optimized_left.modifier.contains(OptimizedResultModifier::OPTIMIZED) {
             self.left = Box::new(optimized_left.optimized.unwrap());
-        } else if optimized_left.modifier.contains(OptimizedResultModifier::VAR_CONST_ACCESS) {
-            if let NodeContent::Literal(literal) = optimized_left.optimized.unwrap().content()
-                && let Value::U32(value) = literal.value() && let Some(id_val) = value.value() {
-                self.id = id_val;
-                has_id = true;
-            }
         }
 
         if let Some(right) = &mut self.right {
@@ -161,17 +167,19 @@ impl NodeTrait for NodeBinaryOperation {
         }
 
         match self.operator {
-            TokenKind::PlusPlus | TokenKind::MinusMinus => {
-                let result = optimized_left.modifier.check_var_const_access(optimizer, Position::copy(&position));
-                if !has_id {
+            TokenKind::PlusPlus | TokenKind::MinusMinus | TokenKind::Equals => {
+                if self.id.is_none() {
                     optimizer.diagnostic_bag().add(Diagnostic::with_position(
                         DiagnosticKind::Error,
                         errors::OPM_ERROR_OPERATOR_EXPECTED_VAR_CONST.into(),
                         position,
                     ));
                 }
-                
-                result
+
+                OptimizedResult::new(
+                    OptimizedResultModifier::NONE,
+                    None
+                )
             },
 
             _ => self.optimize_operation(optimizer, position),

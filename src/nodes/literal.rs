@@ -45,6 +45,16 @@ impl NodeTrait for NodeLiteral {
                 emitter.write_type_bytecode(ApicaTypeBytecode::U64);
                 emitter.write_u64(val.value().unwrap_or(0));
             },
+            
+            Value::F32(val) => {
+                emitter.write_type_bytecode(ApicaTypeBytecode::F32);
+                emitter.write_f32(val.value().unwrap_or(0.0));
+            },
+            
+            Value::F64(val) => {
+                emitter.write_type_bytecode(ApicaTypeBytecode::F64);
+                emitter.write_f64(val.value().unwrap_or(0.0));
+            },
 
             Value::Bool(val) => {
                 emitter.write_type_bytecode(ApicaTypeBytecode::Bool);

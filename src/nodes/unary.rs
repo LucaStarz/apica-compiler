@@ -14,12 +14,12 @@ use crate::utils::token::TokenKind;
 pub struct NodeUnaryOperation {
     operator: TokenKind,
     operand: Box<Node>,
-    id: u64
+    id: Option<u32>,
 }
 
 impl NodeUnaryOperation {
     pub fn new(operator: TokenKind, operand: Box<Node>) -> NodeUnaryOperation {
-        NodeUnaryOperation { operator, operand, id: 0 }
+        NodeUnaryOperation { operator, operand, id: None }
     }
 
     fn optimize_operation(&mut self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
@@ -71,16 +71,15 @@ impl NodeTrait for NodeUnaryOperation {
     }
 
     fn emit(&self, emitter: &mut Emitter, position: &Position) {
+        let mut is_id_operation = false;
         match self.operator {
             TokenKind::PlusPlus => {
                 emitter.write_bytecode(ApicaBytecode::LeftIncrement);
-                emitter.write_u64(self.id);
-                return;
+                is_id_operation = true;
             },
             TokenKind::MinusMinus => {
                 emitter.write_bytecode(ApicaBytecode::LeftDecrement);
-                emitter.write_u64(self.id);
-                return;
+                is_id_operation = true;
             },
 
             TokenKind::Bang => emitter.write_bytecode(ApicaBytecode::Not),
@@ -94,17 +93,24 @@ impl NodeTrait for NodeUnaryOperation {
             },
         }
 
-        self.operand.emit(emitter, self.operand.position());
+        if is_id_operation {
+            if let Some(id) = self.id {
+                emitter.write_u32(id);
+            }
+        } else {
+            self.operand.emit(emitter, self.operand.position());   
+        }
     }
 
     fn set_id(&mut self, id_gen: &mut IdGenerator, _position: Position) {
         self.operand.set_id(id_gen, Position::copy(self.operand.position()));
+        if let NodeContent::VarConstCall(call) = self.operand.content() {
+            self.id = Some(call.id());
+        }
     }
 
     fn optimize(&mut self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
         let optimized_operand = self.operand.optimize(optimizer, Position::copy(self.operand.position()));
-        let mut id: Option<u64> = None;
-
         if optimized_operand.modifier.contains(OptimizedResultModifier::ALWAYS_NULL) {
             optimizer.diagnostic_bag().add(Diagnostic::with_position(
                 DiagnosticKind::Error,
@@ -113,26 +119,22 @@ impl NodeTrait for NodeUnaryOperation {
             ))
         } else if optimized_operand.modifier.contains(OptimizedResultModifier::OPTIMIZED) {
             self.operand = Box::new(optimized_operand.optimized.unwrap());
-        } else if optimized_operand.modifier.contains(OptimizedResultModifier::VAR_CONST_ACCESS) {
-            if let NodeContent::Literal(literal) = optimized_operand.optimized.unwrap().content()
-                && let Value::U64(value) = literal.value() && let Some(id_val) = value.value() {
-                id = Some(id_val);
-                self.id = id_val;
-            }
         }
         
         match self.operator {
             TokenKind::PlusPlus | TokenKind::MinusMinus => {
-                let result = optimized_operand.modifier.check_var_const_access(optimizer, Position::copy(&position));
-                if id.is_none() {
+                if self.id.is_none() {
                     optimizer.diagnostic_bag().add(Diagnostic::with_position(
                         DiagnosticKind::Error,
                         errors::OPM_ERROR_OPERATOR_EXPECTED_VAR_CONST.into(),
-                        position
+                        position,
                     ));
                 }
 
-                result
+                OptimizedResult::new(
+                    OptimizedResultModifier::NONE,
+                    None
+                )
             },
 
             _ => self.optimize_operation(optimizer, position),

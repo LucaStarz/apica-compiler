@@ -1,11 +1,7 @@
 use apica_common::bytecodes::types::ApicaTypeBytecode;
 use apica_common::values::value::{Value, ValueTrait};
 use bitflags::bitflags;
-use crate::core::optimizer::Optimizer;
 use crate::nodes::node::{Node, NodeContent};
-use crate::utils::diag::{Diagnostic, DiagnosticKind};
-use crate::utils::errors;
-use crate::utils::position::Position;
 
 bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,24 +10,6 @@ bitflags! {
         const ALWAYS_NULL =         0b0000_0001;
         const OPTIMIZED =           0b0000_0010;
         const LITERAL =             0b0000_0100;
-        const VAR_CONST_ACCESS =    0b0000_1000;
-    }
-}
-
-impl OptimizedResultModifier {
-    pub fn check_var_const_access(&self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
-        if !self.contains(OptimizedResultModifier::VAR_CONST_ACCESS) {
-            optimizer.diagnostic_bag().add(Diagnostic::with_position(
-                DiagnosticKind::Error,
-                errors::OPM_ERROR_OPERATOR_EXPECTED_VAR_CONST.into(),
-                position,
-            ));
-        }
-
-        OptimizedResult::new(
-            OptimizedResultModifier::NONE,
-            None
-        )
     }
 }
 

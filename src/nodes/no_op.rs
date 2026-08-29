@@ -18,7 +18,7 @@ impl NodeNoOperation {
 
 impl NodeTrait for NodeNoOperation {
     fn show(&self, indent: &mut String, end: char) {
-        println!("{}NodeNoOperation<>{}", indent, end);
+        print!("{}NodeNoOperation<>{}", indent, end);
     }
 
     fn emit(&self, emitter: &mut Emitter, _position: &Position) {

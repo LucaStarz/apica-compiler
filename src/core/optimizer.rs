@@ -43,3 +43,58 @@ impl<'a> Optimizer<'a> {
         &self.context.constants
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use apica_common::values::f64::ValueF64;
+    use apica_common::values::u64::ValueU64;
+    use apica_common::values::value::Value;
+    use crate::core::compiler_context::CompilerContext;
+    use crate::core::optimizer::Optimizer;
+    use crate::nodes::binary::NodeBinaryOperation;
+    use crate::nodes::compound::NodeCompound;
+    use crate::nodes::literal::NodeLiteral;
+    use crate::nodes::node::{Node, NodeContent, NodeTrait};
+    use crate::utils::optimized::OptimizedResultModifier;
+    use crate::utils::position::Position;
+    use crate::utils::token::TokenKind;
+
+    #[test]
+    fn test_no_op() {
+        let mut context = CompilerContext::new();
+        let mut optimizer = Optimizer::new(&mut context);
+
+        let mut empty_compound = NodeCompound::new(vec![]);
+        let optimized = empty_compound.optimize(&mut optimizer, Position::new());
+
+        const ERROR_MESSAGE: &str = "Empty compound should be optimized to no-op";
+        assert!(optimized.optimized.is_some(), "{}", ERROR_MESSAGE);
+        assert!(matches!(optimized.optimized.unwrap().content(), NodeContent::NoOp(_)), "{}", ERROR_MESSAGE);
+        assert_eq!(optimized.modifier, OptimizedResultModifier::ALWAYS_NULL | OptimizedResultModifier::OPTIMIZED, "No-op should have modifiers `ALWAYS_NULL` and `OPTIMIZED`");
+    }
+
+    #[test]
+    fn test_binary_op() {
+        let mut context = CompilerContext::new();
+        let mut optimizer = Optimizer::new(&mut context);
+
+        let mut binary = NodeBinaryOperation::new(
+            TokenKind::Plus,
+            Box::new(Node::new(
+                NodeContent::Literal(NodeLiteral::new(Value::U64(ValueU64::with_value(12)))),
+                Position::new(),
+            )),
+            Some(Box::new(Node::new(
+                NodeContent::Literal(NodeLiteral::new(Value::F64(ValueF64::with_value(12.0)))),
+                Position::new()
+            ))),
+        );
+
+        let optimized = binary.optimize(&mut optimizer, Position::new());
+
+        const ERROR_MESSAGE: &str = "Binary operation of literals should be optimizer to a literal";
+        assert!(optimized.optimized.is_some(), "{}", ERROR_MESSAGE);
+        assert!(matches!(optimized.optimized.unwrap().content(), NodeContent::Literal(_)), "{}", ERROR_MESSAGE);
+        assert_eq!(optimized.modifier, OptimizedResultModifier::LITERAL | OptimizedResultModifier::OPTIMIZED, "Binary optimized literal should have modifiers `LITERAL` and `OPTIMIZED`");
+    }
+}

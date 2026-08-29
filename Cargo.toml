@@ -1,6 +1,6 @@
 [package]
 name = "apica-compiler"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 
 [[bin]]
@@ -8,7 +8,7 @@ name = "apic"
 path = "src/main.rs"
 
 [dependencies]
-apica-common = { git = "https://github.com/LucaStarz/apica-common.git", tag = "v0.2.1" }
+apica-common = { git = "https://github.com/LucaStarz/apica-common.git", tag = "v0.2.2" }
 bitflags = "2.13.1"
 lsp-server = "0.10.0"
 lsp-types = "0.97.0"

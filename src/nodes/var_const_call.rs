@@ -1,6 +1,5 @@
 ﻿use apica_common::bytecodes::apica::ApicaBytecode;
-use apica_common::values::u32::ValueU32;
-use apica_common::values::value::{Value, ValueTrait};
+use apica_common::values::value::ValueTrait;
 use crate::core::emitter::{Emitter, EmitterModifier};
 use crate::core::id_gen::{IdGenerator, IdGeneratorModifier};
 use crate::core::optimizer::{Optimizer, OptimizerModifier};
@@ -19,6 +18,10 @@ pub struct NodeVarConstCall {
 impl NodeVarConstCall {
     pub fn new(name: String) -> NodeVarConstCall {
         NodeVarConstCall { name, id: 0 }
+    }
+
+    pub fn id(&self) -> u32 {
+        self.id
     }
 }
 
@@ -78,11 +81,8 @@ impl NodeTrait for NodeVarConstCall {
             )
         } else {
             OptimizedResult::new(
-                OptimizedResultModifier::VAR_CONST_ACCESS,
-                Some(Node::new(
-                    NodeContent::Literal(NodeLiteral::new(Value::U32(ValueU32::with_value(self.id)))),
-                    position,
-                ))
+                OptimizedResultModifier::NONE,
+                None
             )
         }
     }

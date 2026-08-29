@@ -148,6 +148,34 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    pub fn write_f32(&mut self, data: f32) {
+        if self.is_mock { return; }
+
+        if let Some(file) = &mut self.output_file {
+            if let Err(_) = file.write_all(&data.to_le_bytes()) && !self.write_error_happened {
+                self.write_error_happened = true;
+                self.context.diagnostic_bag.add(Diagnostic::simple_message(
+                    DiagnosticKind::Error,
+                    errors::EMT_ERROR_WRITING_F32.into(),
+                ))
+            }
+        }
+    }
+
+    pub fn write_f64(&mut self, data: f64) {
+        if self.is_mock { return; }
+
+        if let Some(file) = &mut self.output_file {
+            if let Err(_) = file.write_all(&data.to_le_bytes()) && !self.write_error_happened {
+                self.write_error_happened = true;
+                self.context.diagnostic_bag.add(Diagnostic::simple_message(
+                    DiagnosticKind::Error,
+                    errors::EMT_ERROR_WRITING_F64.into(),
+                ))
+            }
+        }
+    }
+
     pub fn write_string(&mut self, data: &str) {
         if self.is_mock { return; }
 

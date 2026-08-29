@@ -2,6 +2,8 @@ use apica_common::bytecodes::entrypoint::ApicaEntrypointBytecode;
 use apica_common::bytecodes::specification::ApicaSpecificationBytecode;
 use apica_common::values::bool::ValueBool;
 use apica_common::values::char::ValueChar;
+use apica_common::values::f32::ValueF32;
+use apica_common::values::f64::ValueF64;
 use apica_common::values::null::ValueNull;
 use apica_common::values::string::ValueString;
 use apica_common::values::u32::ValueU32;
@@ -34,7 +36,7 @@ use crate::nodes::unary::NodeUnaryOperation;
 use crate::nodes::var_const_call::NodeVarConstCall;
 use crate::nodes::var_const_decl::NodeVarConstDeclaration;
 use crate::nodes::while_::NodeWhile;
-use crate::utils::decoder::{decode_big_binary, decode_big_hexadecimal, decode_big_integer, decode_big_octal, decode_binary, decode_character, decode_hexadecimal, decode_integer, decode_octal, decode_string};
+use crate::utils::decoder::{decode_big_binary, decode_big_decimal, decode_big_hexadecimal, decode_big_integer, decode_big_octal, decode_binary, decode_character, decode_decimal, decode_hexadecimal, decode_integer, decode_octal, decode_string};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
 use crate::utils::errors;
 use crate::utils::position::Position;
@@ -632,6 +634,8 @@ impl<'a> Parser<'a> {
             TokenKind::BigBinary => self.create_big_binary(current_position),
             TokenKind::BigOctal => self.create_big_octal(current_position),
             TokenKind::BigHexadecimal => self.create_big_hexadecimal(current_position),
+            TokenKind::Decimal => self.create_decimal(current_position),
+            TokenKind::BigDecimal => self.create_big_decimal(current_position),
             TokenKind::Character => self.create_character(current_position),
             TokenKind::String => self.create_string(current_position),
             TokenKind::RawString => self.create_raw_string(current_position),
@@ -853,6 +857,24 @@ impl<'a> Parser<'a> {
         let big_hexadecimal = decode_big_hexadecimal(text);
         Node::new(
             NodeContent::Literal(NodeLiteral::new(Value::U64(ValueU64::with_value(big_hexadecimal)))),
+            position,
+        )
+    }
+    
+    fn create_decimal(&mut self, position: Position) -> Node {
+        let text = self.context.source.text_from(&position).unwrap_or("");
+        let decimal = decode_decimal(text);
+        Node::new(
+            NodeContent::Literal(NodeLiteral::new(Value::F32(ValueF32::with_value(decimal)))),
+            position,
+        )
+    }
+    
+    fn create_big_decimal(&mut self, position: Position) -> Node {
+        let text = self.context.source.text_from(&position).unwrap_or("");
+        let big_decimal = decode_big_decimal(text);
+        Node::new(
+            NodeContent::Literal(NodeLiteral::new(Value::F64(ValueF64::with_value(big_decimal)))),
             position,
         )
     }
