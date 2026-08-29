@@ -32,27 +32,27 @@ impl NodeTrait for NodeLiteral {
     }
 
     fn emit(&self, emitter: &mut Emitter, position: &Position) {
-        emitter.write_u64(ApicaBytecode::Literal as u64);
+        emitter.write_bytecode(ApicaBytecode::Literal);
         match &self.value {
-            Value::Null(_) => emitter.write_u64(ApicaTypeBytecode::Null as u64),
+            Value::Null(_) => emitter.write_type_bytecode(ApicaTypeBytecode::Null),
 
             Value::U32(val) => {
-                emitter.write_u64(ApicaTypeBytecode::U32 as u64);
+                emitter.write_type_bytecode(ApicaTypeBytecode::U32);
                 emitter.write_u32(val.value().unwrap_or(0));
             },
 
             Value::U64(val) => {
-                emitter.write_u64(ApicaTypeBytecode::U64 as u64);
+                emitter.write_type_bytecode(ApicaTypeBytecode::U64);
                 emitter.write_u64(val.value().unwrap_or(0));
             },
 
             Value::Bool(val) => {
-                emitter.write_u64(ApicaTypeBytecode::Bool as u64);
+                emitter.write_type_bytecode(ApicaTypeBytecode::Bool);
                 emitter.write_u8(val.value().unwrap_or(false) as u8);
             },
 
             Value::String(val) => {
-                emitter.write_u64(ApicaTypeBytecode::String as u64);
+                emitter.write_type_bytecode(ApicaTypeBytecode::String);
                 emitter.write_string(val.value().unwrap_or(""));
             },
 

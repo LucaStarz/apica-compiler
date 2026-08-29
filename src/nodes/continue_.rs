@@ -22,7 +22,7 @@ impl NodeTrait for NodeContinue {
     }
 
     fn emit(&self, emitter: &mut Emitter, _position: &Position) {
-        emitter.write_u64(ApicaBytecode::Continue as u64);
+        emitter.write_bytecode(ApicaBytecode::Continue);
     }
 
     fn set_id(&mut self, _id_gen: &mut IdGenerator, _position: Position) {

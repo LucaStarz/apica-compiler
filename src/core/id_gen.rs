@@ -16,9 +16,9 @@ bitflags! {
 
 pub struct IdGenerator<'a> {
     context: &'a mut CompilerContext,
-    max_id: u64,
+    max_id: u32,
     modifier: IdGeneratorModifier,
-    ids: Vec<HashMap<String, u64>>,
+    ids: Vec<HashMap<String, u32>>,
 }
 
 impl<'a> IdGenerator<'a> {
@@ -26,7 +26,7 @@ impl<'a> IdGenerator<'a> {
         IdGenerator { context, max_id: 0, modifier: IdGeneratorModifier::NONE, ids: Vec::new() }
     }
 
-    pub fn id_count(&self) -> u64 {
+    pub fn id_count(&self) -> u32 {
         self.max_id
     }
 
@@ -40,7 +40,7 @@ impl<'a> IdGenerator<'a> {
         }
     }
 
-    pub fn set_new_id(&mut self, name: &str, position: &Position) -> u64 {
+    pub fn set_new_id(&mut self, name: &str, position: &Position) -> u32 {
         if self.ids.is_empty() { self.push_context(); }
 
         let current_context = if self.modifier.contains(IdGeneratorModifier::GLOBAL) {
@@ -63,7 +63,7 @@ impl<'a> IdGenerator<'a> {
         new_id
     }
 
-    pub fn get_id(&self, name: &str) -> Option<u64> {
+    pub fn get_id(&self, name: &str) -> Option<u32> {
         let mut index: i64 = if self.modifier.contains(IdGeneratorModifier::GLOBAL) {
             0
         } else {

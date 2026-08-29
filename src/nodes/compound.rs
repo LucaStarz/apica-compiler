@@ -1,8 +1,9 @@
 ﻿use apica_common::bytecodes::apica::ApicaBytecode;
-use crate::core::emitter::{Emitter, EmitterModifier};
+use crate::core::emitter::Emitter;
 use crate::core::id_gen::IdGenerator;
 use crate::core::optimizer::{Optimizer, OptimizerModifier};
-use crate::nodes::node::{Node, NodeTrait};
+use crate::nodes::no_op::NodeNoOperation;
+use crate::nodes::node::{Node, NodeContent, NodeTrait};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
 use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
 use crate::utils::position::Position;
@@ -50,17 +51,14 @@ impl NodeTrait for NodeCompound {
     }
 
     fn emit(&self, emitter: &mut Emitter, _position: &Position) {
-        if !emitter.modifier().contains(EmitterModifier::UNPACK_COMPOUND) {
-            emitter.write_u64(ApicaBytecode::Compound as u64);
-        }
-
-        emitter.write_u64(self.nodes.len() as u64);
-        emitter.remove_modifier(EmitterModifier::UNPACK_COMPOUND);
+        emitter.write_bytecode(ApicaBytecode::Compound);
+        emitter.write_u32(self.nodes.len() as u32);
+        
         for node in self.nodes.iter() {
             node.emit(emitter, node.position());
         }
 
-        emitter.write_u64(ApicaBytecode::EndOfBlock as u64);
+        emitter.write_bytecode(ApicaBytecode::EndOfBlock);
     }
 
     fn set_id(&mut self, id_gen: &mut IdGenerator, _position: Position) {
@@ -81,11 +79,17 @@ impl NodeTrait for NodeCompound {
         while i < self.nodes.len() {
             let node = &mut self.nodes[i];
             let optimized = node.optimize(optimizer, Position::copy(node.position()));
-            if optimized.modifier.intersects(OptimizedResultModifier::USELESS | OptimizedResultModifier::LITERAL) {
+            if optimized.modifier.intersects(OptimizedResultModifier::LITERAL) {
                 self.nodes.remove(i);
                 continue;
             } else if optimized.modifier.contains(OptimizedResultModifier::OPTIMIZED) {
-                *node = optimized.optimized.unwrap()
+                let optimized_node = optimized.optimized.unwrap();
+                if matches!(optimized_node.content(), NodeContent::NoOp(_)) {
+                    self.nodes.remove(i);
+                    continue
+                } else {
+                    *node = optimized_node;
+                }
             }
 
             i += 1;
@@ -96,13 +100,16 @@ impl NodeTrait for NodeCompound {
                 optimizer.diagnostic_bag().add(Diagnostic::with_position(
                     DiagnosticKind::Warning,
                     warnings::OPM_WRN_USELESS_COMPOUND.into(),
-                    position,
+                    Position::copy(&position),
                 ));
             }
 
             OptimizedResult::new(
-                OptimizedResultModifier::USELESS | OptimizedResultModifier::ALWAYS_NULL,
-                None
+                OptimizedResultModifier::OPTIMIZED | OptimizedResultModifier::ALWAYS_NULL,
+                Some(Node::new(
+                    NodeContent::NoOp(NodeNoOperation::new()),
+                    position,
+                ))
             )
         } else {
             OptimizedResult::new(

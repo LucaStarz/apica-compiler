@@ -2,12 +2,19 @@
 use crate::core::emitter::Emitter;
 use crate::core::id_gen::IdGenerator;
 use crate::core::optimizer::Optimizer;
-use crate::nodes::compound::NodeCompound;
+use crate::nodes::no_op::NodeNoOperation;
 use crate::nodes::node::{Node, NodeContent, NodeTrait};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
 use crate::utils::{errors, warnings};
 use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
 use crate::utils::position::Position;
+
+enum IfElseUseless {
+    NotUseless,
+    OnlyIfBodyUseful,
+    OnlyElseBodyUseful,
+    AllBodyUseless,
+}
 
 pub struct NodeIfElse {
     condition: Box<Node>,
@@ -38,12 +45,12 @@ impl NodeTrait for NodeIfElse {
 
     fn emit(&self, emitter: &mut Emitter, _position: &Position) {
         if let Some(else_body) = &self.else_body {
-            emitter.write_u64(ApicaBytecode::IfElse as u64);
+            emitter.write_bytecode(ApicaBytecode::IfElse);
             self.condition.emit(emitter, self.condition.position());
             self.if_body.emit(emitter, self.if_body.position());
             else_body.emit(emitter, else_body.position());
         } else {
-            emitter.write_u64(ApicaBytecode::If as u64);
+            emitter.write_bytecode(ApicaBytecode::If);
             self.condition.emit(emitter, self.condition.position());
             self.if_body.emit(emitter, self.if_body.position());
         }
@@ -58,7 +65,7 @@ impl NodeTrait for NodeIfElse {
     }
 
     fn optimize(&mut self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
-        let mut useless: u8 = 0;
+        let mut useless = IfElseUseless::NotUseless;
         let optimized_condition = self.condition.optimize(optimizer, Position::copy(self.condition.position()));
 
         if optimized_condition.modifier.contains(OptimizedResultModifier::ALWAYS_NULL) {
@@ -75,8 +82,8 @@ impl NodeTrait for NodeIfElse {
             ));
             
             match optimized_condition.literal_boolean_value() {
-                true => useless = 1,
-                false => useless = if self.else_body.is_some() { 2 } else { 3 },
+                true => useless = IfElseUseless::OnlyIfBodyUseful,
+                false => useless = if self.else_body.is_some() { IfElseUseless::OnlyElseBodyUseful } else { IfElseUseless::AllBodyUseless },
             }
         } else if optimized_condition.modifier.contains(OptimizedResultModifier::OPTIMIZED) {
             self.condition = Box::new(optimized_condition.optimized.unwrap());
@@ -85,36 +92,25 @@ impl NodeTrait for NodeIfElse {
         let optimized_if_body = self.if_body.optimize(optimizer, Position::copy(self.if_body.position()));
         if optimized_if_body.modifier.contains(OptimizedResultModifier::OPTIMIZED) {
             self.if_body = Box::new(optimized_if_body.optimized.unwrap());
-        } else if optimized_if_body.modifier.contains(OptimizedResultModifier::USELESS) {
-            self.if_body = Box::new(Node::new(
-                NodeContent::Compound(NodeCompound::new(vec![])),
-                Position::copy(self.if_body.position()),
-            ));
-
-            optimizer.diagnostic_bag().add(Diagnostic::with_position(
-                DiagnosticKind::Warning,
-                warnings::OPM_WRN_USELESS_IF.into(),
-                position,
-            ))
         }
 
         if let Some(else_body) = &mut self.else_body {
             let optimized_else_body = else_body.optimize(optimizer, Position::copy(else_body.position()));
             if optimized_else_body.modifier.contains(OptimizedResultModifier::OPTIMIZED) {
-                *else_body = Box::new(optimized_else_body.optimized.unwrap());
-            } else if optimized_else_body.modifier.contains(OptimizedResultModifier::USELESS) {
-                *else_body = Box::new(Node::new(
-                    NodeContent::Compound(NodeCompound::new(vec![])),
-                    Position::copy(else_body.position()),
-                ))
+                let else_body_node = optimized_else_body.optimized.unwrap();
+                if matches!(else_body_node.content(), NodeContent::NoOp(_)) {
+                    self.else_body = None;
+                } else {
+                    self.else_body = Some(Box::new(else_body_node));
+                }
             }
         }
 
         match useless {
-            1 => {
+            IfElseUseless::OnlyIfBodyUseful => {
                 let optimized = std::mem::replace(
                     &mut self.if_body,
-                    Box::new(Node::new(NodeContent::Compound(NodeCompound::new(vec![])), Position::new()))
+                    Box::new(Node::new(NodeContent::NoOp(NodeNoOperation::new()), Position::new()))
                 );
 
                 OptimizedResult::new(
@@ -123,10 +119,10 @@ impl NodeTrait for NodeIfElse {
                 )
             },
 
-            2 => {
+            IfElseUseless::OnlyElseBodyUseful => {
                 let optimized = std::mem::replace(
                     self.else_body.as_mut().unwrap(),
-                    Box::new(Node::new(NodeContent::Compound(NodeCompound::new(vec![])), Position::new()))
+                    Box::new(Node::new(NodeContent::NoOp(NodeNoOperation::new()), Position::new()))
                 );
 
                 OptimizedResult::new(
@@ -135,12 +131,15 @@ impl NodeTrait for NodeIfElse {
                 )
             },
 
-            3 => OptimizedResult::new(
-                OptimizedResultModifier::ALWAYS_NULL | OptimizedResultModifier::USELESS,
-                None
+            IfElseUseless::AllBodyUseless => OptimizedResult::new(
+                OptimizedResultModifier::ALWAYS_NULL | OptimizedResultModifier::OPTIMIZED,
+                Some(Node::new(
+                    NodeContent::NoOp(NodeNoOperation::new()),
+                    position,
+                ))
             ),
 
-            _ => OptimizedResult::new(OptimizedResultModifier::ALWAYS_NULL, None),
+            IfElseUseless::NotUseless => OptimizedResult::new(OptimizedResultModifier::ALWAYS_NULL, None),
         }
     }
 }

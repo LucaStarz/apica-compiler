@@ -32,10 +32,10 @@ impl NodeTrait for NodeReturn {
 
     fn emit(&self, emitter: &mut Emitter, _position: &Position) {
         if let Some(expression) = &self.expression {
-            emitter.write_u64(ApicaBytecode::FilledReturn as u64);
+            emitter.write_bytecode(ApicaBytecode::FilledReturn);
             expression.emit(emitter, expression.position());
         } else {
-            emitter.write_u64(ApicaBytecode::BlankReturn as u64);
+            emitter.write_bytecode(ApicaBytecode::BlankReturn);
         }
     }
 

@@ -47,7 +47,7 @@ impl NodeTrait for NodeData {
     }
 
     fn emit(&self, emitter: &mut Emitter, _position: &Position) {
-        emitter.write_u64(self.bytecode as u64);
+        emitter.write_spec_bytecode(self.bytecode);
         match &self.value {
             NodeDataContent::Bool(val) => emitter.write_u8(if *val { 1 } else { 0 }),
             NodeDataContent::String(val) => emitter.write_string(&val),

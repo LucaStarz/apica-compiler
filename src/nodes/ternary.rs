@@ -9,6 +9,12 @@ use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
 use crate::utils::position::Position;
 use crate::utils::{errors, warnings};
 
+enum TernaryUseless {
+    NotUseless,
+    OnlyTrueExpressionUseful,
+    OnlyFalseExpressionUseful,
+}
+
 pub struct NodeTernaryOperation {
     condition: Box<Node>,
     true_expression: Box<Node>,
@@ -35,7 +41,7 @@ impl NodeTrait for NodeTernaryOperation {
     }
 
     fn emit(&self, emitter: &mut Emitter, _position: &Position) {
-        emitter.write_u64(ApicaBytecode::QuestionOperation as u64);
+        emitter.write_bytecode(ApicaBytecode::QuestionOperation);
 
         self.condition.emit(emitter, self.condition.position());
         self.true_expression.emit(emitter, self.true_expression.position());
@@ -49,7 +55,7 @@ impl NodeTrait for NodeTernaryOperation {
     }
 
     fn optimize(&mut self, optimizer: &mut Optimizer, _position: Position) -> OptimizedResult {
-        let mut useless_condition: u8 = 0;
+        let mut useless_condition = TernaryUseless::NotUseless;
         let optimized_condition = self.condition.optimize(optimizer, Position::copy(self.condition.position()));
 
         if optimized_condition.modifier.contains(OptimizedResultModifier::ALWAYS_NULL) {
@@ -65,7 +71,7 @@ impl NodeTrait for NodeTernaryOperation {
                 Position::copy(self.condition.position()),
             ));
 
-            useless_condition = if optimized_condition.literal_boolean_value() { 1 } else { 2 };
+            useless_condition = if optimized_condition.literal_boolean_value() { TernaryUseless::OnlyTrueExpressionUseful } else { TernaryUseless::OnlyFalseExpressionUseful };
         } else if optimized_condition.modifier.contains(OptimizedResultModifier::OPTIMIZED) {
             self.condition = Box::new(optimized_condition.optimized.unwrap());
         }
@@ -93,7 +99,7 @@ impl NodeTrait for NodeTernaryOperation {
         }
 
         match useless_condition {
-            1 => {
+            TernaryUseless::OnlyTrueExpressionUseful => {
                 let optimized = std::mem::replace(
                     &mut self.true_expression,
                     Box::new(Node::new(NodeContent::Compound(NodeCompound::new(vec![])), Position::new()))
@@ -105,7 +111,7 @@ impl NodeTrait for NodeTernaryOperation {
                 )
             },
 
-            2 => {
+            TernaryUseless::OnlyFalseExpressionUseful => {
                 let optimized = std::mem::replace(
                     &mut self.false_expression,
                     Box::new(Node::new(NodeContent::Compound(NodeCompound::new(vec![])), Position::new()))
@@ -117,7 +123,7 @@ impl NodeTrait for NodeTernaryOperation {
                 )
             },
 
-            _ => OptimizedResult::new(OptimizedResultModifier::NONE, None),
+            TernaryUseless::NotUseless => OptimizedResult::new(OptimizedResultModifier::NONE, None),
         }
     }
 }

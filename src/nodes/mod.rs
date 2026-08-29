@@ -22,3 +22,4 @@ pub mod var_const_decl;
 pub mod while_;
 pub mod data;
 pub mod specs;
+mod no_op;

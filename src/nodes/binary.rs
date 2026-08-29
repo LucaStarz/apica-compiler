@@ -15,7 +15,7 @@ pub struct NodeBinaryOperation {
     operator: TokenKind,
     left: Box<Node>,
     right: Option<Box<Node>>,
-    id: u64,
+    id: u32,
 }
 
 impl NodeBinaryOperation {
@@ -83,30 +83,27 @@ impl NodeTrait for NodeBinaryOperation {
     fn emit(&self, emitter: &mut Emitter, position: &Position) {
         match self.operator {
             TokenKind::PlusPlus => {
-                emitter.write_u64(ApicaBytecode::Increment as u64);
-                emitter.write_u64(self.id);
+                emitter.write_bytecode(ApicaBytecode::Increment);
+                emitter.write_u32(self.id);
                 return;
             },
             TokenKind::MinusMinus => {
-                emitter.write_u64(ApicaBytecode::Decrement as u64);
-                emitter.write_u64(self.id);
+                emitter.write_bytecode(ApicaBytecode::Decrement);
+                emitter.write_u32(self.id);
                 return;
             }
             
-            TokenKind::Plus => emitter.write_u64(ApicaBytecode::Add as u64),
-            TokenKind::Minus => emitter.write_u64(ApicaBytecode::Subtract as u64),
+            TokenKind::Plus => emitter.write_bytecode(ApicaBytecode::Add),
+            TokenKind::Minus => emitter.write_bytecode(ApicaBytecode::Subtract),
 
-            TokenKind::Star => emitter.write_u64(ApicaBytecode::Multiply as u64),
+            TokenKind::Star => emitter.write_bytecode(ApicaBytecode::Multiply),
 
-            TokenKind::Equals => emitter.write_u64(ApicaBytecode::Assign as u64),
+            TokenKind::Less => emitter.write_bytecode(ApicaBytecode::LessThan),
+            TokenKind::LessEquals => emitter.write_bytecode(ApicaBytecode::LessOrEquals),
+            TokenKind::Greater => emitter.write_bytecode(ApicaBytecode::GreaterThan),
+            TokenKind::GreaterEquals => emitter.write_bytecode(ApicaBytecode::GreaterOrEquals),
 
-            TokenKind::EqualsEquals => emitter.write_u64(ApicaBytecode::Equals as u64),
-            TokenKind::Less => emitter.write_u64(ApicaBytecode::LessThan as u64),
-            TokenKind::LessEquals => emitter.write_u64(ApicaBytecode::LessOrEquals as u64),
-            TokenKind::Greater => emitter.write_u64(ApicaBytecode::GreaterThan as u64),
-            TokenKind::GreaterEquals => emitter.write_u64(ApicaBytecode::GreaterOrEquals as u64),
-
-            TokenKind::As => emitter.write_u64(ApicaBytecode::As as u64),
+            TokenKind::As => emitter.write_bytecode(ApicaBytecode::As),
 
             _ => {
                 emitter.diagnostic_bag().add(Diagnostic::with_position(
@@ -132,7 +129,7 @@ impl NodeTrait for NodeBinaryOperation {
 
     fn optimize(&mut self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
         let optimized_left = self.left.optimize(optimizer, Position::copy(self.left.position()));
-        let mut id: Option<u64> = None;
+        let mut has_id: bool = false;
         
         if optimized_left.modifier.contains(OptimizedResultModifier::ALWAYS_NULL) {
             optimizer.diagnostic_bag().add(Diagnostic::with_position(
@@ -144,9 +141,9 @@ impl NodeTrait for NodeBinaryOperation {
             self.left = Box::new(optimized_left.optimized.unwrap());
         } else if optimized_left.modifier.contains(OptimizedResultModifier::VAR_CONST_ACCESS) {
             if let NodeContent::Literal(literal) = optimized_left.optimized.unwrap().content()
-                && let Value::U64(value) = literal.value() && let Some(id_val) = value.value() {
-                id = Some(id_val);
+                && let Value::U32(value) = literal.value() && let Some(id_val) = value.value() {
                 self.id = id_val;
+                has_id = true;
             }
         }
 
@@ -166,7 +163,7 @@ impl NodeTrait for NodeBinaryOperation {
         match self.operator {
             TokenKind::PlusPlus | TokenKind::MinusMinus => {
                 let result = optimized_left.modifier.check_var_const_access(optimizer, Position::copy(&position));
-                if id.is_none() {
+                if !has_id {
                     optimizer.diagnostic_bag().add(Diagnostic::with_position(
                         DiagnosticKind::Error,
                         errors::OPM_ERROR_OPERATOR_EXPECTED_VAR_CONST.into(),

@@ -14,6 +14,7 @@ use crate::nodes::func_call::NodeFunctionCall;
 use crate::nodes::global::NodeGlobalScope;
 use crate::nodes::if_else::NodeIfElse;
 use crate::nodes::literal::NodeLiteral;
+use crate::nodes::no_op::NodeNoOperation;
 use crate::nodes::package_call::NodePackageCall;
 use crate::nodes::parameter::NodeParameter;
 use crate::nodes::return_::NodeReturn;
@@ -40,6 +41,7 @@ pub enum NodeContent {
     Break(NodeBreak),
     Compound(NodeCompound),
     Continue(NodeContinue),
+    Data(NodeData),
     Entrypoint(NodeEntrypoint),
     EndOfFile(NodeEndOfFile),
     For(Box<NodeFor>),
@@ -47,17 +49,17 @@ pub enum NodeContent {
     GlobalScope(NodeGlobalScope),
     IfElse(NodeIfElse),
     Literal(NodeLiteral),
+    NoOp(NodeNoOperation),
     PackageCall(Box<NodePackageCall>),
     Parameter(Box<NodeParameter>),
     Return(NodeReturn),
+    Specs(NodeDataSpecifications),
     TernaryOp(NodeTernaryOperation),
     Typeof(NodeTypeof),
     UnaryOp(NodeUnaryOperation),
     VarConstCall(Box<NodeVarConstCall>),
     VarConstDecl(Box<NodeVarConstDeclaration>),
     While(NodeWhile),
-    Data(NodeData),
-    Specs(NodeDataSpecifications),
 }
 
 pub struct Node {
@@ -91,6 +93,7 @@ impl NodeTrait for Node {
             NodeContent::Break(n) => n.show(indent, end),
             NodeContent::Compound(n) => n.show(indent, end),
             NodeContent::Continue(n) => n.show(indent, end),
+            NodeContent::Data(n) => n.show(indent, end),
             NodeContent::Entrypoint(n) => n.show(indent, end),
             NodeContent::EndOfFile(n) => n.show(indent, end),
             NodeContent::For(n) => n.show(indent, end),
@@ -98,17 +101,17 @@ impl NodeTrait for Node {
             NodeContent::GlobalScope(n) => n.show(indent, end),
             NodeContent::IfElse(n) => n.show(indent, end),
             NodeContent::Literal(n) => n.show(indent, end),
+            NodeContent::NoOp(n) => n.show(indent, end),
             NodeContent::PackageCall(n) => n.show(indent, end),
             NodeContent::Parameter(n) => n.show(indent, end),
             NodeContent::Return(n) => n.show(indent, end),
+            NodeContent::Specs(n) => n.show(indent, end),
             NodeContent::TernaryOp(n) => n.show(indent, end),
             NodeContent::Typeof(n) => n.show(indent, end),
             NodeContent::UnaryOp(n) => n.show(indent, end),
             NodeContent::VarConstCall(n) => n.show(indent, end),
             NodeContent::VarConstDecl(n) => n.show(indent, end),
             NodeContent::While(n) => n.show(indent, end),
-            NodeContent::Data(n) => n.show(indent, end),
-            NodeContent::Specs(n) => n.show(indent, end),
         }
     }
 
@@ -119,6 +122,7 @@ impl NodeTrait for Node {
             NodeContent::Break(n) => n.emit(emitter, position),
             NodeContent::Compound(n) => n.emit(emitter, position),
             NodeContent::Continue(n) => n.emit(emitter, position),
+            NodeContent::Data(n) => n.emit(emitter, position),
             NodeContent::Entrypoint(n) => n.emit(emitter, position),
             NodeContent::EndOfFile(n) => n.emit(emitter, position),
             NodeContent::For(n) => n.emit(emitter, position),
@@ -126,17 +130,17 @@ impl NodeTrait for Node {
             NodeContent::GlobalScope(n) => n.emit(emitter, position),
             NodeContent::IfElse(n) => n.emit(emitter, position),
             NodeContent::Literal(n) => n.emit(emitter, position),
+            NodeContent::NoOp(n) => n.emit(emitter, position),
             NodeContent::PackageCall(n) => n.emit(emitter, position),
             NodeContent::Parameter(n) => n.emit(emitter, position),
             NodeContent::Return(n) => n.emit(emitter, position),
+            NodeContent::Specs(n) => n.emit(emitter, position),
             NodeContent::TernaryOp(n) => n.emit(emitter, position),
             NodeContent::Typeof(n) => n.emit(emitter, position),
             NodeContent::UnaryOp(n) => n.emit(emitter, position),
             NodeContent::VarConstCall(n) => n.emit(emitter, position),
             NodeContent::VarConstDecl(n) => n.emit(emitter, position),
             NodeContent::While(n) => n.emit(emitter, position),
-            NodeContent::Data(n) => n.emit(emitter, position),
-            NodeContent::Specs(n) => n.emit(emitter, position),
         }
     }
 
@@ -147,6 +151,7 @@ impl NodeTrait for Node {
             NodeContent::Break(n) => n.set_id(id_gen, position),
             NodeContent::Compound(n) => n.set_id(id_gen, position),
             NodeContent::Continue(n) => n.set_id(id_gen, position),
+            NodeContent::Data(n) => n.set_id(id_gen, position),
             NodeContent::Entrypoint(n) => n.set_id(id_gen, position),
             NodeContent::EndOfFile(n) => n.set_id(id_gen, position),
             NodeContent::For(n) => n.set_id(id_gen, position),
@@ -154,17 +159,17 @@ impl NodeTrait for Node {
             NodeContent::GlobalScope(n) => n.set_id(id_gen, position),
             NodeContent::IfElse(n) => n.set_id(id_gen, position),
             NodeContent::Literal(n) => n.set_id(id_gen, position),
+            NodeContent::NoOp(n) => n.set_id(id_gen, position),
             NodeContent::PackageCall(n) => n.set_id(id_gen, position),
             NodeContent::Parameter(n) => n.set_id(id_gen, position),
             NodeContent::Return(n) => n.set_id(id_gen, position),
+            NodeContent::Specs(n) => n.set_id(id_gen, position),
             NodeContent::TernaryOp(n) => n.set_id(id_gen, position),
             NodeContent::Typeof(n) => n.set_id(id_gen, position),
             NodeContent::UnaryOp(n) => n.set_id(id_gen, position),
             NodeContent::VarConstCall(n) => n.set_id(id_gen, position),
             NodeContent::VarConstDecl(n) => n.set_id(id_gen, position),
             NodeContent::While(n) => n.set_id(id_gen, position),
-            NodeContent::Data(n) => n.set_id(id_gen, position),
-            NodeContent::Specs(n) => n.set_id(id_gen, position),
         }
     }
 
@@ -175,6 +180,7 @@ impl NodeTrait for Node {
             NodeContent::Break(n) => n.optimize(optimizer, position),
             NodeContent::Compound(n) => n.optimize(optimizer, position),
             NodeContent::Continue(n) => n.optimize(optimizer, position),
+            NodeContent::Data(n) => n.optimize(optimizer, position),
             NodeContent::Entrypoint(n) => n.optimize(optimizer, position),
             NodeContent::EndOfFile(n) => n.optimize(optimizer, position),
             NodeContent::For(n) => n.optimize(optimizer, position),
@@ -182,17 +188,17 @@ impl NodeTrait for Node {
             NodeContent::GlobalScope(n) => n.optimize(optimizer, position),
             NodeContent::IfElse(n) => n.optimize(optimizer, position),
             NodeContent::Literal(n) => n.optimize(optimizer, position),
+            NodeContent::NoOp(n) => n.optimize(optimizer, position),
             NodeContent::PackageCall(n) => n.optimize(optimizer, position),
             NodeContent::Parameter(n) => n.optimize(optimizer, position),
             NodeContent::Return(n) => n.optimize(optimizer, position),
+            NodeContent::Specs(n) => n.optimize(optimizer, position),
             NodeContent::TernaryOp(n) => n.optimize(optimizer, position),
             NodeContent::Typeof(n) => n.optimize(optimizer, position),
             NodeContent::UnaryOp(n) => n.optimize(optimizer, position),
             NodeContent::VarConstCall(n) => n.optimize(optimizer, position),
             NodeContent::VarConstDecl(n) => n.optimize(optimizer, position),
             NodeContent::While(n) => n.optimize(optimizer, position),
-            NodeContent::Data(n) => n.optimize(optimizer, position),
-            NodeContent::Specs(n) => n.optimize(optimizer, position),
         }
     }
 }

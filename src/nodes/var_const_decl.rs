@@ -11,7 +11,7 @@ use crate::utils::position::Position;
 
 pub struct NodeVarConstDeclaration {
     name: String,
-    id: u64,
+    id: u32,
     is_const: bool,
     value_type: Option<String>,
     expression: Option<Box<Node>>,
@@ -43,15 +43,15 @@ impl NodeTrait for NodeVarConstDeclaration {
 
     fn emit(&self, emitter: &mut Emitter, position: &Position) {
         if self.is_const {
-            emitter.write_u64(ApicaBytecode::ConstDecl as u64);
+            emitter.write_bytecode(ApicaBytecode::ConstDecl);
         } else {
-            emitter.write_u64(ApicaBytecode::VarDecl as u64);
+            emitter.write_bytecode(ApicaBytecode::VarDecl);
         }
-        emitter.write_u64(self.id);
+        emitter.write_u32(self.id);
 
         if let Some(value_type) = &self.value_type {
             match emitter.types().get(value_type) {
-                Some(ty) => emitter.write_u64(*ty as u64),
+                Some(ty) => emitter.write_type_bytecode(*ty),
                 None => {
                     emitter.diagnostic_bag().add(Diagnostic::with_position(
                         DiagnosticKind::Error,
@@ -61,14 +61,14 @@ impl NodeTrait for NodeVarConstDeclaration {
                 }
             }
         } else {
-            emitter.write_u64(ApicaTypeBytecode::Any as u64);
+            emitter.write_type_bytecode(ApicaTypeBytecode::Any);
         }
 
         if let Some(expression) = &self.expression {
             expression.emit(emitter, expression.position());
         } else {
-            emitter.write_u64(ApicaBytecode::Literal as u64);
-            emitter.write_u64(ApicaTypeBytecode::Null as u64);
+            emitter.write_bytecode(ApicaBytecode::Literal);
+            emitter.write_type_bytecode(ApicaTypeBytecode::Null);
         }
     }
 

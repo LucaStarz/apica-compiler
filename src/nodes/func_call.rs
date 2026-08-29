@@ -45,17 +45,17 @@ impl NodeTrait for NodeFunctionCall {
                 }
             };
 
-            emitter.write_u64(ApicaBytecode::BuiltinFuncCall as u64);
-            emitter.write_u64(builtin_function as u64);
+            emitter.write_bytecode(ApicaBytecode::BuiltinFuncCall);
+            emitter.write_builtin_func_bytecode(builtin_function);
 
-            emitter.write_u64(self.parameters.len() as u64);
+            emitter.write_u32(self.parameters.len() as u32);
             emitter.remove_modifier(EmitterModifier::BUILTIN);
             for param in self.parameters.iter() {
                 param.emit(emitter, param.position());
             }
 
             emitter.add_modifier(EmitterModifier::BUILTIN);
-            emitter.write_u64(ApicaBytecode::EndOfBlock as u64);
+            emitter.write_bytecode(ApicaBytecode::EndOfBlock);
         } else {
             emitter.diagnostic_bag().add(Diagnostic::with_position(
                 DiagnosticKind::Error,
@@ -66,15 +66,9 @@ impl NodeTrait for NodeFunctionCall {
     }
 
     fn set_id(&mut self, id_gen: &mut IdGenerator, _position: Position) {
-        let is_builtin = id_gen.modifier().contains(IdGeneratorModifier::BUILTIN);
         id_gen.remove_modifier(IdGeneratorModifier::BUILTIN);
-
         for param in self.parameters.iter_mut() {
             param.set_id(id_gen, Position::copy(param.position()));
-        }
-
-        if is_builtin {
-            id_gen.add_modifier(IdGeneratorModifier::BUILTIN);
         }
     }
 

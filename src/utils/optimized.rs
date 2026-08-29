@@ -12,10 +12,9 @@ bitflags! {
     pub struct OptimizedResultModifier: u8 {
         const NONE =                0b0000_0000;
         const ALWAYS_NULL =         0b0000_0001;
-        const USELESS =             0b0000_0010;
-        const OPTIMIZED =           0b0000_0100;
-        const LITERAL =             0b0000_1000;
-        const VAR_CONST_ACCESS =    0b0001_0000;
+        const OPTIMIZED =           0b0000_0010;
+        const LITERAL =             0b0000_0100;
+        const VAR_CONST_ACCESS =    0b0000_1000;
     }
 }
 

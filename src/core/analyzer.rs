@@ -125,7 +125,7 @@ fn check_specifications(root: &mut NodeCompound, diagnostic_bag: &mut Diagnostic
     success
 }
 
-fn extract_specifications(root: &mut NodeCompound, id_count: u64) {
+fn extract_specifications(root: &mut NodeCompound, id_count: u32) {
     let mutable_nodes = root.mut_nodes();
 
     if let Some(index) = mutable_nodes
@@ -136,7 +136,7 @@ fn extract_specifications(root: &mut NodeCompound, id_count: u64) {
         if let NodeContent::Specs(specs) = data_specs.mut_content() {
             specs.add_data_node(Node::new(
                 NodeContent::Data(NodeData::new(
-                    NodeDataContent::U64(id_count),
+                    NodeDataContent::U32(id_count),
                     ApicaSpecificationBytecode::IdCount
                 )),
                 Position::new()
@@ -185,7 +185,7 @@ fn extract_globals(root: &mut NodeCompound, diagnostic_bag: &mut DiagnosticBag) 
     }
 }
 
-fn set_ids(root: &mut NodeCompound, context: &mut CompilerContext) -> u64 {
+fn set_ids(root: &mut NodeCompound, context: &mut CompilerContext) -> u32 {
     let mut id_gen = IdGenerator::new(context);
     root.set_id(&mut id_gen, Position::new());
     id_gen.id_count()

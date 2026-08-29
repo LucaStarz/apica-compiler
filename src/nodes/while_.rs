@@ -2,7 +2,7 @@
 use crate::core::emitter::Emitter;
 use crate::core::id_gen::IdGenerator;
 use crate::core::optimizer::{Optimizer, OptimizerModifier};
-use crate::nodes::compound::NodeCompound;
+use crate::nodes::no_op::NodeNoOperation;
 use crate::nodes::node::{Node, NodeContent, NodeTrait};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
 use crate::utils::{errors, warnings};
@@ -32,7 +32,7 @@ impl NodeTrait for NodeWhile {
     }
 
     fn emit(&self, emitter: &mut Emitter, _position: &Position) {
-        emitter.write_u64(ApicaBytecode::While as u64);
+        emitter.write_bytecode(ApicaBytecode::While);
         self.condition.emit(emitter, self.condition.position());
         self.body.emit(emitter, self.body.position());
     }
@@ -42,7 +42,7 @@ impl NodeTrait for NodeWhile {
         self.body.set_id(id_gen, Position::copy(self.body.position()));
     }
 
-    fn optimize(&mut self, optimizer: &mut Optimizer, _position: Position) -> OptimizedResult {
+    fn optimize(&mut self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
         let mut is_useless = false;
 
         let optimized_condition = self.condition.optimize(optimizer, Position::copy(self.condition.position()));
@@ -69,15 +69,16 @@ impl NodeTrait for NodeWhile {
         let optimized_body = self.body.optimize(optimizer, Position::copy(self.body.position()));
         if optimized_body.modifier.contains(OptimizedResultModifier::OPTIMIZED) {
             self.body = Box::new(optimized_body.optimized.unwrap());
-        } else if optimized_body.modifier.contains(OptimizedResultModifier::USELESS) {
-            self.body = Box::new(Node::new(
-                NodeContent::Compound(NodeCompound::new(vec![])),
-                Position::copy(self.body.position()),
-            ))
         }
 
         match is_useless {
-            true => OptimizedResult::new(OptimizedResultModifier::ALWAYS_NULL | OptimizedResultModifier::USELESS, None),
+            true => OptimizedResult::new(
+                OptimizedResultModifier::ALWAYS_NULL | OptimizedResultModifier::OPTIMIZED, 
+                Some(Node::new(
+                    NodeContent::NoOp(NodeNoOperation::new()),
+                    position,
+                ))
+            ),
             false => OptimizedResult::new(OptimizedResultModifier::ALWAYS_NULL, None),
         }
     }

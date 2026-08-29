@@ -4,6 +4,8 @@ use std::fs;
 use std::io::Write;
 use apica_common::bytecodes::apica::ApicaBytecode;
 use apica_common::bytecodes::builtin_function::ApicaBuiltinFunctionBytecode;
+use apica_common::bytecodes::entrypoint::ApicaEntrypointBytecode;
+use apica_common::bytecodes::specification::ApicaSpecificationBytecode;
 use apica_common::bytecodes::types::ApicaTypeBytecode;
 use apica_common::values::value::Value;
 use crate::core::compiler_context::CompilerContext;
@@ -15,7 +17,6 @@ bitflags! {
     pub struct EmitterModifier : u8 {
         const NONE =            0b0000_0000;
         const BUILTIN =         0b0000_0001;
-        const UNPACK_COMPOUND = 0b0000_0010;
     }
 }
 
@@ -55,7 +56,7 @@ impl<'a> Emitter<'a> {
             self.output_file = None;
             _ = fs::remove_file(self.output_path.as_str());
         } else {
-            self.write_u64(ApicaBytecode::EndOfFile as u64);
+            self.write_bytecode(ApicaBytecode::EndOfFile);
             self.context.diagnostic_bag.add(Diagnostic::simple_message(
                 DiagnosticKind::Success,
                 "apic : source code emitted successfully".into(),
@@ -167,5 +168,35 @@ impl<'a> Emitter<'a> {
                 ));
             }
         }
+    }
+
+    pub fn write_bytecode(&mut self, data: ApicaBytecode) {
+        if self.is_mock { return; }
+
+        self.write_u32(data.into());
+    }
+    
+    pub fn write_builtin_func_bytecode(&mut self, data: ApicaBuiltinFunctionBytecode) {
+        if self.is_mock { return; }
+        
+        self.write_u32(data.into());
+    }
+    
+    pub fn write_type_bytecode(&mut self, data: ApicaTypeBytecode) {
+        if self.is_mock { return; }
+        
+        self.write_u8(data.into());
+    }
+    
+    pub fn write_spec_bytecode(&mut self, data: ApicaSpecificationBytecode) {
+        if self.is_mock { return; }
+        
+        self.write_u16(data.into());
+    }
+    
+    pub fn write_entrypoint_bytecode(&mut self, data: ApicaEntrypointBytecode) {
+        if self.is_mock { return; }
+        
+        self.write_u8(data.into());
     }
 }

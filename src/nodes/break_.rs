@@ -22,7 +22,7 @@ impl NodeTrait for NodeBreak {
     }
 
     fn emit(&self, emitter: &mut Emitter, _position: &Position) {
-        emitter.write_u64(ApicaBytecode::Break as u64);
+        emitter.write_bytecode(ApicaBytecode::Break);
     }
 
     fn set_id(&mut self, _id_gen: &mut IdGenerator, _position: Position) {

@@ -1,5 +1,5 @@
 ﻿use apica_common::bytecodes::apica::ApicaBytecode;
-use apica_common::values::u64::ValueU64;
+use apica_common::values::u32::ValueU32;
 use apica_common::values::value::{Value, ValueTrait};
 use crate::core::emitter::{Emitter, EmitterModifier};
 use crate::core::id_gen::{IdGenerator, IdGeneratorModifier};
@@ -13,7 +13,7 @@ use crate::utils::position::Position;
 
 pub struct NodeVarConstCall {
     name: String,
-    id: u64,
+    id: u32,
 }
 
 impl NodeVarConstCall {
@@ -41,8 +41,8 @@ impl NodeTrait for NodeVarConstCall {
                 }
             };
         } else {
-            emitter.write_u64(ApicaBytecode::VarConstCall as u64);
-            emitter.write_u64(self.id);
+            emitter.write_bytecode(ApicaBytecode::VarConstCall);
+            emitter.write_u32(self.id);
         }
     }
 
@@ -80,7 +80,7 @@ impl NodeTrait for NodeVarConstCall {
             OptimizedResult::new(
                 OptimizedResultModifier::VAR_CONST_ACCESS,
                 Some(Node::new(
-                    NodeContent::Literal(NodeLiteral::new(Value::U64(ValueU64::with_value(self.id)))),
+                    NodeContent::Literal(NodeLiteral::new(Value::U32(ValueU32::with_value(self.id)))),
                     position,
                 ))
             )

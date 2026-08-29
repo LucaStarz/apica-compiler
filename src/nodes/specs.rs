@@ -41,7 +41,7 @@ impl NodeTrait for NodeDataSpecifications {
             data.emit(emitter, data.position());
         }
 
-        emitter.write_u64(ApicaSpecificationBytecode::EndOfSpecification as u64);
+        emitter.write_spec_bytecode(ApicaSpecificationBytecode::EndOfSpecification);
     }
 
     fn set_id(&mut self, _id_gen: &mut IdGenerator, _position: Position) {

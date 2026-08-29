@@ -73,17 +73,17 @@ impl NodeTrait for NodeUnaryOperation {
     fn emit(&self, emitter: &mut Emitter, position: &Position) {
         match self.operator {
             TokenKind::PlusPlus => {
-                emitter.write_u64(ApicaBytecode::LeftIncrement as u64);
+                emitter.write_bytecode(ApicaBytecode::LeftIncrement);
                 emitter.write_u64(self.id);
                 return;
             },
             TokenKind::MinusMinus => {
-                emitter.write_u64(ApicaBytecode::LeftDecrement as u64);
+                emitter.write_bytecode(ApicaBytecode::LeftDecrement);
                 emitter.write_u64(self.id);
                 return;
             },
 
-            TokenKind::Bang => emitter.write_u64(ApicaBytecode::Not as u64),
+            TokenKind::Bang => emitter.write_bytecode(ApicaBytecode::Not),
 
             _ => {
                 emitter.diagnostic_bag().add(Diagnostic::with_position(

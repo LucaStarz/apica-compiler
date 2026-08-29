@@ -37,9 +37,9 @@ impl NodeTrait for NodeTypeof {
             }
         };
 
-        emitter.write_u64(ApicaBytecode::Literal as u64);
-        emitter.write_u64(ApicaTypeBytecode::Type as u64);
-        emitter.write_u64(declared_type as u64);
+        emitter.write_bytecode(ApicaBytecode::Literal);
+        emitter.write_type_bytecode(ApicaTypeBytecode::Type);
+        emitter.write_type_bytecode(declared_type);
     }
 
     fn set_id(&mut self, _id_gen: &mut IdGenerator, _position: Position) {

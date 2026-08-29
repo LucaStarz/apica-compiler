@@ -1,6 +1,6 @@
 ﻿use apica_common::bytecodes::apica::ApicaBytecode;
 use apica_common::bytecodes::entrypoint::ApicaEntrypointBytecode;
-use crate::core::emitter::{Emitter, EmitterModifier};
+use crate::core::emitter::Emitter;
 use crate::core::id_gen::IdGenerator;
 use crate::core::optimizer::{Optimizer, OptimizerModifier};
 use crate::nodes::node::{Node, NodeTrait};
@@ -37,12 +37,10 @@ impl NodeTrait for NodeEntrypoint {
     }
 
     fn emit(&self, emitter: &mut Emitter, _position: &Position) {
-        emitter.write_u64(ApicaBytecode::Entrypoint as u64);
-        emitter.write_u64(self.bytecode as u64);
+        emitter.write_bytecode(ApicaBytecode::Entrypoint);
+        emitter.write_entrypoint_bytecode(self.bytecode);
 
-        emitter.add_modifier(EmitterModifier::UNPACK_COMPOUND);
         self.body.emit(emitter, self.body.position());
-        emitter.remove_modifier(EmitterModifier::UNPACK_COMPOUND);
     }
 
     fn set_id(&mut self, id_gen: &mut IdGenerator, _position: Position) {
@@ -51,7 +49,10 @@ impl NodeTrait for NodeEntrypoint {
 
     fn optimize(&mut self, optimizer: &mut Optimizer, _position: Position) -> OptimizedResult {
         optimizer.add_modifier(OptimizerModifier::IGNORE_COMPOUND);
-        self.body.optimize(optimizer, Position::copy(self.body.position()));
+        let optimized_body = self.body.optimize(optimizer, Position::copy(self.body.position()));
+        if optimized_body.modifier.contains(OptimizedResultModifier::OPTIMIZED) {
+            self.body = Box::new(optimized_body.optimized.unwrap());
+        }
 
         OptimizedResult::new(
             OptimizedResultModifier::NONE,

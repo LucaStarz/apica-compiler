@@ -1,7 +1,7 @@
-﻿use crate::core::emitter::{Emitter, EmitterModifier};
+﻿use crate::core::emitter::Emitter;
 use crate::core::id_gen::{IdGenerator, IdGeneratorModifier};
 use crate::core::optimizer::Optimizer;
-use crate::nodes::node::{Node, NodeTrait};
+use crate::nodes::node::{Node, NodeContent, NodeTrait};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
 use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
 use crate::utils::position::Position;
@@ -28,9 +28,7 @@ impl NodeTrait for NodeGlobalScope {
     }
 
     fn emit(&self, emitter: &mut Emitter, _position: &Position) {
-        emitter.add_modifier(EmitterModifier::UNPACK_COMPOUND);
         self.contained.emit(emitter, self.contained.position());
-        emitter.remove_modifier(EmitterModifier::UNPACK_COMPOUND);
     }
 
     fn set_id(&mut self, id_gen: &mut IdGenerator, _position: Position) {
@@ -48,13 +46,16 @@ impl NodeTrait for NodeGlobalScope {
                 position,
             ));
             return optimized;
-        } else if optimized.modifier.contains(OptimizedResultModifier::USELESS) {
-            return OptimizedResult::new(
-                OptimizedResultModifier::USELESS,
-                None
-            );
         } else if optimized.modifier.contains(OptimizedResultModifier::OPTIMIZED) {
-            self.contained = Box::new(optimized.optimized.unwrap());
+            let contained_node = optimized.optimized.unwrap();
+            if matches!(contained_node.content(), NodeContent::NoOp(_)) {
+                return OptimizedResult::new(
+                    OptimizedResultModifier::OPTIMIZED,
+                    Some(contained_node)
+                );
+            } else {
+                self.contained = Box::new(contained_node);
+            }
         }
 
         OptimizedResult::new(
