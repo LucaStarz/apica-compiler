@@ -1,12 +1,13 @@
-﻿use apica_common::bytecodes::apica::ApicaBytecode;
+﻿use crate::core::analyzer::analyzer::Analyzer;
+use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
-use crate::core::id_gen::IdGenerator;
 use crate::core::optimizer::Optimizer;
 use crate::nodes::node::{Node, NodeTrait};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
-use crate::utils::errors;
+use crate::utils::constants::errors;
 use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
 use crate::utils::position::Position;
+use apica_common::bytecodes::apica::ApicaBytecode;
 
 pub struct NodeReturn {
     expression: Option<Box<Node>>,
@@ -30,18 +31,9 @@ impl NodeTrait for NodeReturn {
         }
     }
 
-    fn emit(&self, emitter: &mut Emitter, _position: &Position) {
-        if let Some(expression) = &self.expression {
-            emitter.write_bytecode(ApicaBytecode::FilledReturn);
-            expression.emit(emitter, expression.position());
-        } else {
-            emitter.write_bytecode(ApicaBytecode::BlankReturn);
-        }
-    }
-
-    fn set_id(&mut self, id_gen: &mut IdGenerator, _position: Position) {
+    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, _position: Position) {
         if let Some(expression) = &mut self.expression {
-            expression.set_id(id_gen, Position::copy(expression.position()));
+            expression.analyze(analyzer, context, Position::copy(expression.position()));
         }
     }
 
@@ -63,5 +55,14 @@ impl NodeTrait for NodeReturn {
             OptimizedResultModifier::ALWAYS_NULL,
             None
         )
+    }
+
+    fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, _position: &Position) {
+        if let Some(expression) = &self.expression {
+            emitter.write_bytecode(context, ApicaBytecode::FilledReturn);
+            expression.emit(emitter, context, expression.position());
+        } else {
+            emitter.write_bytecode(context, ApicaBytecode::BlankReturn);
+        }
     }
 }

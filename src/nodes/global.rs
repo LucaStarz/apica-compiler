@@ -1,11 +1,13 @@
-﻿use crate::core::emitter::Emitter;
-use crate::core::id_gen::{IdGenerator, IdGeneratorModifier};
+﻿use crate::core::analyzer::analyzer::Analyzer;
+use crate::core::compiler_context::CompilerContext;
+use crate::core::emitter::Emitter;
 use crate::core::optimizer::Optimizer;
 use crate::nodes::node::{Node, NodeContent, NodeTrait};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
 use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
 use crate::utils::position::Position;
-use crate::utils::warnings;
+use crate::utils::constants::{errors, warnings};
+use crate::utils::modifiers::id::IdCheckerModifier;
 
 pub struct NodeGlobalScope {
     contained: Box<Node>,
@@ -27,25 +29,27 @@ impl NodeTrait for NodeGlobalScope {
         indent.pop();
     }
 
-    fn emit(&self, emitter: &mut Emitter, _position: &Position) {
-        self.contained.emit(emitter, self.contained.position());
-    }
-
-    fn set_id(&mut self, id_gen: &mut IdGenerator, _position: Position) {
-        id_gen.add_modifier(IdGeneratorModifier::GLOBAL);
-        self.contained.set_id(id_gen, Position::copy(self.contained.position()));
-        id_gen.remove_modifier(IdGeneratorModifier::GLOBAL);
+    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, _position: Position) {
+        analyzer.id_check().add_modifier(IdCheckerModifier::GLOBAL);
+        self.contained.analyze(analyzer, context, Position::copy(self.contained.position()));
+        analyzer.id_check().remove_modifier(IdCheckerModifier::GLOBAL);
     }
 
     fn optimize(&mut self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
         let optimized = self.contained.optimize(optimizer, Position::copy(self.contained.position()));
-        if optimized.modifier.contains(OptimizedResultModifier::LITERAL) {
+        if optimized.modifier.intersects(OptimizedResultModifier::LITERAL) {
             optimizer.diagnostic_bag().add(Diagnostic::with_position(
                 DiagnosticKind::Warning,
                 warnings::OPM_WRN_USELESS_GLOBAL.into(),
                 position,
             ));
             return optimized;
+        } else if optimized.modifier.contains(OptimizedResultModifier::ALWAYS_NULL) && !matches!(self.contained.content(), NodeContent::VarConstDecl(_)) {
+            optimizer.diagnostic_bag().add(Diagnostic::with_position(
+                DiagnosticKind::Error,
+                errors::OPM_ERROR_UNEXPECTED_GLOBAL_EXPRESSION.into(),
+                position,
+            ));
         } else if optimized.modifier.contains(OptimizedResultModifier::OPTIMIZED) {
             let contained_node = optimized.optimized.unwrap();
             if matches!(contained_node.content(), NodeContent::NoOp(_)) {
@@ -58,13 +62,14 @@ impl NodeTrait for NodeGlobalScope {
             }
         }
 
+
         OptimizedResult::new(
-            if optimized.modifier.contains(OptimizedResultModifier::ALWAYS_NULL) {
-                OptimizedResultModifier::ALWAYS_NULL
-            } else {
-                OptimizedResultModifier::NONE
-            },
+            OptimizedResultModifier::NONE,
             None
         )
+    }
+
+    fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, _position: &Position) {
+        self.contained.emit(emitter, context, self.contained.position());
     }
 }

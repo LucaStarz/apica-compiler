@@ -1,5 +1,6 @@
-﻿use crate::core::emitter::Emitter;
-use crate::core::id_gen::IdGenerator;
+﻿use crate::core::analyzer::analyzer::Analyzer;
+use crate::core::compiler_context::CompilerContext;
+use crate::core::emitter::Emitter;
 use crate::core::optimizer::Optimizer;
 use crate::nodes::bad::NodeBad;
 use crate::nodes::binary::NodeBinaryOperation;
@@ -30,9 +31,9 @@ use crate::utils::position::Position;
 
 pub trait NodeTrait {
     fn show(&self, indent: &mut String, end: char);
-    fn emit(&self, emitter: &mut Emitter, position: &Position);
-    fn set_id(&mut self, id_gen: &mut IdGenerator, position: Position);
+    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position);
     fn optimize(&mut self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult;
+    fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, position: &Position);
 }
 
 pub enum NodeContent {
@@ -55,7 +56,7 @@ pub enum NodeContent {
     Return(NodeReturn),
     Specs(NodeDataSpecifications),
     TernaryOp(NodeTernaryOperation),
-    Typeof(NodeTypeof),
+    Typeof(Box<NodeTypeof>),
     UnaryOp(NodeUnaryOperation),
     VarConstCall(Box<NodeVarConstCall>),
     VarConstDecl(Box<NodeVarConstDeclaration>),
@@ -115,66 +116,37 @@ impl NodeTrait for Node {
         }
     }
 
-    fn emit(&self, emitter: &mut Emitter, position: &Position) {
-        match &self.content {
-            NodeContent::Bad(n) => n.emit(emitter, position),
-            NodeContent::BinaryOp(n) => n.emit(emitter, position),
-            NodeContent::Break(n) => n.emit(emitter, position),
-            NodeContent::Compound(n) => n.emit(emitter, position),
-            NodeContent::Continue(n) => n.emit(emitter, position),
-            NodeContent::Data(n) => n.emit(emitter, position),
-            NodeContent::Entrypoint(n) => n.emit(emitter, position),
-            NodeContent::EndOfFile(n) => n.emit(emitter, position),
-            NodeContent::For(n) => n.emit(emitter, position),
-            NodeContent::FunctionCall(n) => n.emit(emitter, position),
-            NodeContent::GlobalScope(n) => n.emit(emitter, position),
-            NodeContent::IfElse(n) => n.emit(emitter, position),
-            NodeContent::Literal(n) => n.emit(emitter, position),
-            NodeContent::NoOp(n) => n.emit(emitter, position),
-            NodeContent::PackageCall(n) => n.emit(emitter, position),
-            NodeContent::Parameter(n) => n.emit(emitter, position),
-            NodeContent::Return(n) => n.emit(emitter, position),
-            NodeContent::Specs(n) => n.emit(emitter, position),
-            NodeContent::TernaryOp(n) => n.emit(emitter, position),
-            NodeContent::Typeof(n) => n.emit(emitter, position),
-            NodeContent::UnaryOp(n) => n.emit(emitter, position),
-            NodeContent::VarConstCall(n) => n.emit(emitter, position),
-            NodeContent::VarConstDecl(n) => n.emit(emitter, position),
-            NodeContent::While(n) => n.emit(emitter, position),
-        }
-    }
-
-    fn set_id(&mut self, id_gen: &mut IdGenerator, position: Position) {
+    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) {
         match &mut self.content {
-            NodeContent::Bad(n) => n.set_id(id_gen, position),
-            NodeContent::BinaryOp(n) => n.set_id(id_gen, position),
-            NodeContent::Break(n) => n.set_id(id_gen, position),
-            NodeContent::Compound(n) => n.set_id(id_gen, position),
-            NodeContent::Continue(n) => n.set_id(id_gen, position),
-            NodeContent::Data(n) => n.set_id(id_gen, position),
-            NodeContent::Entrypoint(n) => n.set_id(id_gen, position),
-            NodeContent::EndOfFile(n) => n.set_id(id_gen, position),
-            NodeContent::For(n) => n.set_id(id_gen, position),
-            NodeContent::FunctionCall(n) => n.set_id(id_gen, position),
-            NodeContent::GlobalScope(n) => n.set_id(id_gen, position),
-            NodeContent::IfElse(n) => n.set_id(id_gen, position),
-            NodeContent::Literal(n) => n.set_id(id_gen, position),
-            NodeContent::NoOp(n) => n.set_id(id_gen, position),
-            NodeContent::PackageCall(n) => n.set_id(id_gen, position),
-            NodeContent::Parameter(n) => n.set_id(id_gen, position),
-            NodeContent::Return(n) => n.set_id(id_gen, position),
-            NodeContent::Specs(n) => n.set_id(id_gen, position),
-            NodeContent::TernaryOp(n) => n.set_id(id_gen, position),
-            NodeContent::Typeof(n) => n.set_id(id_gen, position),
-            NodeContent::UnaryOp(n) => n.set_id(id_gen, position),
-            NodeContent::VarConstCall(n) => n.set_id(id_gen, position),
-            NodeContent::VarConstDecl(n) => n.set_id(id_gen, position),
-            NodeContent::While(n) => n.set_id(id_gen, position),
+            NodeContent::Bad(n) => n.analyze(analyzer, context, position),
+            NodeContent::BinaryOp(n) => n.analyze(analyzer, context, position),
+            NodeContent::Break(n) => n.analyze(analyzer, context, position),
+            NodeContent::Compound(n) => n.analyze(analyzer, context, position),
+            NodeContent::Continue(n) => n.analyze(analyzer, context, position),
+            NodeContent::Data(n) => n.analyze(analyzer, context, position),
+            NodeContent::Entrypoint(n) => n.analyze(analyzer, context, position),
+            NodeContent::EndOfFile(n) => n.analyze(analyzer, context, position),
+            NodeContent::For(n) => n.analyze(analyzer, context, position),
+            NodeContent::FunctionCall(n) => n.analyze(analyzer, context, position),
+            NodeContent::GlobalScope(n) => n.analyze(analyzer, context, position),
+            NodeContent::IfElse(n) => n.analyze(analyzer, context, position),
+            NodeContent::Literal(n) => n.analyze(analyzer, context, position),
+            NodeContent::NoOp(n) => n.analyze(analyzer, context, position),
+            NodeContent::PackageCall(n) => n.analyze(analyzer, context, position),
+            NodeContent::Parameter(n) => n.analyze(analyzer, context, position),
+            NodeContent::Return(n) => n.analyze(analyzer, context, position),
+            NodeContent::Specs(n) => n.analyze(analyzer, context, position),
+            NodeContent::TernaryOp(n) => n.analyze(analyzer, context, position),
+            NodeContent::Typeof(n) => n.analyze(analyzer, context, position),
+            NodeContent::UnaryOp(n) => n.analyze(analyzer, context, position),
+            NodeContent::VarConstCall(n) => n.analyze(analyzer, context, position),
+            NodeContent::VarConstDecl(n) => n.analyze(analyzer, context, position),
+            NodeContent::While(n) => n.analyze(analyzer, context, position),
         }
     }
 
     fn optimize(&mut self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
-        match &mut self.content { 
+        match &mut self.content {
             NodeContent::Bad(n) => n.optimize(optimizer, position),
             NodeContent::BinaryOp(n) => n.optimize(optimizer, position),
             NodeContent::Break(n) => n.optimize(optimizer, position),
@@ -199,6 +171,35 @@ impl NodeTrait for Node {
             NodeContent::VarConstCall(n) => n.optimize(optimizer, position),
             NodeContent::VarConstDecl(n) => n.optimize(optimizer, position),
             NodeContent::While(n) => n.optimize(optimizer, position),
+        }
+    }
+
+    fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, position: &Position) {
+        match &self.content {
+            NodeContent::Bad(n) => n.emit(emitter, context, position),
+            NodeContent::BinaryOp(n) => n.emit(emitter, context, position),
+            NodeContent::Break(n) => n.emit(emitter, context, position),
+            NodeContent::Compound(n) => n.emit(emitter, context, position),
+            NodeContent::Continue(n) => n.emit(emitter, context, position),
+            NodeContent::Data(n) => n.emit(emitter, context, position),
+            NodeContent::Entrypoint(n) => n.emit(emitter, context, position),
+            NodeContent::EndOfFile(n) => n.emit(emitter, context, position),
+            NodeContent::For(n) => n.emit(emitter, context, position),
+            NodeContent::FunctionCall(n) => n.emit(emitter, context, position),
+            NodeContent::GlobalScope(n) => n.emit(emitter, context, position),
+            NodeContent::IfElse(n) => n.emit(emitter, context, position),
+            NodeContent::Literal(n) => n.emit(emitter, context, position),
+            NodeContent::NoOp(n) => n.emit(emitter, context, position),
+            NodeContent::PackageCall(n) => n.emit(emitter, context, position),
+            NodeContent::Parameter(n) => n.emit(emitter, context, position),
+            NodeContent::Return(n) => n.emit(emitter, context, position),
+            NodeContent::Specs(n) => n.emit(emitter, context, position),
+            NodeContent::TernaryOp(n) => n.emit(emitter, context, position),
+            NodeContent::Typeof(n) => n.emit(emitter, context, position),
+            NodeContent::UnaryOp(n) => n.emit(emitter, context, position),
+            NodeContent::VarConstCall(n) => n.emit(emitter, context, position),
+            NodeContent::VarConstDecl(n) => n.emit(emitter, context, position),
+            NodeContent::While(n) => n.emit(emitter, context, position),
         }
     }
 }

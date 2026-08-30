@@ -1,13 +1,14 @@
-﻿use apica_common::bytecodes::apica::ApicaBytecode;
+﻿use crate::core::analyzer::analyzer::Analyzer;
+use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
-use crate::core::id_gen::IdGenerator;
 use crate::core::optimizer::{Optimizer, OptimizerModifier};
 use crate::nodes::no_op::NodeNoOperation;
 use crate::nodes::node::{Node, NodeContent, NodeTrait};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
-use crate::utils::{errors, warnings};
 use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
 use crate::utils::position::Position;
+use crate::utils::constants::{errors, warnings};
+use apica_common::bytecodes::apica::ApicaBytecode;
 
 pub struct NodeWhile {
     condition: Box<Node>,
@@ -31,15 +32,9 @@ impl NodeTrait for NodeWhile {
         indent.pop();
     }
 
-    fn emit(&self, emitter: &mut Emitter, _position: &Position) {
-        emitter.write_bytecode(ApicaBytecode::While);
-        self.condition.emit(emitter, self.condition.position());
-        self.body.emit(emitter, self.body.position());
-    }
-
-    fn set_id(&mut self, id_gen: &mut IdGenerator, _position: Position) {
-        self.condition.set_id(id_gen, Position::copy(self.condition.position()));
-        self.body.set_id(id_gen, Position::copy(self.body.position()));
+    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, _position: Position) {
+        self.condition.analyze(analyzer, context, Position::copy(self.condition.position()));
+        self.body.analyze(analyzer, context, Position::copy(self.body.position()));
     }
 
     fn optimize(&mut self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
@@ -81,5 +76,11 @@ impl NodeTrait for NodeWhile {
             ),
             false => OptimizedResult::new(OptimizedResultModifier::ALWAYS_NULL, None),
         }
+    }
+
+    fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, _position: &Position) {
+        emitter.write_bytecode(context, ApicaBytecode::While);
+        self.condition.emit(emitter, context, self.condition.position());
+        self.body.emit(emitter, context, self.body.position());
     }
 }

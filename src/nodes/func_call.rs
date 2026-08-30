@@ -1,21 +1,25 @@
-﻿use apica_common::bytecodes::apica::ApicaBytecode;
-use crate::core::emitter::{Emitter, EmitterModifier};
-use crate::core::id_gen::{IdGenerator, IdGeneratorModifier};
+﻿use crate::core::emitter::Emitter;
 use crate::core::optimizer::{Optimizer, OptimizerModifier};
 use crate::nodes::node::{Node, NodeTrait};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
-use crate::utils::errors;
+use crate::utils::constants::errors;
 use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
 use crate::utils::position::Position;
+use apica_common::bytecodes::apica::ApicaBytecode;
+use apica_common::bytecodes::builtin_function::ApicaBuiltinFunctionBytecode;
+use crate::core::analyzer::analyzer::Analyzer;
+use crate::core::compiler_context::CompilerContext;
+use crate::utils::modifiers::id::IdCheckerModifier;
 
 pub struct NodeFunctionCall {
     name: String,
     parameters: Vec<Node>,
+    bytecode: Option<ApicaBuiltinFunctionBytecode>
 }
 
 impl NodeFunctionCall {
     pub fn new(name: String, parameters: Vec<Node>) -> NodeFunctionCall {
-        NodeFunctionCall { name, parameters }
+        NodeFunctionCall { name, parameters, bytecode: None }
     }
 }
 
@@ -31,44 +35,46 @@ impl NodeTrait for NodeFunctionCall {
         indent.pop();
     }
 
-    fn emit(&self, emitter: &mut Emitter, position: &Position) {
-        if emitter.modifier().contains(EmitterModifier::BUILTIN) {
-            let builtin_function = match emitter.builtin_functions().get(&self.name) {
+    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) {
+        if analyzer.id_check().modifier().contains(IdCheckerModifier::BUILTIN) {
+            let builtin_function = match context.functions.get(&self.name) {
                 Some(builtin) => builtin.clone(),
                 None => {
-                    emitter.diagnostic_bag().add(Diagnostic::with_position(
+                    context.diagnostic_bag.add(Diagnostic::with_position(
                         DiagnosticKind::Error,
-                        errors::EMT_ERROR_UNKNOWN_BUILTIN_FUNCTION_CALL.into(),
-                        Position::copy(position),
+                        errors::ANL_ERROR_UNKNOWN_BUILTIN_FUNCTION_CALL.into(),
+                        Position::copy(&position),
                     ));
                     return;
                 }
             };
+            self.bytecode = Some(builtin_function.bytecode().clone());
 
-            emitter.write_bytecode(ApicaBytecode::BuiltinFuncCall);
-            emitter.write_builtin_func_bytecode(builtin_function);
+            let parameters_size = builtin_function.expected_parameters();
+            if self.parameters.len() < parameters_size {
+                context.diagnostic_bag.add(Diagnostic::with_position(
+                    DiagnosticKind::Error,
+                    format!("{}. Expected {}, but got {}", errors::ANL_ERROR_TOO_FEW_ARGUMENTS, parameters_size, self.parameters.len()),
+                    position,
+                ));
+            } else if self.parameters.len() > parameters_size {
+                let last_is_args = if let Some(last_param) = builtin_function.parameters().last() {
+                    last_param.name().is_none()
+                } else { false };
 
-            emitter.write_u32(self.parameters.len() as u32);
-            emitter.remove_modifier(EmitterModifier::BUILTIN);
-            for param in self.parameters.iter() {
-                param.emit(emitter, param.position());
+                if !last_is_args {
+                    context.diagnostic_bag.add(Diagnostic::with_position(
+                        DiagnosticKind::Error,
+                        format!("{}. Expected {}, but got {}", errors::ANL_ERROR_TOO_MANY_ARGUMENTS, parameters_size, self.parameters.len()),
+                        position,
+                    ));
+                }
             }
-
-            emitter.add_modifier(EmitterModifier::BUILTIN);
-            emitter.write_bytecode(ApicaBytecode::EndOfBlock);
-        } else {
-            emitter.diagnostic_bag().add(Diagnostic::with_position(
-                DiagnosticKind::Error,
-                errors::EMT_ERROR_UNKNOWN_FUNCTION_CALL.into(),
-                Position::copy(position),
-            ));
         }
-    }
-
-    fn set_id(&mut self, id_gen: &mut IdGenerator, _position: Position) {
-        id_gen.remove_modifier(IdGeneratorModifier::BUILTIN);
+        
+        analyzer.id_check().remove_modifier(IdCheckerModifier::BUILTIN);
         for param in self.parameters.iter_mut() {
-            param.set_id(id_gen, Position::copy(param.position()));
+            param.analyze(analyzer, context, Position::copy(param.position()));
         }
     }
 
@@ -82,5 +88,25 @@ impl NodeTrait for NodeFunctionCall {
             OptimizedResultModifier::NONE,
             None
         )
+    }
+
+    fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, position: &Position) {
+        if let Some(bytecode) = &self.bytecode {
+            emitter.write_bytecode(context, ApicaBytecode::BuiltinFuncCall);
+            emitter.write_builtin_func_bytecode(context, *bytecode);
+
+            emitter.write_u32(context, self.parameters.len() as u32);
+            for param in self.parameters.iter() {
+                param.emit(emitter, context, param.position());
+            }
+
+            emitter.write_bytecode(context, ApicaBytecode::EndOfBlock);
+        } else {
+            context.diagnostic_bag.add(Diagnostic::with_position(
+                DiagnosticKind::Error,
+                errors::EMT_ERROR_UNKNOWN_FUNCTION_CALL.into(),
+                Position::copy(position),
+            ));
+        }
     }
 }

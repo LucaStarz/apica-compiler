@@ -1,6 +1,7 @@
 use apica_common::bytecodes::specification::ApicaSpecificationBytecode;
+use crate::core::analyzer::analyzer::Analyzer;
+use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
-use crate::core::id_gen::IdGenerator;
 use crate::core::optimizer::Optimizer;
 use crate::nodes::node::NodeTrait;
 use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
@@ -46,18 +47,14 @@ impl NodeTrait for NodeData {
         print!(">{}", end);
     }
 
-    fn emit(&self, emitter: &mut Emitter, _position: &Position) {
-        emitter.write_spec_bytecode(self.bytecode);
-        match &self.value {
-            NodeDataContent::Bool(val) => emitter.write_u8(if *val { 1 } else { 0 }),
-            NodeDataContent::String(val) => emitter.write_string(&val),
-            NodeDataContent::U32(val) => emitter.write_u32(*val),
-            NodeDataContent::U64(val) => emitter.write_u64(*val),
+    fn analyze(&mut self, analyzer: &mut Analyzer, _context: &mut CompilerContext, _position: Position) {
+        match self.bytecode { 
+            ApicaSpecificationBytecode::Title => analyzer.spec_check().detect_title(),
+            ApicaSpecificationBytecode::Id => analyzer.spec_check().detect_id(),
+            ApicaSpecificationBytecode::Version => analyzer.spec_check().detect_version(),
+            
+            _ => {},
         }
-    }
-
-    fn set_id(&mut self, _id_gen: &mut IdGenerator, _position: Position) {
-
     }
 
     fn optimize(&mut self, _optimizer: &mut Optimizer, _position: Position) -> OptimizedResult {
@@ -65,5 +62,15 @@ impl NodeTrait for NodeData {
             OptimizedResultModifier::NONE,
             None
         )
+    }
+
+    fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, _position: &Position) {
+        emitter.write_spec_bytecode(context, self.bytecode);
+        match &self.value {
+            NodeDataContent::Bool(val) => emitter.write_u8(context, if *val { 1 } else { 0 }),
+            NodeDataContent::String(val) => emitter.write_string(context, &val),
+            NodeDataContent::U32(val) => emitter.write_u32(context, *val),
+            NodeDataContent::U64(val) => emitter.write_u64(context, *val),
+        }
     }
 }

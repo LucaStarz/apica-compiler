@@ -1,13 +1,14 @@
-﻿use apica_common::bytecodes::apica::ApicaBytecode;
+﻿use crate::core::analyzer::analyzer::Analyzer;
+use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
-use crate::core::id_gen::IdGenerator;
 use crate::core::optimizer::{Optimizer, OptimizerModifier};
 use crate::nodes::no_op::NodeNoOperation;
 use crate::nodes::node::{Node, NodeContent, NodeTrait};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
 use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
 use crate::utils::position::Position;
-use crate::utils::warnings;
+use crate::utils::constants::warnings;
+use apica_common::bytecodes::apica::ApicaBytecode;
 
 pub struct NodeCompound {
     nodes: Vec<Node>,
@@ -26,9 +27,20 @@ impl NodeCompound {
         &mut self.nodes
     }
 
-    pub fn emit_root(&self, emitter: &mut Emitter) {
+    pub fn analyze_root(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext) {
+        analyzer.id_check().push_context();
+
+        for node in self.nodes.iter_mut() {
+            analyzer.is_main_scope = true;
+            node.analyze(analyzer, context, Position::copy(node.position()));
+        }
+
+        analyzer.id_check().pop_context(context);
+    }
+
+    pub fn emit_root(&self, emitter: &mut Emitter, context: &mut CompilerContext) {
         for node in &self.nodes {
-            node.emit(emitter, node.position());
+            node.emit(emitter, context, node.position());
         }
     }
 }
@@ -50,25 +62,14 @@ impl NodeTrait for NodeCompound {
         indent.pop();
     }
 
-    fn emit(&self, emitter: &mut Emitter, _position: &Position) {
-        emitter.write_bytecode(ApicaBytecode::Compound);
-        emitter.write_u32(self.nodes.len() as u32);
-        
-        for node in self.nodes.iter() {
-            node.emit(emitter, node.position());
-        }
-
-        emitter.write_bytecode(ApicaBytecode::EndOfBlock);
-    }
-
-    fn set_id(&mut self, id_gen: &mut IdGenerator, _position: Position) {
-        id_gen.push_context();
+    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, _position: Position) {
+        analyzer.id_check().push_context();
 
         for node in self.nodes.iter_mut() {
-            node.set_id(id_gen, Position::copy(node.position()));
+            node.analyze(analyzer, context, Position::copy(node.position()));
         }
 
-        id_gen.pop_context();
+        analyzer.id_check().pop_context(context);
     }
 
     fn optimize(&mut self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
@@ -117,5 +118,16 @@ impl NodeTrait for NodeCompound {
                 None
             )
         }
+    }
+
+    fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, _position: &Position) {
+        emitter.write_bytecode(context, ApicaBytecode::Compound);
+        emitter.write_u32(context, self.nodes.len() as u32);
+
+        for node in self.nodes.iter() {
+            node.emit(emitter, context, node.position());
+        }
+
+        emitter.write_bytecode(context, ApicaBytecode::EndOfBlock);
     }
 }

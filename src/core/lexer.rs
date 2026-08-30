@@ -1,7 +1,7 @@
 ﻿use crate::core::compiler_context::CompilerContext;
 use crate::utils::chars::{char_length, is_id_part};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
-use crate::utils::errors;
+use crate::utils::constants::errors;
 use crate::utils::position::Position;
 use crate::utils::token::{Token, TokenKind};
 

@@ -1,5 +1,6 @@
-﻿use crate::core::emitter::Emitter;
-use crate::core::id_gen::IdGenerator;
+﻿use crate::core::analyzer::analyzer::Analyzer;
+use crate::core::compiler_context::CompilerContext;
+use crate::core::emitter::Emitter;
 use crate::core::optimizer::Optimizer;
 use crate::nodes::node::NodeTrait;
 use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
@@ -20,12 +21,8 @@ impl NodeTrait for NodeBad {
         print!("{}NodeBad<>{}", indent, end);
     }
 
-    fn emit(&self, _emitter: &mut Emitter, _position: &Position) {
+    fn analyze(&mut self, _analyzer: &mut Analyzer, _context: &mut CompilerContext, _position: Position) {
         
-    }
-
-    fn set_id(&mut self, _id_gen: &mut IdGenerator, _position: Position) {
-
     }
 
     fn optimize(&mut self, _optimizer: &mut Optimizer, _position: Position) -> OptimizedResult {
@@ -33,5 +30,9 @@ impl NodeTrait for NodeBad {
             OptimizedResultModifier::NONE,
             None
         )
+    }
+
+    fn emit(&self, _emitter: &mut Emitter, _context: &mut CompilerContext, _position: &Position) {
+        
     }
 }

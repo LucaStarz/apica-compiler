@@ -1,15 +1,3 @@
-use apica_common::bytecodes::entrypoint::ApicaEntrypointBytecode;
-use apica_common::bytecodes::specification::ApicaSpecificationBytecode;
-use apica_common::values::bool::ValueBool;
-use apica_common::values::char::ValueChar;
-use apica_common::values::f32::ValueF32;
-use apica_common::values::f64::ValueF64;
-use apica_common::values::null::ValueNull;
-use apica_common::values::string::ValueString;
-use apica_common::values::u32::ValueU32;
-use apica_common::values::u64::ValueU64;
-use apica_common::values::value::Value;
-use bitflags::bitflags;
 use crate::core::compiler_context::CompilerContext;
 use crate::core::lexer::Lexer;
 use crate::nodes::bad::NodeBad;
@@ -38,9 +26,21 @@ use crate::nodes::var_const_decl::NodeVarConstDeclaration;
 use crate::nodes::while_::NodeWhile;
 use crate::utils::decoder::{decode_big_binary, decode_big_decimal, decode_big_hexadecimal, decode_big_integer, decode_big_octal, decode_binary, decode_character, decode_decimal, decode_hexadecimal, decode_integer, decode_octal, decode_string};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
-use crate::utils::errors;
+use crate::utils::constants::errors;
 use crate::utils::position::Position;
 use crate::utils::token::{Token, TokenKind};
+use apica_common::bytecodes::entrypoint::ApicaEntrypointBytecode;
+use apica_common::bytecodes::specification::ApicaSpecificationBytecode;
+use apica_common::values::bool::ValueBool;
+use apica_common::values::char::ValueChar;
+use apica_common::values::f32::ValueF32;
+use apica_common::values::f64::ValueF64;
+use apica_common::values::null::ValueNull;
+use apica_common::values::string::ValueString;
+use apica_common::values::u32::ValueU32;
+use apica_common::values::u64::ValueU64;
+use apica_common::values::value::Value;
+use bitflags::bitflags;
 
 bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -782,9 +782,9 @@ impl<'a> Parser<'a> {
 
         self.match_token(TokenKind::Greater, errors::PAR_ERROR_UNTERMINATED_TYPEOF);
         Node::new(
-            NodeContent::Typeof(NodeTypeof::new(
+            NodeContent::Typeof(Box::new(NodeTypeof::new(
                 self.context.source.text_from(&type_position).unwrap_or("").into(),
-            )),
+            ))),
             position,
         )
     }

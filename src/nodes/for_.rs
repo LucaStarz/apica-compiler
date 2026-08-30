@@ -1,13 +1,14 @@
-﻿use apica_common::bytecodes::apica::ApicaBytecode;
+﻿use crate::core::analyzer::analyzer::Analyzer;
+use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
-use crate::core::id_gen::IdGenerator;
 use crate::core::optimizer::{Optimizer, OptimizerModifier};
 use crate::nodes::no_op::NodeNoOperation;
 use crate::nodes::node::{Node, NodeContent, NodeTrait};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
-use crate::utils::{errors, warnings};
 use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
 use crate::utils::position::Position;
+use crate::utils::constants::{errors, warnings};
+use apica_common::bytecodes::apica::ApicaBytecode;
 
 pub struct NodeFor {
     init: Option<Box<Node>>,
@@ -40,36 +41,20 @@ impl NodeTrait for NodeFor {
         indent.pop();
     }
 
-    fn emit(&self, emitter: &mut Emitter, _position: &Position) {
-        if let Some(init) = &self.init {
-            init.emit(emitter, init.position());
-        }
-
-        if let Some(end) = &self.end {
-            emitter.write_bytecode(ApicaBytecode::For);
-            self.condition.emit(emitter, self.condition.position());
-            end.emit(emitter, end.position());
-            self.body.emit(emitter, self.body.position());
-        } else {
-            emitter.write_bytecode(ApicaBytecode::While);
-            self.condition.emit(emitter, self.condition.position());
-            self.body.emit(emitter, self.body.position());
-        }
-    }
-
-    fn set_id(&mut self, id_gen: &mut IdGenerator, _position: Position) {
-        id_gen.push_context();
-
+    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, _position: Position) {
+        analyzer.id_check().push_context();
+        
         if let Some(init) = &mut self.init {
-            init.set_id(id_gen, Position::copy(init.position()));
+            init.analyze(analyzer, context, Position::copy(init.position()));
         }
-        self.condition.set_id(id_gen, Position::copy(self.condition.position()));
+        
+        self.condition.analyze(analyzer, context, Position::copy(self.condition.position()));
         if let Some(end) = &mut self.end {
-            end.set_id(id_gen, Position::copy(end.position()));
+            end.analyze(analyzer, context, Position::copy(end.position()));
         }
-        self.body.set_id(id_gen, Position::copy(self.body.position()));
-
-        id_gen.pop_context();
+        self.body.analyze(analyzer, context, Position::copy(self.body.position()));
+        
+        analyzer.id_check().pop_context(context);
     }
 
     fn optimize(&mut self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
@@ -159,6 +144,23 @@ impl NodeTrait for NodeFor {
                 OptimizedResultModifier::ALWAYS_NULL,
                 None
             ),
+        }
+    }
+
+    fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, _position: &Position) {
+        if let Some(init) = &self.init {
+            init.emit(emitter, context, init.position());
+        }
+
+        if let Some(end) = &self.end {
+            emitter.write_bytecode(context, ApicaBytecode::For);
+            self.condition.emit(emitter, context, self.condition.position());
+            end.emit(emitter, context, end.position());
+            self.body.emit(emitter, context, self.body.position());
+        } else {
+            emitter.write_bytecode(context, ApicaBytecode::While);
+            self.condition.emit(emitter, context, self.condition.position());
+            self.body.emit(emitter, context, self.body.position());
         }
     }
 }

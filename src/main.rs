@@ -1,8 +1,8 @@
-use std::process::ExitCode;
-use crate::core::cmd::{build_bytecode_file, init_apica_workdir, lsp_entrypoint};
+use self::core::commands::cmd::{build_bytecode_file, init_apica_workdir, lsp_entrypoint};
 use crate::core::compiler_context::CompilerContext;
-use crate::utils::constants;
+use crate::utils::constants::constants;
 use crate::utils::options::ApicOptionKind;
+use std::process::ExitCode;
 
 pub mod utils;
 pub mod core;

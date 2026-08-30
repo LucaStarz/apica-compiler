@@ -1,13 +1,14 @@
-﻿use apica_common::bytecodes::apica::ApicaBytecode;
+﻿use crate::core::analyzer::analyzer::Analyzer;
+use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
-use crate::core::id_gen::IdGenerator;
 use crate::core::optimizer::Optimizer;
 use crate::nodes::compound::NodeCompound;
 use crate::nodes::node::{Node, NodeContent, NodeTrait};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
 use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
 use crate::utils::position::Position;
-use crate::utils::{errors, warnings};
+use crate::utils::constants::{errors, warnings};
+use apica_common::bytecodes::apica::ApicaBytecode;
 
 enum TernaryUseless {
     NotUseless,
@@ -40,18 +41,10 @@ impl NodeTrait for NodeTernaryOperation {
         indent.pop();
     }
 
-    fn emit(&self, emitter: &mut Emitter, _position: &Position) {
-        emitter.write_bytecode(ApicaBytecode::QuestionOperation);
-
-        self.condition.emit(emitter, self.condition.position());
-        self.true_expression.emit(emitter, self.true_expression.position());
-        self.false_expression.emit(emitter, self.false_expression.position());
-    }
-
-    fn set_id(&mut self, id_gen: &mut IdGenerator, _position: Position) {
-        self.condition.set_id(id_gen, Position::copy(self.condition.position()));
-        self.true_expression.set_id(id_gen, Position::copy(self.true_expression.position()));
-        self.false_expression.set_id(id_gen, Position::copy(self.false_expression.position()));
+    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, _position: Position) {
+        self.condition.analyze(analyzer, context, Position::copy(self.condition.position()));
+        self.true_expression.analyze(analyzer, context, Position::copy(self.true_expression.position()));
+        self.false_expression.analyze(analyzer, context, Position::copy(self.false_expression.position()));
     }
 
     fn optimize(&mut self, optimizer: &mut Optimizer, _position: Position) -> OptimizedResult {
@@ -125,5 +118,13 @@ impl NodeTrait for NodeTernaryOperation {
 
             TernaryUseless::NotUseless => OptimizedResult::new(OptimizedResultModifier::NONE, None),
         }
+    }
+
+    fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, _position: &Position) {
+        emitter.write_bytecode(context, ApicaBytecode::QuestionOperation);
+
+        self.condition.emit(emitter, context, self.condition.position());
+        self.true_expression.emit(emitter, context, self.true_expression.position());
+        self.false_expression.emit(emitter, context, self.false_expression.position());
     }
 }

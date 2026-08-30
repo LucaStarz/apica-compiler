@@ -1,11 +1,12 @@
-﻿use crate::core::emitter::{Emitter, EmitterModifier};
-use crate::core::id_gen::{IdGenerator, IdGeneratorModifier};
+﻿use crate::core::analyzer::analyzer::Analyzer;
+use crate::core::compiler_context::CompilerContext;
+use crate::core::emitter::Emitter;
 use crate::core::optimizer::{Optimizer, OptimizerModifier};
 use crate::nodes::node::{Node, NodeTrait};
-use crate::utils::{constants, errors};
-use crate::utils::diag::{Diagnostic, DiagnosticKind};
 use crate::utils::optimized::OptimizedResult;
 use crate::utils::position::Position;
+use crate::utils::constants::constants;
+use crate::utils::modifiers::id::IdCheckerModifier;
 
 pub struct NodePackageCall {
     name: String,
@@ -28,32 +29,22 @@ impl NodeTrait for NodePackageCall {
         indent.pop();
     }
 
-    fn emit(&self, emitter: &mut Emitter, position: &Position) {
+    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, _position: Position) {
         if self.name == constants::BUILTIN_PACKAGE {
-            emitter.add_modifier(EmitterModifier::BUILTIN);
-            self.contained.emit(emitter, self.contained.position());
-            emitter.remove_modifier(EmitterModifier::BUILTIN);
+            analyzer.id_check().add_modifier(IdCheckerModifier::BUILTIN);
+            self.contained.analyze(analyzer, context, Position::copy(self.contained.position()));
+            analyzer.id_check().remove_modifier(IdCheckerModifier::BUILTIN);
         } else {
-            emitter.diagnostic_bag().add(Diagnostic::with_position(
-                DiagnosticKind::Error,
-                errors::EMT_ERROR_USER_DEFINED_PACKAGE.into(),
-                Position::copy(position),
-            ));
-        }
-    }
-
-    fn set_id(&mut self, id_gen: &mut IdGenerator, _position: Position) {
-        if self.name == constants::BUILTIN_PACKAGE {
-            id_gen.add_modifier(IdGeneratorModifier::BUILTIN);
-            self.contained.set_id(id_gen, Position::copy(self.contained.position()));
-            id_gen.remove_modifier(IdGeneratorModifier::BUILTIN);
-        } else {
-            self.contained.set_id(id_gen, Position::copy(self.contained.position()));
+            self.contained.analyze(analyzer, context, Position::copy(self.contained.position()));
         }
     }
 
     fn optimize(&mut self, optimizer: &mut Optimizer, _position: Position) -> OptimizedResult {
         optimizer.add_modifier(OptimizerModifier::BUILTIN);
         self.contained.optimize(optimizer, Position::copy(self.contained.position()))
+    }
+
+    fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, position: &Position) {
+        self.contained.emit(emitter, context, position);
     }
 }

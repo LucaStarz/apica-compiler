@@ -3,9 +3,11 @@ pub const INT_ERROR_ASSETS_DIRECTORY: &str = "apic error : failed to create the 
 pub const INT_ERROR_SOURCES_DIRECTORY: &str = "apic error : failed to create the sources folder";
 pub const INT_ERROR_MAIN_FILE: &str = "apic error : failed to create the main apica source file";
 
+
 // Apic build errors
 pub const BLD_ERROR_NO_SOURCE: &str = "apic error : `build` command needs a specified apica source file (i.e. -i)";
 pub const BLD_ERROR_READ_SOURCE: &str = "apic error : failed to read or locate main apica source file";
+
 
 // Apic Options errors
 pub const OPT_ERROR_NO_ARGUMENT: &str = "apic error : use `apic help` to see how to use the Apica compiler";
@@ -14,6 +16,7 @@ pub const OPT_ERROR_AWAITED_VALUE: &str = "apic error: expected a value for prev
 pub const OPT_ERROR_OPTION_EXPECTED_VALUE: &str = "apic error : cannot use an option right after an option that awaited a value";
 pub const OPT_ERROR_INVALID_OPTION: &str = "apic error : invalid option";
 pub const OPT_ERROR_VALUE_UNEXPECTED: &str = "apic error : didn't expect a value without option before it";
+
 
 // Lexer errors
 pub const LEX_ERROR_UNTERMINATED_MULTILINE_COMMENT: &str = "LexerError: Unterminated multiline comment";
@@ -40,6 +43,7 @@ pub const LEX_ERROR_UNTERMINATED_CHARACTER: &str = "LexerError: Unterminated cha
 pub const LEX_ERROR_UNTERMINATED_STRING: &str = "LexerError: Unterminated string literal declaration";
 pub const LEX_ERROR_UNTERMINATED_RAW_STRING: &str = "LexerError: Unterminated raw-string literal declaration";
 pub const LEX_ERROR_FORMATTED_STRING_INCORRECT: &str = "LexerError: `$` must be followed by a string literal to be formatted";
+
 
 // Parser errors
 pub const PAR_ERROR_BRACE_AWAITED: &str = "ParserError: Expected a `}` to end a block of statements";
@@ -76,30 +80,54 @@ pub const PAR_ERROR_TYPEOF_WITHOUT_LESS_CHARACTER: &str = "ParserError: Expected
 pub const PAR_ERROR_TYPEOF_INCORRECT_TYPE: &str = "ParserError: `typeof` need a type identifier after `<`";
 pub const PAR_ERROR_UNTERMINATED_TYPEOF: &str = "ParserError: Expected a `>` to end a typeof expression";
 
+
+// SpecificationChecker errors
+pub const SPC_ERROR_NO_TITLE_SPECIFICATION: &str = "SpecificationCheckerError: A correct main apica source file must contain a `title` specification attribute on the block of specifications";
+pub const SPC_ERROR_NO_ID_SPECIFICATION: &str = "SpecificationCheckerError: A correct main apica source file must contain a `id` specification attribute on the block of specifications";
+pub const SPC_ERROR_NO_VERSION_SPECIFICATION: &str = "SpecificationCheckerError: A correct main apica source file must contain a `version` specification attribute on the block of specifications";
+pub const SPC_ERROR_NO_UNIQUE_SPECIFICATIONS: &str = "SpecificationCheckerError: A correct main apica source file must contain a unique block of specifications on the main global scope";
+pub const SPC_ERROR_OUT_OF_MAIN_SCOPE: &str = "SpecificationCheckerError: Block of specifications cannot be outside of the main global scope";
+
+
+// EntrypointChecker errors
+pub const EPC_ERROR_NO_UNIQUE_INIT: &str = "EntrypointCheckerError: A correct main apica source file must contain a unique `init` entrypoint on the main global scope";
+pub const EPC_ERROR_NO_UNIQUE_UPDATE: &str = "EntrypointCheckerError: A correct main apica source file must contain a unique `update` entrypoint on the main global scope";
+pub const EPC_ERROR_NO_UNIQUE_QUIT: &str = "EntrypointCheckerError: A correct main apica source file must contain a unique `quit` entrypoint on the main global scope";
+pub const EPC_ERROR_OUT_OF_MAIN_SCOPE: &str = "EntrypointCheckerError: Entrypoints cannot be outside of the main global scope";
+
+
+// TypeChecker errors
+pub const TYC_ERROR_INCORRECT_TYPEOF: &str = "TypeCheckerError: An unknown type literal was found in the typeof";
+pub const TYC_ERROR_VAR_CONST_INCORRECT_TYPE: &str = "TypeCheckerError: An unknown type was found to declare a variable or a constant";
+
+
+// IdGenerator errors
+pub const IDG_ERROR_CONSTANT_OPERATION: &str = "IdGeneratorError: This operator cannot be used with a constant";
+pub const IDG_ERROR_NOT_UNIQUE_VAR_CONST: &str = "IdGeneratorError: Cannot declare twice a variable or constant with the same name in the same scope";
+pub const IDG_ERROR_UNDEFINED_VAR_CONST: &str = "IdGeneratorError: Cannot call an undefined variable or constant";
+pub const IDG_ERROR_OPERATOR_EXPECTED_VAR_CONST: &str = "IdGeneratorError: The operator cannot be applied to a non var-const-call operand";
+
+
 // Analyzer errors
-pub const ANL_ERROR_NO_UNIQUE_INIT: &str = "AnalyzerError: A correct main apica source file must contain a unique `init` entrypoint on the main global scope";
-pub const ANL_ERROR_NO_UNIQUE_UPDATE: &str = "AnalyzerError: A correct main apica source file must contain a unique `update` entrypoint on the main global scope";
-pub const ANL_ERROR_NO_UNIQUE_QUIT: &str = "AnalyzerError: A correct main apica source file must contain a unique `quit` entrypoint on the main global scope";
-pub const ANL_ERROR_NO_SPECIFICATIONS: &str = "AnalyzerError: A correct main apica source file must contain a unique block of specifications on the main global scope";
-pub const ANL_ERROR_NO_TITLE_SPECIFICATION: &str = "AnalyzerError: A correct main apica source file must contain a `title` specification attribute on the block of specifications";
-pub const ANL_ERROR_NO_ID_SPECIFICATION: &str = "AnalyzerError: A correct main apica source file must contain a `id` specification attribute on the block of specifications";
-pub const ANL_ERROR_NO_VERSION_SPECIFICATION: &str = "AnalyzerError: A correct main apica source file must contain a `version` specification attribute on the block of specifications";
-pub const ANL_ERROR_NOT_UNIQUE_VAR_CONST: &str = "AnalyzerError: Cannot declare twice a variable or constant with the same name in the same scope";
-pub const ANL_ERROR_UNDEFINED_VAR_CONST: &str = "AnalyzerError: Cannot call an undefined variable or constant";
+pub const ANL_ERROR_TOO_FEW_ARGUMENTS: &str = "AnalyzerError: Too many arguments were given";
+pub const ANL_ERROR_TOO_MANY_ARGUMENTS: &str = "AnalyzerError: Too many arguments were given";
+pub const ANL_ERROR_UNKNOWN_BUILTIN_FUNCTION_CALL: &str = "AnalyzerError: Cannot call an undefined builtin-function";
 pub const ANL_ERROR_EXTRACT_GLOBALS: &str = "AnalyzerError: Failed to extract globals";
+
 
 // Optimizer errors
 pub const OPM_ERROR_UNEXPECTED_PARAMETER: &str = "OptimizerError: The parameter is not a valid expression";
 pub const OPM_ERROR_UNEXPECTED_RETURN: &str = "OptimizerError: The return expression is not a valid expression";
 pub const OPM_ERROR_UNEXPECTED_VAR_CONST_EXPRESSION: &str = "OptimizerError: The var/const expression is not a valid expression";
 pub const OPM_ERROR_UNEXPECTED_OPERAND: &str = "OptimizerError: The operand is not a valid expression";
-pub const OPM_ERROR_OPERATOR_EXPECTED_VAR_CONST: &str = "OptimizerError: The operator cannot be applied to a non var-const-call operand";
 pub const OPM_ERROR_UNEXPECTED_IF_CONDITION: &str = "OptimizerError: The if condition is not a valid expression";
 pub const OPM_ERROR_UNEXPECTED_WHILE_CONDITION: &str = "OptimizerError: The while condition is not a valid expression";
 pub const OPM_ERROR_UNEXPECTED_TERNARY_CONDITION: &str = "OptimizerError: The ternary-operation condition is not a valid expression";
 pub const OPM_ERROR_UNEXPECTED_TERNARY_TRUE: &str = "OptimizerError: The ternary-operation true expression is not a valid expression";
 pub const OPM_ERROR_UNEXPECTED_TERNARY_FALSE: &str = "OptimizerError: The ternary-operation false expression is not a valid expression";
+pub const OPM_ERROR_UNEXPECTED_GLOBAL_EXPRESSION: &str = "OptimizerError: The global expression is not a valid expression";
 pub const OPM_ERROR_UNEXPECTED_FOR_CONDITION: &str = "OptimizerError: The for condition is not a valid expression";
+pub const OPM_ERROR_INCORRECT_VAR_CONST_BUILTIN: &str = "OptimizerError: An unknown builtin variable or constant was found";
 
 // Emitter errors
 pub const EMT_ERROR_OUTPUT_FILE: &str = "EmitterError: Failed to open the output file at";
@@ -113,9 +141,5 @@ pub const EMT_ERROR_WRITING_STRING: &str = "EmitterError: Failed to emit a strin
 pub const EMT_ERROR_INCORRECT_UNARY_OPERATOR: &str = "EmitterError: An unsupported unary operator was found";
 pub const EMT_ERROR_INCORRECT_BINARY_OPERATOR: &str = "EmitterError: An unsupported binary operator was found";
 pub const EMT_ERROR_UNKNOWN_FUNCTION_CALL: &str = "EmitterError: Cannot call an undefined function";
-pub const EMT_ERROR_UNKNOWN_BUILTIN_FUNCTION_CALL: &str = "EmitterError: Cannot call an undefined builtin-function";
 pub const EMT_ERROR_INCORRECT_LITERAL: &str = "EmitterError: An unsupported literal type was found";
 pub const EMT_ERROR_USER_DEFINED_PACKAGE: &str = "EmitterError: User-defined packages are not supported yet, only supported is `APICA`";
-pub const EMT_ERROR_INCORRECT_TYPEOF: &str = "EmitterError: An unknown type literal was found in a typeof";
-pub const EMT_ERROR_INCORRECT_VAR_CONST_BUILTIN: &str = "EmitterError: An unknown builtin variable or constant was found";
-pub const EMT_ERROR_VAR_CONST_INCORRECT_TYPE: &str = "EmitterError: An unknown type was found to declare a variable or a constant";

@@ -1,17 +1,17 @@
-use std::fs;
-use std::io::Write;
-use lsp_server::Connection;
-use crate::core::analyzer::analyze_node_tree;
+use crate::core::analyzer::extract::analyze_and_extract;
+use crate::core::commands::lsp::{lsp_initialize, lsp_mainloop};
 use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
-use crate::core::lsp::{lsp_initialize, lsp_mainloop};
 use crate::core::optimizer::Optimizer;
 use crate::core::parser::Parser;
 use crate::nodes::node::NodeTrait;
-use crate::utils::{constants, errors};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
 use crate::utils::options::ApicOptionKind;
 use crate::utils::position::Position;
+use crate::utils::constants::{constants, errors};
+use lsp_server::Connection;
+use std::fs;
+use std::io::Write;
 
 fn create_dir(path: &str, error: &str) -> bool {
     let exists = fs::exists(path);
@@ -85,9 +85,7 @@ pub fn build_bytecode_file(context: &mut CompilerContext) -> bool {
     };
 
     // Analyze the node tree
-    {
-        analyze_node_tree(&mut root, context);
-    }
+    analyze_and_extract(&mut root, context);
     
     // Optimize the node tree
     {
@@ -100,6 +98,7 @@ pub fn build_bytecode_file(context: &mut CompilerContext) -> bool {
         if let Some(_) = context.options.option(ApicOptionKind::ShowNodes) {
             let mut indent = String::new();
             root.show(&mut indent, '\n');
+            println!();
         }
     }
 
@@ -112,7 +111,10 @@ pub fn build_bytecode_file(context: &mut CompilerContext) -> bool {
     }
 
     // Emit the node tree
-    {
+    if context.diagnostic_bag.has_errors() {
+        let mut emitter = Emitter::mock();
+        root.emit_root(&mut emitter, context);
+    } else {
         let output_path = if let Some(path) = context.options.option(ApicOptionKind::OutputPath) {
             path.to_string()
         } else {
@@ -120,8 +122,8 @@ pub fn build_bytecode_file(context: &mut CompilerContext) -> bool {
         };
 
         let mut emitter = Emitter::new(context, output_path);
-        root.emit_root(&mut emitter);
-        emitter.process_result();
+        root.emit_root(&mut emitter, context);
+        emitter.process_result(context);
     }
 
     context.diagnostic_bag.show_all(&context.source);

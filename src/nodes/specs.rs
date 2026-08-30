@@ -1,10 +1,13 @@
-use apica_common::bytecodes::specification::ApicaSpecificationBytecode;
+use crate::core::analyzer::analyzer::Analyzer;
+use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
-use crate::core::id_gen::IdGenerator;
 use crate::core::optimizer::Optimizer;
 use crate::nodes::node::{Node, NodeTrait};
+use crate::utils::diag::{Diagnostic, DiagnosticKind};
+use crate::utils::constants::errors;
 use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
 use crate::utils::position::Position;
+use apica_common::bytecodes::specification::ApicaSpecificationBytecode;
 
 pub struct NodeDataSpecifications {
     data_nodes: Vec<Node>,
@@ -36,16 +39,19 @@ impl NodeTrait for NodeDataSpecifications {
         indent.pop();
     }
 
-    fn emit(&self, emitter: &mut Emitter, _position: &Position) {
-        for data in self.data_nodes.iter() {
-            data.emit(emitter, data.position());
+    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) {
+        if !analyzer.is_main_scope {
+            context.diagnostic_bag.add(Diagnostic::with_position(
+                DiagnosticKind::Error,
+                errors::SPC_ERROR_OUT_OF_MAIN_SCOPE.into(),
+                position,
+            ));
         }
-
-        emitter.write_spec_bytecode(ApicaSpecificationBytecode::EndOfSpecification);
-    }
-
-    fn set_id(&mut self, _id_gen: &mut IdGenerator, _position: Position) {
-
+        
+        analyzer.spec_check().detect_specs();
+        for data in self.data_nodes.iter_mut() {
+            data.analyze(analyzer, context, Position::copy(data.position()));
+        }
     }
 
     fn optimize(&mut self, _optimizer: &mut Optimizer, _position: Position) -> OptimizedResult {
@@ -53,5 +59,13 @@ impl NodeTrait for NodeDataSpecifications {
             OptimizedResultModifier::NONE,
             None
         )
+    }
+
+    fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, _position: &Position) {
+        for data in self.data_nodes.iter() {
+            data.emit(emitter, context, data.position());
+        }
+
+        emitter.write_spec_bytecode(context, ApicaSpecificationBytecode::EndOfSpecification);
     }
 }

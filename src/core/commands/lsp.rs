@@ -1,6 +1,6 @@
 use lsp_server::{Connection, Message, Notification, Request, Response, ResponseError};
 use lsp_types::{CompletionItem, CompletionItemKind, CompletionOptions, SaveOptions, ServerCapabilities, TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions, Uri};
-use crate::core::analyzer::analyze_node_tree;
+use crate::core::analyzer::extract::analyze_and_extract;
 use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
 use crate::core::optimizer::Optimizer;
@@ -122,9 +122,7 @@ fn lsp_analyze_code(connection: &Connection, text: String, uri: Uri) {
     };
 
     // Analyze the node tree
-    {
-        analyze_node_tree(&mut root, &mut context);
-    }
+    analyze_and_extract(&mut root, &mut context);
 
     // Optimize the node tree
     {
@@ -134,8 +132,8 @@ fn lsp_analyze_code(connection: &Connection, text: String, uri: Uri) {
 
     // Check bytecode generation
     {
-        let mut emitter = Emitter::mock(&mut context);
-        root.emit_root(&mut emitter);
+        let mut emitter = Emitter::mock();
+        root.emit_root(&mut emitter, &mut context);
     }
 
     // Send diagnostics

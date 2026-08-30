@@ -6,6 +6,7 @@ use apica_common::bytecodes::types::ApicaTypeBytecode;
 use apica_common::values::u32::ValueU32;
 use apica_common::values::value::Value;
 use crate::utils::diag::DiagnosticBag;
+use crate::utils::info::function_info::{FunctionInfo, FunctionParameterInfo};
 use crate::utils::options::ApicOptions;
 use crate::utils::source::SourceText;
 use crate::utils::token::TokenKind;
@@ -16,7 +17,7 @@ pub struct CompilerContext {
     pub options: ApicOptions,
     pub keywords: HashMap<String, TokenKind>,
     pub specifications: HashMap<String, ApicaSpecificationBytecode>,
-    pub functions: HashMap<String, ApicaBuiltinFunctionBytecode>,
+    pub functions: HashMap<String, FunctionInfo>,
     pub types: HashMap<String, ApicaTypeBytecode>,
     pub constants: HashMap<String, Value>,
 }
@@ -41,130 +42,400 @@ impl CompilerContext {
 
     fn keywords() -> HashMap<String, TokenKind> {
         HashMap::from([
-            ("var".into(), TokenKind::Var),
-            ("const".into(), TokenKind::Const),
-            ("func".into(), TokenKind::Func),
-            ("lambda".into(), TokenKind::Lambda),
+            (String::from("var"), TokenKind::Var),
+            (String::from("const"), TokenKind::Const),
+            (String::from("func"), TokenKind::Func),
+            (String::from("lambda"), TokenKind::Lambda),
 
-            ("if".into(), TokenKind::If),
-            ("else".into(), TokenKind::Else),
+            (String::from("if"), TokenKind::If),
+            (String::from("else"), TokenKind::Else),
 
-            ("while".into(), TokenKind::While),
-            ("for".into(), TokenKind::For),
+            (String::from("while"), TokenKind::While),
+            (String::from("for"), TokenKind::For),
 
-            ("break".into(), TokenKind::Break),
-            ("continue".into(), TokenKind::Continue),
-            ("return".into(), TokenKind::Return),
+            (String::from("break"), TokenKind::Break),
+            (String::from("continue"), TokenKind::Continue),
+            (String::from("return"), TokenKind::Return),
 
-            ("true".into(), TokenKind::True),
-            ("false".into(), TokenKind::False),
-            ("null".into(), TokenKind::Null),
+            (String::from("true"), TokenKind::True),
+            (String::from("false"), TokenKind::False),
+            (String::from("null"), TokenKind::Null),
 
-            ("entry".into(), TokenKind::Entrypoint),
-            ("specs".into(), TokenKind::Specifications),
+            (String::from("entry"), TokenKind::Entrypoint),
+            (String::from("specs"), TokenKind::Specifications),
 
-            ("global".into(), TokenKind::Global),
+            (String::from("global"), TokenKind::Global),
 
-            ("as".into(), TokenKind::As),
-            ("typeof".into(), TokenKind::Typeof),
+            (String::from("as"), TokenKind::As),
+            (String::from("typeof"), TokenKind::Typeof),
         ])
     }
 
     fn specifications() -> HashMap<String, ApicaSpecificationBytecode> {
         HashMap::from([
-            ("title".into(), ApicaSpecificationBytecode::Title),
-            ("id".into(), ApicaSpecificationBytecode::Id),
-            ("logger".into(), ApicaSpecificationBytecode::LoggerActivation),
-            ("width".into(), ApicaSpecificationBytecode::WindowWidth),
-            ("height".into(), ApicaSpecificationBytecode::WindowHeight),
-            ("version".into(), ApicaSpecificationBytecode::Version),
+            (String::from("title"), ApicaSpecificationBytecode::Title),
+            (String::from("id"), ApicaSpecificationBytecode::Id),
+            (String::from("logger"), ApicaSpecificationBytecode::LoggerActivation),
+            (String::from("width"), ApicaSpecificationBytecode::WindowWidth),
+            (String::from("height"), ApicaSpecificationBytecode::WindowHeight),
+            (String::from("version"), ApicaSpecificationBytecode::Version),
         ])
     }
 
-    fn functions() -> HashMap<String, ApicaBuiltinFunctionBytecode> {
+    fn functions() -> HashMap<String, FunctionInfo> {
         HashMap::from([
-            ("Quit".into(), ApicaBuiltinFunctionBytecode::QuitApp),
-            ("LoadApp".into(), ApicaBuiltinFunctionBytecode::LoadApp),
+            (String::from("Quit"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::QuitApp,
+                ApicaTypeBytecode::Null,
+                vec![],
+                0
+            )),
 
-            ("LogInfo".into(), ApicaBuiltinFunctionBytecode::LogInfo),
-            ("LognInfo".into(), ApicaBuiltinFunctionBytecode::LognInfo),
-            ("LogSuccess".into(), ApicaBuiltinFunctionBytecode::LogSuccess),
-            ("LognSuccess".into(), ApicaBuiltinFunctionBytecode::LognSuccess),
-            ("LogWarning".into(), ApicaBuiltinFunctionBytecode::LogWarning),
-            ("LognWarning".into(), ApicaBuiltinFunctionBytecode::LognWarning),
-            ("LogError".into(), ApicaBuiltinFunctionBytecode::LogError),
-            ("LognError".into(), ApicaBuiltinFunctionBytecode::LognError),
+            (String::from("LoadApp"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::LoadApp,
+                ApicaTypeBytecode::Null,
+                vec![
+                    FunctionParameterInfo::new(
+                        Some(String::from("name")),
+                        ApicaTypeBytecode::String,
+                    ),
+                ],
+                1
+            )),
 
-            ("SetTitle".into(), ApicaBuiltinFunctionBytecode::SetTitle),
-            ("SetResizable".into(), ApicaBuiltinFunctionBytecode::SetResizable),
+            (String::from("LogInfo"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::LogInfo,
+                ApicaTypeBytecode::Null,
+                vec![
+                    FunctionParameterInfo::new(
+                        None,
+                        ApicaTypeBytecode::Any,
+                    ),
+                ],
+                0
+            )),
 
-            ("IsKeyReleased".into(), ApicaBuiltinFunctionBytecode::IsKeyReleased),
-            ("IsKeyJustPressed".into(), ApicaBuiltinFunctionBytecode::IsKeyJustPressed),
-            ("IsKeyPressed".into(), ApicaBuiltinFunctionBytecode::IsKeyPressed),
-            ("IsKeyJustReleased".into(), ApicaBuiltinFunctionBytecode::IsKeyJustReleased),
+            (String::from("LognInfo"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::LognInfo,
+                ApicaTypeBytecode::Null,
+                vec![
+                    FunctionParameterInfo::new(
+                        None,
+                        ApicaTypeBytecode::Any,
+                    ),
+                ],
+                0
+            )),
 
-            ("LoadSpritesheet2D".into(), ApicaBuiltinFunctionBytecode::LoadSpritesheet2D),
-            ("UnloadSpritesheet2D".into(), ApicaBuiltinFunctionBytecode::UnloadSpritesheet2D),
-            ("DrawSprite2DAt".into(), ApicaBuiltinFunctionBytecode::DrawSprite2DAt),
+            (String::from("LogSuccess"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::LogSuccess,
+                ApicaTypeBytecode::Null,
+                vec![
+                    FunctionParameterInfo::new(
+                        None,
+                        ApicaTypeBytecode::Any,
+                    ),
+                ],
+                0
+            )),
+
+            (String::from("LognSuccess"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::LognSuccess,
+                ApicaTypeBytecode::Null,
+                vec![
+                    FunctionParameterInfo::new(
+                        None,
+                        ApicaTypeBytecode::Any,
+                    ),
+                ],
+                0
+            )),
+
+            (String::from("LogWarning"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::LogWarning,
+                ApicaTypeBytecode::Null,
+                vec![
+                    FunctionParameterInfo::new(
+                        None,
+                        ApicaTypeBytecode::Any,
+                    ),
+                ],
+                0
+            )),
+
+            (String::from("LognWarning"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::LognWarning,
+                ApicaTypeBytecode::Null,
+                vec![
+                    FunctionParameterInfo::new(
+                        None,
+                        ApicaTypeBytecode::Any,
+                    ),
+                ],
+                0
+            )),
+
+            (String::from("LogError"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::LogError,
+                ApicaTypeBytecode::Null,
+                vec![
+                    FunctionParameterInfo::new(
+                        None,
+                        ApicaTypeBytecode::Any,
+                    ),
+                ],
+                0
+            )),
+
+            (String::from("LognError"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::LognError,
+                ApicaTypeBytecode::Null,
+                vec![
+                    FunctionParameterInfo::new(
+                        None,
+                        ApicaTypeBytecode::Any,
+                    ),
+                ],
+                0
+            )),
+
+            (String::from("SetTitle"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::SetTitle,
+                ApicaTypeBytecode::Null,
+                vec![
+                    FunctionParameterInfo::new(
+                        Some(String::from("title")),
+                        ApicaTypeBytecode::String,
+                    ),
+                ],
+                1
+            )),
+
+            (String::from("SetResizable"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::SetResizable,
+                ApicaTypeBytecode::Null,
+                vec![
+                    FunctionParameterInfo::new(
+                        Some(String::from("resizable")),
+                        ApicaTypeBytecode::Bool,
+                    ),
+                ],
+                1
+            )),
+
+            (String::from("IsKeyReleased"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::IsKeyReleased,
+                ApicaTypeBytecode::Bool,
+                vec![
+                    FunctionParameterInfo::new(
+                        Some(String::from("key_code")),
+                        ApicaTypeBytecode::U32,
+                    ),
+                ],
+                1
+            )),
+
+            (String::from("IsKeyJustPressed"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::IsKeyJustPressed,
+                ApicaTypeBytecode::Bool,
+                vec![
+                    FunctionParameterInfo::new(
+                        Some(String::from("key_code")),
+                        ApicaTypeBytecode::U32,
+                    ),
+                ],
+                1
+            )),
+
+            (String::from("IsKeyPressed"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::IsKeyPressed,
+                ApicaTypeBytecode::Bool,
+                vec![
+                    FunctionParameterInfo::new(
+                        Some(String::from("key_code")),
+                        ApicaTypeBytecode::U32,
+                    ),
+                ],
+                1
+            )),
+
+            (String::from("IsKeyJustReleased"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::IsKeyJustReleased,
+                ApicaTypeBytecode::Bool,
+                vec![
+                    FunctionParameterInfo::new(
+                        Some(String::from("key_code")),
+                        ApicaTypeBytecode::U32,
+                    ),
+                ],
+                1
+            )),
+
+            (String::from("LoadSpritesheet2D"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::LoadSpritesheet2D,
+                ApicaTypeBytecode::Null,
+                vec![
+                    FunctionParameterInfo::new(
+                        Some(String::from("spritesheet")),
+                        ApicaTypeBytecode::String,
+                    ),
+                    FunctionParameterInfo::new(
+                        Some(String::from("path")),
+                        ApicaTypeBytecode::String,
+                    ),
+                    FunctionParameterInfo::new(
+                        Some(String::from("sprite_width")),
+                        ApicaTypeBytecode::U32,
+                    ),
+                    FunctionParameterInfo::new(
+                        Some(String::from("sprite_height")),
+                        ApicaTypeBytecode::U32,
+                    ),
+                    FunctionParameterInfo::new(
+                        Some(String::from("is_linear")),
+                        ApicaTypeBytecode::Bool,
+                    ),
+                ],
+                5
+            )),
+
+            (String::from("UnloadSpritesheet2D"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::UnloadSpritesheet2D,
+                ApicaTypeBytecode::Null,
+                vec![
+                    FunctionParameterInfo::new(
+                        Some(String::from("spritesheet")),
+                        ApicaTypeBytecode::String,
+                    ),
+                ],
+                1
+            )),
+
+            (String::from("DrawSprite2DAt"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::DrawSprite2DAt,
+                ApicaTypeBytecode::Null,
+                vec![
+                    FunctionParameterInfo::new(
+                        Some(String::from("spritesheet")),
+                        ApicaTypeBytecode::String,
+                    ),
+                    FunctionParameterInfo::new(
+                        Some(String::from("frame")),
+                        ApicaTypeBytecode::U32,
+                    ),
+                    FunctionParameterInfo::new(
+                        Some(String::from("x")),
+                        ApicaTypeBytecode::F32,
+                    ),
+                    FunctionParameterInfo::new(
+                        Some(String::from("y")),
+                        ApicaTypeBytecode::U32,
+                    ),
+                ],
+                4
+            )),
+
+            (String::from("GetDeltaTime"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::GetDeltaTime,
+                ApicaTypeBytecode::F64,
+                vec![],
+                0
+            )),
+
+            (String::from("GetSpritesheet2DColumns"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::GetSpritesheet2DColumns,
+                ApicaTypeBytecode::U32,
+                vec![
+                    FunctionParameterInfo::new(
+                        Some(String::from("spritesheet")),
+                        ApicaTypeBytecode::String
+                    ),
+                ],
+                1
+            )),
+
+            (String::from("GetSpritesheet2DRows"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::GetSpritesheet2DRows,
+                ApicaTypeBytecode::U32,
+                vec![
+                    FunctionParameterInfo::new(
+                        Some(String::from("spritesheet")),
+                        ApicaTypeBytecode::String
+                    ),
+                ],
+                1
+            )),
+
+            (String::from("GetSpritesheet2DFrames"), FunctionInfo::new(
+                ApicaBuiltinFunctionBytecode::GetSpritesheet2DFrames,
+                ApicaTypeBytecode::U32,
+                vec![
+                    FunctionParameterInfo::new(
+                        Some(String::from("spritesheet")),
+                        ApicaTypeBytecode::String
+                    ),
+                ],
+                1
+            )),
         ])
     }
 
     fn types() -> HashMap<String, ApicaTypeBytecode> {
         HashMap::from([
-            ("any".into(), ApicaTypeBytecode::Any),
+            (String::from("any"), ApicaTypeBytecode::Any),
 
-            ("i8".into(), ApicaTypeBytecode::I8),
-            ("i16".into(), ApicaTypeBytecode::I16),
-            ("i32".into(), ApicaTypeBytecode::I32),
-            ("i64".into(), ApicaTypeBytecode::I64),
-            ("u8".into(), ApicaTypeBytecode::U8),
-            ("u16".into(), ApicaTypeBytecode::U16),
-            ("u32".into(), ApicaTypeBytecode::U32),
-            ("u64".into(), ApicaTypeBytecode::U64),
+            (String::from("i8"), ApicaTypeBytecode::I8),
+            (String::from("i16"), ApicaTypeBytecode::I16),
+            (String::from("i32"), ApicaTypeBytecode::I32),
+            (String::from("i64"), ApicaTypeBytecode::I64),
+            (String::from("u8"), ApicaTypeBytecode::U8),
+            (String::from("u16"), ApicaTypeBytecode::U16),
+            (String::from("u32"), ApicaTypeBytecode::U32),
+            (String::from("u64"), ApicaTypeBytecode::U64),
 
-            ("f32".into(), ApicaTypeBytecode::F32),
-            ("f64".into(), ApicaTypeBytecode::F64),
+            (String::from("f32"), ApicaTypeBytecode::F32),
+            (String::from("f64"), ApicaTypeBytecode::F64),
 
-            ("bool".into(), ApicaTypeBytecode::Bool),
+            (String::from("bool"), ApicaTypeBytecode::Bool),
 
-            ("char".into(), ApicaTypeBytecode::Char),
-            ("string".into(), ApicaTypeBytecode::String),
+            (String::from("char"), ApicaTypeBytecode::Char),
+            (String::from("string"), ApicaTypeBytecode::String),
 
-            ("error".into(), ApicaTypeBytecode::Error),
-            ("type".into(), ApicaTypeBytecode::Type),
+            (String::from("error"), ApicaTypeBytecode::Error),
+            (String::from("type"), ApicaTypeBytecode::Type),
         ])
     }
     
     fn constants() -> HashMap<String, Value> {
         HashMap::from([
-            ("KEY_Q".into(), Value::U32(ValueU32::with_value(16))),
-            ("KEY_W".into(), Value::U32(ValueU32::with_value(17))),
-            ("KEY_E".into(), Value::U32(ValueU32::with_value(18))),
-            ("KEY_R".into(), Value::U32(ValueU32::with_value(19))),
-            ("KEY_T".into(), Value::U32(ValueU32::with_value(20))),
-            ("KEY_Y".into(), Value::U32(ValueU32::with_value(21))),
-            ("KEY_U".into(), Value::U32(ValueU32::with_value(22))),
-            ("KEY_I".into(), Value::U32(ValueU32::with_value(23))),
-            ("KEY_O".into(), Value::U32(ValueU32::with_value(24))),
-            ("KEY_P".into(), Value::U32(ValueU32::with_value(25))),
+            (String::from("KEY_Q"), Value::U32(ValueU32::with_value(16))),
+            (String::from("KEY_W"), Value::U32(ValueU32::with_value(17))),
+            (String::from("KEY_E"), Value::U32(ValueU32::with_value(18))),
+            (String::from("KEY_R"), Value::U32(ValueU32::with_value(19))),
+            (String::from("KEY_T"), Value::U32(ValueU32::with_value(20))),
+            (String::from("KEY_Y"), Value::U32(ValueU32::with_value(21))),
+            (String::from("KEY_U"), Value::U32(ValueU32::with_value(22))),
+            (String::from("KEY_I"), Value::U32(ValueU32::with_value(23))),
+            (String::from("KEY_O"), Value::U32(ValueU32::with_value(24))),
+            (String::from("KEY_P"), Value::U32(ValueU32::with_value(25))),
 
-            ("KEY_A".into(), Value::U32(ValueU32::with_value(30))),
-            ("KEY_S".into(), Value::U32(ValueU32::with_value(31))),
-            ("KEY_D".into(), Value::U32(ValueU32::with_value(32))),
-            ("KEY_F".into(), Value::U32(ValueU32::with_value(33))),
-            ("KEY_G".into(), Value::U32(ValueU32::with_value(34))),
-            ("KEY_H".into(), Value::U32(ValueU32::with_value(35))),
-            ("KEY_J".into(), Value::U32(ValueU32::with_value(36))),
-            ("KEY_K".into(), Value::U32(ValueU32::with_value(37))),
-            ("KEY_L".into(), Value::U32(ValueU32::with_value(38))),
+            (String::from("KEY_A"), Value::U32(ValueU32::with_value(30))),
+            (String::from("KEY_S"), Value::U32(ValueU32::with_value(31))),
+            (String::from("KEY_D"), Value::U32(ValueU32::with_value(32))),
+            (String::from("KEY_F"), Value::U32(ValueU32::with_value(33))),
+            (String::from("KEY_G"), Value::U32(ValueU32::with_value(34))),
+            (String::from("KEY_H"), Value::U32(ValueU32::with_value(35))),
+            (String::from("KEY_J"), Value::U32(ValueU32::with_value(36))),
+            (String::from("KEY_K"), Value::U32(ValueU32::with_value(37))),
+            (String::from("KEY_L"), Value::U32(ValueU32::with_value(38))),
 
-            ("KEY_Z".into(), Value::U32(ValueU32::with_value(44))),
-            ("KEY_X".into(), Value::U32(ValueU32::with_value(45))),
-            ("KEY_C".into(), Value::U32(ValueU32::with_value(46))),
-            ("KEY_V".into(), Value::U32(ValueU32::with_value(47))),
-            ("KEY_B".into(), Value::U32(ValueU32::with_value(48))),
-            ("KEY_N".into(), Value::U32(ValueU32::with_value(49))),
-            ("KEY_M".into(), Value::U32(ValueU32::with_value(50))),
+            (String::from("KEY_Z"), Value::U32(ValueU32::with_value(44))),
+            (String::from("KEY_X"), Value::U32(ValueU32::with_value(45))),
+            (String::from("KEY_C"), Value::U32(ValueU32::with_value(46))),
+            (String::from("KEY_V"), Value::U32(ValueU32::with_value(47))),
+            (String::from("KEY_B"), Value::U32(ValueU32::with_value(48))),
+            (String::from("KEY_N"), Value::U32(ValueU32::with_value(49))),
+            (String::from("KEY_M"), Value::U32(ValueU32::with_value(50))),
         ])
     }
 }

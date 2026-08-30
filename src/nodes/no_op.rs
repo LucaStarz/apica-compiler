@@ -1,6 +1,7 @@
 use apica_common::bytecodes::apica::ApicaBytecode;
+use crate::core::analyzer::analyzer::Analyzer;
+use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
-use crate::core::id_gen::IdGenerator;
 use crate::core::optimizer::Optimizer;
 use crate::nodes::node::NodeTrait;
 use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
@@ -21,11 +22,7 @@ impl NodeTrait for NodeNoOperation {
         print!("{}NodeNoOperation<>{}", indent, end);
     }
 
-    fn emit(&self, emitter: &mut Emitter, _position: &Position) {
-        emitter.write_bytecode(ApicaBytecode::NoOperation);
-    }
-
-    fn set_id(&mut self, _id_gen: &mut IdGenerator, _position: Position) {
+    fn analyze(&mut self, _analyzer: &mut Analyzer, _context: &mut CompilerContext, _position: Position) {
         
     }
 
@@ -34,5 +31,9 @@ impl NodeTrait for NodeNoOperation {
             OptimizedResultModifier::ALWAYS_NULL,
             None
         )
+    }
+
+    fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, _position: &Position) {
+        emitter.write_bytecode(context, ApicaBytecode::NoOperation);
     }
 }

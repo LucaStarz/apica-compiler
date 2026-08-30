@@ -1,6 +1,6 @@
-﻿use std::collections::HashMap;
+﻿use crate::utils::constants::errors;
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
-use crate::utils::errors;
 
 #[derive(PartialEq, Eq, Hash, Clone, Debug)]
 pub enum ApicOptionKind {
@@ -115,8 +115,8 @@ impl ApicOptions {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
     use crate::utils::options::{ApicOptionKind, ApicOptions};
+    use std::ffi::OsString;
 
     #[test]
     fn test_options() {

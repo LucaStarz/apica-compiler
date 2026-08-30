@@ -1,13 +1,14 @@
-﻿use apica_common::bytecodes::apica::ApicaBytecode;
-use crate::core::emitter::Emitter;
-use crate::core::id_gen::IdGenerator;
+﻿use crate::core::emitter::Emitter;
 use crate::core::optimizer::Optimizer;
 use crate::nodes::no_op::NodeNoOperation;
 use crate::nodes::node::{Node, NodeContent, NodeTrait};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
-use crate::utils::{errors, warnings};
 use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
 use crate::utils::position::Position;
+use crate::utils::constants::{errors, warnings};
+use apica_common::bytecodes::apica::ApicaBytecode;
+use crate::core::analyzer::analyzer::Analyzer;
+use crate::core::compiler_context::CompilerContext;
 
 enum IfElseUseless {
     NotUseless,
@@ -43,24 +44,11 @@ impl NodeTrait for NodeIfElse {
         indent.pop();
     }
 
-    fn emit(&self, emitter: &mut Emitter, _position: &Position) {
-        if let Some(else_body) = &self.else_body {
-            emitter.write_bytecode(ApicaBytecode::IfElse);
-            self.condition.emit(emitter, self.condition.position());
-            self.if_body.emit(emitter, self.if_body.position());
-            else_body.emit(emitter, else_body.position());
-        } else {
-            emitter.write_bytecode(ApicaBytecode::If);
-            self.condition.emit(emitter, self.condition.position());
-            self.if_body.emit(emitter, self.if_body.position());
-        }
-    }
-
-    fn set_id(&mut self, id_gen: &mut IdGenerator, _position: Position) {
-        self.condition.set_id(id_gen, Position::copy(self.condition.position()));
-        self.if_body.set_id(id_gen, Position::copy(self.if_body.position()));
-        if let Some(else_body) = self.else_body.as_mut() {
-            else_body.set_id(id_gen, Position::copy(else_body.position()));
+    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) {
+        self.condition.analyze(analyzer, context, Position::copy(self.condition.position()));
+        self.if_body.analyze(analyzer, context, Position::copy(self.if_body.position()));
+        if let Some(else_body) = &mut self.else_body {
+            else_body.analyze(analyzer, context, position);
         }
     }
 
@@ -140,6 +128,19 @@ impl NodeTrait for NodeIfElse {
             ),
 
             IfElseUseless::NotUseless => OptimizedResult::new(OptimizedResultModifier::ALWAYS_NULL, None),
+        }
+    }
+
+    fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, _position: &Position) {
+        if let Some(else_body) = &self.else_body {
+            emitter.write_bytecode(context, ApicaBytecode::IfElse);
+            self.condition.emit(emitter, context, self.condition.position());
+            self.if_body.emit(emitter, context, self.if_body.position());
+            else_body.emit(emitter, context, else_body.position());
+        } else {
+            emitter.write_bytecode(context, ApicaBytecode::If);
+            self.condition.emit(emitter, context, self.condition.position());
+            self.if_body.emit(emitter, context, self.if_body.position());
         }
     }
 }
