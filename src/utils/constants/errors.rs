@@ -99,6 +99,7 @@ pub const EPC_ERROR_OUT_OF_MAIN_SCOPE: &str = "EntrypointCheckerError: Entrypoin
 // TypeChecker errors
 pub const TYC_ERROR_INCORRECT_TYPEOF: &str = "TypeCheckerError: An unknown type literal was found in the typeof";
 pub const TYC_ERROR_VAR_CONST_INCORRECT_TYPE: &str = "TypeCheckerError: An unknown type was found to declare a variable or a constant";
+pub const TYC_ERROR_INCORRECT_EXPRESSION_TYPE: &str = "TypeCheckerError: Cannot convert the expression to the expected type";
 
 
 // IdGenerator errors
@@ -113,21 +114,19 @@ pub const ANL_ERROR_TOO_FEW_ARGUMENTS: &str = "AnalyzerError: Too many arguments
 pub const ANL_ERROR_TOO_MANY_ARGUMENTS: &str = "AnalyzerError: Too many arguments were given";
 pub const ANL_ERROR_UNKNOWN_BUILTIN_FUNCTION_CALL: &str = "AnalyzerError: Cannot call an undefined builtin-function";
 pub const ANL_ERROR_EXTRACT_GLOBALS: &str = "AnalyzerError: Failed to extract globals";
-
-
-// Optimizer errors
-pub const OPM_ERROR_UNEXPECTED_PARAMETER: &str = "OptimizerError: The parameter is not a valid expression";
-pub const OPM_ERROR_UNEXPECTED_RETURN: &str = "OptimizerError: The return expression is not a valid expression";
-pub const OPM_ERROR_UNEXPECTED_VAR_CONST_EXPRESSION: &str = "OptimizerError: The var/const expression is not a valid expression";
-pub const OPM_ERROR_UNEXPECTED_OPERAND: &str = "OptimizerError: The operand is not a valid expression";
-pub const OPM_ERROR_UNEXPECTED_IF_CONDITION: &str = "OptimizerError: The if condition is not a valid expression";
-pub const OPM_ERROR_UNEXPECTED_WHILE_CONDITION: &str = "OptimizerError: The while condition is not a valid expression";
-pub const OPM_ERROR_UNEXPECTED_TERNARY_CONDITION: &str = "OptimizerError: The ternary-operation condition is not a valid expression";
-pub const OPM_ERROR_UNEXPECTED_TERNARY_TRUE: &str = "OptimizerError: The ternary-operation true expression is not a valid expression";
-pub const OPM_ERROR_UNEXPECTED_TERNARY_FALSE: &str = "OptimizerError: The ternary-operation false expression is not a valid expression";
-pub const OPM_ERROR_UNEXPECTED_GLOBAL_EXPRESSION: &str = "OptimizerError: The global expression is not a valid expression";
-pub const OPM_ERROR_UNEXPECTED_FOR_CONDITION: &str = "OptimizerError: The for condition is not a valid expression";
-pub const OPM_ERROR_INCORRECT_VAR_CONST_BUILTIN: &str = "OptimizerError: An unknown builtin variable or constant was found";
+pub const ANL_ERROR_UNEXPECTED_PARAMETER: &str = "AnalyzerError: The parameter is not a valid expression";
+pub const ANL_ERROR_UNEXPECTED_RETURN: &str = "AnalyzerError: The return expression is not a valid expression";
+pub const ANL_ERROR_UNEXPECTED_VAR_CONST_EXPRESSION: &str = "AnalyzerError: The var/const expression is not a valid expression";
+pub const ANL_ERROR_UNEXPECTED_OPERAND: &str = "AnalyzerError: The operand is not a valid expression";
+pub const ANL_ERROR_UNEXPECTED_IF_CONDITION: &str = "AnalyzerError: The if condition is not a valid expression";
+pub const ANL_ERROR_UNEXPECTED_WHILE_CONDITION: &str = "AnalyzerError: The while condition is not a valid expression";
+pub const ANL_ERROR_UNEXPECTED_TERNARY_CONDITION: &str = "AnalyzerError: The ternary-operation condition is not a valid expression";
+pub const ANL_ERROR_UNEXPECTED_TERNARY_TRUE: &str = "AnalyzerError: The ternary-operation true expression is not a valid expression";
+pub const ANL_ERROR_UNEXPECTED_TERNARY_FALSE: &str = "AnalyzerError: The ternary-operation false expression is not a valid expression";
+pub const ANL_ERROR_UNEXPECTED_GLOBAL_EXPRESSION: &str = "AnalyzerError: The global expression is not a valid expression";
+pub const ANL_ERROR_UNEXPECTED_FOR_CONDITION: &str = "AnalyzerError: The for condition is not a valid expression";
+pub const ANL_ERROR_INCORRECT_VAR_CONST_BUILTIN: &str = "AnalyzerError: An unknown builtin variable or constant was found";
+pub const ANL_ERROR_USER_DEFINED_FUNCTION_CALL: &str = "AnalyzerError: Cannot call a user defined function";
 
 // Emitter errors
 pub const EMT_ERROR_OUTPUT_FILE: &str = "EmitterError: Failed to open the output file at";
@@ -140,6 +139,4 @@ pub const EMT_ERROR_WRITING_F64: &str = "EmitterError: Failed to emit a 64-bit f
 pub const EMT_ERROR_WRITING_STRING: &str = "EmitterError: Failed to emit a string literal";
 pub const EMT_ERROR_INCORRECT_UNARY_OPERATOR: &str = "EmitterError: An unsupported unary operator was found";
 pub const EMT_ERROR_INCORRECT_BINARY_OPERATOR: &str = "EmitterError: An unsupported binary operator was found";
-pub const EMT_ERROR_UNKNOWN_FUNCTION_CALL: &str = "EmitterError: Cannot call an undefined function";
 pub const EMT_ERROR_INCORRECT_LITERAL: &str = "EmitterError: An unsupported literal type was found";
-pub const EMT_ERROR_USER_DEFINED_PACKAGE: &str = "EmitterError: User-defined packages are not supported yet, only supported is `APICA`";

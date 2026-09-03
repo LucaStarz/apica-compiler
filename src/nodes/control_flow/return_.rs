@@ -1,13 +1,13 @@
 ﻿use crate::core::analyzer::analyzer::Analyzer;
 use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
-use crate::core::optimizer::Optimizer;
 use crate::nodes::node::{Node, NodeTrait};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
 use crate::utils::constants::errors;
-use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
 use crate::utils::position::Position;
 use apica_common::bytecodes::apica::ApicaBytecode;
+use crate::utils::info::analyze_info::AnalyzeInfo;
+use crate::utils::modifiers::optimization::OptimizedResultModifier;
 
 pub struct NodeReturn {
     expression: Option<Box<Node>>,
@@ -31,30 +31,21 @@ impl NodeTrait for NodeReturn {
         }
     }
 
-    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, _position: Position) {
+    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) -> AnalyzeInfo {
         if let Some(expression) = &mut self.expression {
-            expression.analyze(analyzer, context, Position::copy(expression.position()));
-        }
-    }
-
-    fn optimize(&mut self, optimizer: &mut Optimizer, _position: Position) -> OptimizedResult {
-        if let Some(expression) = &mut self.expression {
-            let optimized = expression.optimize(optimizer, Position::copy(expression.position()));
-            if optimized.modifier.contains(OptimizedResultModifier::ALWAYS_NULL) {
-                optimizer.diagnostic_bag().add(Diagnostic::with_position(
+            let mut expression_info = expression.analyze(analyzer, context, Position::copy(expression.position()));
+            if expression_info.optimized_modifier().contains(OptimizedResultModifier::ALWAYS_NULL) {
+                context.diagnostic_bag.add(Diagnostic::with_position(
                     DiagnosticKind::Error,
-                    errors::OPM_ERROR_UNEXPECTED_RETURN.into(),
-                    Position::copy(expression.position()),
-                ));
-            } else if optimized.modifier.contains(OptimizedResultModifier::OPTIMIZED) {
-                *expression = Box::new(optimized.optimized.unwrap());
+                    errors::ANL_ERROR_UNEXPECTED_RETURN.into(),
+                    position,
+                ))
+            } else if let Some(optimized) = expression_info.take_optimized_result() {
+                self.expression = Some(Box::new(optimized));
             }
         }
 
-        OptimizedResult::new(
-            OptimizedResultModifier::ALWAYS_NULL,
-            None
-        )
+        AnalyzeInfo::new(OptimizedResultModifier::ALWAYS_NULL)
     }
 
     fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, _position: &Position) {

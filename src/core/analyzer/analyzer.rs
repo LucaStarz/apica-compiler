@@ -3,12 +3,14 @@ use crate::core::analyzer::id_check::IdChecker;
 use crate::core::analyzer::spec_check::SpecificationChecker;
 use crate::core::analyzer::type_check::TypeChecker;
 use crate::core::compiler_context::CompilerContext;
+use crate::utils::modifiers::analyze::AnalyzerModifier;
 
 pub struct Analyzer {
     id_check: IdChecker,
     type_check: TypeChecker,
     spec_check: SpecificationChecker,
     entry_check: EntrypointChecker,
+    analyzer_modifier: AnalyzerModifier,
     
     pub is_main_scope: bool,
 }
@@ -20,6 +22,7 @@ impl Analyzer {
             type_check: TypeChecker::new(),
             spec_check: SpecificationChecker::new(),
             entry_check: EntrypointChecker::new(),
+            analyzer_modifier: AnalyzerModifier::NONE,
             
             is_main_scope: true,
         }
@@ -39,6 +42,10 @@ impl Analyzer {
     
     pub fn entry_check(&mut self) -> &mut EntrypointChecker {
         &mut self.entry_check
+    }
+    
+    pub fn analyzer_modifier(&mut self) -> &mut AnalyzerModifier {
+        &mut self.analyzer_modifier
     }
     
     pub fn check_is_ok(&self, context: &mut CompilerContext) {

@@ -532,18 +532,23 @@ impl<'a> Lexer<'a> {
             number_kind = NumberKind::BigDecimal;
         }
 
-        match number_kind {
-            NumberKind::Integer => Token::new(TokenKind::Integer, Position::with_coords(old_ascii, self.ascii_index - old_ascii, old_utf8, self.utf8_index - old_utf8)),
-            NumberKind::Binary => Token::new(TokenKind::Binary, Position::with_coords(old_ascii + 2, self.ascii_index - (old_ascii + 2), old_utf8 + 2, self.utf8_index - (old_utf8 + 2))),
-            NumberKind::Octal => Token::new(TokenKind::Octal, Position::with_coords(old_ascii + 2, self.ascii_index - (old_ascii + 2), old_utf8 + 2, self.utf8_index - (old_utf8 + 2))),
-            NumberKind::Hexadecimal => Token::new(TokenKind::Hexadecimal, Position::with_coords(old_ascii + 2, self.ascii_index - (old_ascii + 2), old_utf8 + 2, self.utf8_index - (old_utf8 + 2))),
-            NumberKind::Decimal => Token::new(TokenKind::Decimal, Position::with_coords(old_ascii, self.ascii_index - old_ascii, old_utf8, self.utf8_index - old_utf8)),
+        let position = Position::with_coords(
+            old_ascii, self.ascii_index - old_ascii,
+            old_utf8, self.utf8_index - old_utf8
+        );
 
-            NumberKind::BigInteger => Token::new(TokenKind::BigInteger, Position::with_coords(old_ascii, self.ascii_index - (old_ascii + 1), old_utf8, self.utf8_index - (old_utf8 + 1))),
-            NumberKind::BigBinary => Token::new(TokenKind::BigBinary, Position::with_coords(old_ascii + 2, self.ascii_index - (old_ascii + 3), old_utf8 + 2, self.utf8_index - (old_utf8 + 3))),
-            NumberKind::BigOctal => Token::new(TokenKind::BigOctal, Position::with_coords(old_ascii + 2, self.ascii_index - (old_ascii + 3), old_utf8 + 2, self.utf8_index - (old_utf8 + 3))),
-            NumberKind::BigHexadecimal => Token::new(TokenKind::BigHexadecimal, Position::with_coords(old_ascii + 2, self.ascii_index - (old_ascii + 3), old_utf8 + 2, self.utf8_index - (old_utf8 + 3))),
-            NumberKind::BigDecimal => Token::new(TokenKind::BigDecimal, Position::with_coords(old_ascii, self.ascii_index - (old_ascii + 1), old_utf8, self.utf8_index - (old_utf8 + 1))),
+        match number_kind {
+            NumberKind::Integer => Token::new(TokenKind::Integer, position),
+            NumberKind::Binary => Token::new(TokenKind::Binary, position),
+            NumberKind::Octal => Token::new(TokenKind::Octal, position),
+            NumberKind::Hexadecimal => Token::new(TokenKind::Hexadecimal, position),
+            NumberKind::Decimal => Token::new(TokenKind::Decimal, position),
+
+            NumberKind::BigInteger => Token::new(TokenKind::BigInteger, position),
+            NumberKind::BigBinary => Token::new(TokenKind::BigBinary, position),
+            NumberKind::BigOctal => Token::new(TokenKind::BigOctal, position),
+            NumberKind::BigHexadecimal => Token::new(TokenKind::BigHexadecimal, position),
+            NumberKind::BigDecimal => Token::new(TokenKind::BigDecimal, position),
         }
     }
 
@@ -599,8 +604,8 @@ impl<'a> Lexer<'a> {
 
         self.advance();
         Token::new(TokenKind::Character, Position::with_coords(
-            old_ascii + 1, self.ascii_index - (old_ascii + 2),
-            old_utf8 + 1, self.utf8_index - (old_utf8 + 2)
+            old_ascii, self.ascii_index - old_ascii,
+            old_utf8, self.utf8_index - old_utf8
         ))
     }
 
@@ -626,8 +631,8 @@ impl<'a> Lexer<'a> {
 
         self.advance();
         Token::new(TokenKind::String, Position::with_coords(
-            old_ascii + 1, self.ascii_index - (old_ascii + 2),
-            old_utf8 + 1, self.utf8_index - (old_utf8 + 2)
+            old_ascii, self.ascii_index - old_ascii,
+            old_utf8, self.utf8_index - old_utf8
         ))
     }
 
@@ -648,8 +653,8 @@ impl<'a> Lexer<'a> {
 
         self.advance();
         Token::new(TokenKind::RawString, Position::with_coords(
-            old_ascii + 1, self.ascii_index - (old_ascii + 2),
-            old_utf8, self.utf8_index - (old_utf8 + 2)
+            old_ascii, self.ascii_index - old_ascii,
+            old_utf8, self.utf8_index - old_utf8
         ))
     }
 

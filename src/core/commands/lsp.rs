@@ -3,10 +3,7 @@ use lsp_types::{CompletionItem, CompletionItemKind, CompletionOptions, SaveOptio
 use crate::core::analyzer::extract::analyze_and_extract;
 use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
-use crate::core::optimizer::Optimizer;
 use crate::core::parser::Parser;
-use crate::nodes::node::NodeTrait;
-use crate::utils::position::Position;
 
 pub fn lsp_initialize() -> ServerCapabilities {
     ServerCapabilities {
@@ -123,12 +120,6 @@ fn lsp_analyze_code(connection: &Connection, text: String, uri: Uri) {
 
     // Analyze the node tree
     analyze_and_extract(&mut root, &mut context);
-
-    // Optimize the node tree
-    {
-        let mut optimizer = Optimizer::new(&mut context);
-        root.optimize(&mut optimizer, Position::new());
-    }
 
     // Check bytecode generation
     {

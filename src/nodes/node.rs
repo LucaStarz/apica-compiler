@@ -1,38 +1,36 @@
 ﻿use crate::core::analyzer::analyzer::Analyzer;
 use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
-use crate::core::optimizer::Optimizer;
-use crate::nodes::bad::NodeBad;
-use crate::nodes::binary::NodeBinaryOperation;
-use crate::nodes::break_::NodeBreak;
 use crate::nodes::compound::NodeCompound;
-use crate::nodes::continue_::NodeContinue;
+use crate::nodes::control_flow::break_::NodeBreak;
+use crate::nodes::control_flow::continue_::NodeContinue;
+use crate::nodes::control_flow::for_::NodeFor;
+use crate::nodes::control_flow::if_else::NodeIfElse;
+use crate::nodes::control_flow::return_::NodeReturn;
+use crate::nodes::control_flow::while_::NodeWhile;
 use crate::nodes::data::NodeData;
 use crate::nodes::entry::NodeEntrypoint;
-use crate::nodes::eof::NodeEndOfFile;
-use crate::nodes::for_::NodeFor;
 use crate::nodes::func_call::NodeFunctionCall;
 use crate::nodes::global::NodeGlobalScope;
-use crate::nodes::if_else::NodeIfElse;
 use crate::nodes::literal::NodeLiteral;
-use crate::nodes::no_op::NodeNoOperation;
+use crate::nodes::operations::binary::NodeBinaryOperation;
+use crate::nodes::operations::ternary::NodeTernaryOperation;
+use crate::nodes::operations::unary::NodeUnaryOperation;
 use crate::nodes::package_call::NodePackageCall;
 use crate::nodes::parameter::NodeParameter;
-use crate::nodes::return_::NodeReturn;
+use crate::nodes::specials::bad::NodeBad;
+use crate::nodes::specials::eof::NodeEndOfFile;
+use crate::nodes::specials::no_op::NodeNoOperation;
 use crate::nodes::specs::NodeDataSpecifications;
-use crate::nodes::ternary::NodeTernaryOperation;
 use crate::nodes::typeof_::NodeTypeof;
-use crate::nodes::unary::NodeUnaryOperation;
 use crate::nodes::var_const_call::NodeVarConstCall;
 use crate::nodes::var_const_decl::NodeVarConstDeclaration;
-use crate::nodes::while_::NodeWhile;
-use crate::utils::optimized::OptimizedResult;
+use crate::utils::info::analyze_info::AnalyzeInfo;
 use crate::utils::position::Position;
 
 pub trait NodeTrait {
     fn show(&self, indent: &mut String, end: char);
-    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position);
-    fn optimize(&mut self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult;
+    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) -> AnalyzeInfo;
     fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, position: &Position);
 }
 
@@ -116,7 +114,7 @@ impl NodeTrait for Node {
         }
     }
 
-    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) {
+    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) -> AnalyzeInfo {
         match &mut self.content {
             NodeContent::Bad(n) => n.analyze(analyzer, context, position),
             NodeContent::BinaryOp(n) => n.analyze(analyzer, context, position),
@@ -142,35 +140,6 @@ impl NodeTrait for Node {
             NodeContent::VarConstCall(n) => n.analyze(analyzer, context, position),
             NodeContent::VarConstDecl(n) => n.analyze(analyzer, context, position),
             NodeContent::While(n) => n.analyze(analyzer, context, position),
-        }
-    }
-
-    fn optimize(&mut self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
-        match &mut self.content {
-            NodeContent::Bad(n) => n.optimize(optimizer, position),
-            NodeContent::BinaryOp(n) => n.optimize(optimizer, position),
-            NodeContent::Break(n) => n.optimize(optimizer, position),
-            NodeContent::Compound(n) => n.optimize(optimizer, position),
-            NodeContent::Continue(n) => n.optimize(optimizer, position),
-            NodeContent::Data(n) => n.optimize(optimizer, position),
-            NodeContent::Entrypoint(n) => n.optimize(optimizer, position),
-            NodeContent::EndOfFile(n) => n.optimize(optimizer, position),
-            NodeContent::For(n) => n.optimize(optimizer, position),
-            NodeContent::FunctionCall(n) => n.optimize(optimizer, position),
-            NodeContent::GlobalScope(n) => n.optimize(optimizer, position),
-            NodeContent::IfElse(n) => n.optimize(optimizer, position),
-            NodeContent::Literal(n) => n.optimize(optimizer, position),
-            NodeContent::NoOp(n) => n.optimize(optimizer, position),
-            NodeContent::PackageCall(n) => n.optimize(optimizer, position),
-            NodeContent::Parameter(n) => n.optimize(optimizer, position),
-            NodeContent::Return(n) => n.optimize(optimizer, position),
-            NodeContent::Specs(n) => n.optimize(optimizer, position),
-            NodeContent::TernaryOp(n) => n.optimize(optimizer, position),
-            NodeContent::Typeof(n) => n.optimize(optimizer, position),
-            NodeContent::UnaryOp(n) => n.optimize(optimizer, position),
-            NodeContent::VarConstCall(n) => n.optimize(optimizer, position),
-            NodeContent::VarConstDecl(n) => n.optimize(optimizer, position),
-            NodeContent::While(n) => n.optimize(optimizer, position),
         }
     }
 

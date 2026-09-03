@@ -1,15 +1,15 @@
 ﻿use crate::core::analyzer::analyzer::Analyzer;
 use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
-use crate::core::optimizer::Optimizer;
 use crate::nodes::node::{Node, NodeContent, NodeTrait};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
 use crate::utils::constants::errors;
-use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
 use crate::utils::position::Position;
 use apica_common::bytecodes::apica::ApicaBytecode;
 use apica_common::bytecodes::types::ApicaTypeBytecode;
 use apica_common::values::value::{Value, ValueTrait};
+use crate::utils::info::analyze_info::AnalyzeInfo;
+use crate::utils::modifiers::optimization::OptimizedResultModifier;
 
 pub struct NodeLiteral {
     value: Value,
@@ -32,17 +32,11 @@ impl NodeTrait for NodeLiteral {
         print!(">{}", end);
     }
 
-    fn analyze(&mut self, _analyzer: &mut Analyzer, _context: &mut CompilerContext, _position: Position) {
-        
-    }
-
-    fn optimize(&mut self, _optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
-        OptimizedResult::new(
+    fn analyze(&mut self, _analyzer: &mut Analyzer, _context: &mut CompilerContext, position: Position) -> AnalyzeInfo {
+        AnalyzeInfo::with_data(
             OptimizedResultModifier::LITERAL,
-            Some(Node::new(
-                NodeContent::Literal(NodeLiteral::new(self.value.copy())),
-                position,
-            ))
+            Node::new(NodeContent::Literal(NodeLiteral::new(self.value.copy())), position),
+            self.value.value_type(),
         )
     }
 
@@ -75,6 +69,11 @@ impl NodeTrait for NodeLiteral {
                 emitter.write_type_bytecode(context, ApicaTypeBytecode::Bool);
                 emitter.write_u8(context, val.value().unwrap_or(false) as u8);
             },
+
+            Value::Char(val) => {
+                emitter.write_type_bytecode(context, ApicaTypeBytecode::Char);
+                emitter.write_u32(context, val.value().unwrap_or(0));
+            }
 
             Value::String(val) => {
                 emitter.write_type_bytecode(context, ApicaTypeBytecode::String);

@@ -2,9 +2,9 @@ use apica_common::bytecodes::specification::ApicaSpecificationBytecode;
 use crate::core::analyzer::analyzer::Analyzer;
 use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
-use crate::core::optimizer::Optimizer;
 use crate::nodes::node::NodeTrait;
-use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
+use crate::utils::info::analyze_info::AnalyzeInfo;
+use crate::utils::modifiers::optimization::OptimizedResultModifier;
 use crate::utils::position::Position;
 
 pub enum NodeDataContent {
@@ -47,7 +47,7 @@ impl NodeTrait for NodeData {
         print!(">{}", end);
     }
 
-    fn analyze(&mut self, analyzer: &mut Analyzer, _context: &mut CompilerContext, _position: Position) {
+    fn analyze(&mut self, analyzer: &mut Analyzer, _context: &mut CompilerContext, _position: Position) -> AnalyzeInfo {
         match self.bytecode { 
             ApicaSpecificationBytecode::Title => analyzer.spec_check().detect_title(),
             ApicaSpecificationBytecode::Id => analyzer.spec_check().detect_id(),
@@ -55,13 +55,8 @@ impl NodeTrait for NodeData {
             
             _ => {},
         }
-    }
-
-    fn optimize(&mut self, _optimizer: &mut Optimizer, _position: Position) -> OptimizedResult {
-        OptimizedResult::new(
-            OptimizedResultModifier::NONE,
-            None
-        )
+        
+        AnalyzeInfo::new(OptimizedResultModifier::NONE)
     }
 
     fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, _position: &Position) {

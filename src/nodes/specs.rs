@@ -1,13 +1,13 @@
 use crate::core::analyzer::analyzer::Analyzer;
 use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
-use crate::core::optimizer::Optimizer;
 use crate::nodes::node::{Node, NodeTrait};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
 use crate::utils::constants::errors;
-use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
 use crate::utils::position::Position;
 use apica_common::bytecodes::specification::ApicaSpecificationBytecode;
+use crate::utils::info::analyze_info::AnalyzeInfo;
+use crate::utils::modifiers::optimization::OptimizedResultModifier;
 
 pub struct NodeDataSpecifications {
     data_nodes: Vec<Node>,
@@ -39,7 +39,7 @@ impl NodeTrait for NodeDataSpecifications {
         indent.pop();
     }
 
-    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) {
+    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) -> AnalyzeInfo {
         if !analyzer.is_main_scope {
             context.diagnostic_bag.add(Diagnostic::with_position(
                 DiagnosticKind::Error,
@@ -52,13 +52,8 @@ impl NodeTrait for NodeDataSpecifications {
         for data in self.data_nodes.iter_mut() {
             data.analyze(analyzer, context, Position::copy(data.position()));
         }
-    }
-
-    fn optimize(&mut self, _optimizer: &mut Optimizer, _position: Position) -> OptimizedResult {
-        OptimizedResult::new(
-            OptimizedResultModifier::NONE,
-            None
-        )
+        
+        AnalyzeInfo::new(OptimizedResultModifier::NONE)
     }
 
     fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, _position: &Position) {

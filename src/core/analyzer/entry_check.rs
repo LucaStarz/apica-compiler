@@ -31,7 +31,7 @@ impl EntrypointChecker {
         if self.inits != 1 {
             context.diagnostic_bag.add(Diagnostic::simple_message(
                 DiagnosticKind::Error,
-                errors::EPC_ERROR_NO_UNIQUE_QUIT.into(),
+                errors::EPC_ERROR_NO_UNIQUE_INIT.into(),
             ));
         }
         

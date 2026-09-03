@@ -1,32 +1,32 @@
 use crate::core::compiler_context::CompilerContext;
 use crate::core::lexer::Lexer;
-use crate::nodes::bad::NodeBad;
-use crate::nodes::binary::NodeBinaryOperation;
-use crate::nodes::break_::NodeBreak;
 use crate::nodes::compound::NodeCompound;
-use crate::nodes::continue_::NodeContinue;
+use crate::nodes::control_flow::break_::NodeBreak;
+use crate::nodes::control_flow::continue_::NodeContinue;
+use crate::nodes::control_flow::for_::NodeFor;
+use crate::nodes::control_flow::if_else::NodeIfElse;
+use crate::nodes::control_flow::return_::NodeReturn;
+use crate::nodes::control_flow::while_::NodeWhile;
 use crate::nodes::data::{NodeData, NodeDataContent};
 use crate::nodes::entry::NodeEntrypoint;
-use crate::nodes::eof::NodeEndOfFile;
-use crate::nodes::for_::NodeFor;
 use crate::nodes::func_call::NodeFunctionCall;
 use crate::nodes::global::NodeGlobalScope;
-use crate::nodes::if_else::NodeIfElse;
 use crate::nodes::literal::NodeLiteral;
 use crate::nodes::node::{Node, NodeContent};
+use crate::nodes::operations::binary::NodeBinaryOperation;
+use crate::nodes::operations::ternary::NodeTernaryOperation;
+use crate::nodes::operations::unary::NodeUnaryOperation;
 use crate::nodes::package_call::NodePackageCall;
 use crate::nodes::parameter::NodeParameter;
-use crate::nodes::return_::NodeReturn;
+use crate::nodes::specials::bad::NodeBad;
+use crate::nodes::specials::eof::NodeEndOfFile;
 use crate::nodes::specs::NodeDataSpecifications;
-use crate::nodes::ternary::NodeTernaryOperation;
 use crate::nodes::typeof_::NodeTypeof;
-use crate::nodes::unary::NodeUnaryOperation;
 use crate::nodes::var_const_call::NodeVarConstCall;
 use crate::nodes::var_const_decl::NodeVarConstDeclaration;
-use crate::nodes::while_::NodeWhile;
+use crate::utils::constants::errors;
 use crate::utils::decoder::{decode_big_binary, decode_big_decimal, decode_big_hexadecimal, decode_big_integer, decode_big_octal, decode_binary, decode_character, decode_decimal, decode_hexadecimal, decode_integer, decode_octal, decode_string};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
-use crate::utils::constants::errors;
 use crate::utils::position::Position;
 use crate::utils::token::{Token, TokenKind};
 use apica_common::bytecodes::entrypoint::ApicaEntrypointBytecode;
@@ -555,15 +555,18 @@ impl<'a> Parser<'a> {
     fn parse_binary_unary_expression(&mut self, precedence: u8) -> Node {
         self.skip_new_lines();
         let unary_precedence = self.get().kind().unary_precedence();
+        let start_position = Position::copy(self.get().position());
+
         let mut left = if unary_precedence != 0 && unary_precedence >= precedence {
             let current_kind = self.get().kind().clone();
-            let current_position = Position::copy(self.get().position());
             self.advance();
 
             let operand = self.parse_binary_unary_expression(unary_precedence);
+            let position = Position::from(&start_position, operand.position());
+
             Node::new(
                 NodeContent::UnaryOp(NodeUnaryOperation::new(current_kind, Box::new(operand))),
-                current_position,
+                position,
             )
         } else {
             self.parse_primary_expression()
@@ -571,7 +574,6 @@ impl<'a> Parser<'a> {
 
         loop {
             let current_kind = self.get().kind().clone();
-            let current_position = Position::copy(self.get().position());
             let binary_precedence = current_kind.binary_precedence();
             if binary_precedence == 0 || binary_precedence <= precedence {
                 break;
@@ -579,16 +581,19 @@ impl<'a> Parser<'a> {
 
             self.advance();
             if current_kind == TokenKind::PlusPlus || current_kind == TokenKind::MinusMinus {
+                let position = Position::from(&start_position, left.position());
                 return Node::new(
                     NodeContent::BinaryOp(Box::new(NodeBinaryOperation::new(current_kind, Box::new(left), None))),
-                    current_position,
+                    position,
                 );
             }
 
             let right = self.parse_binary_unary_expression(binary_precedence);
+            let position = Position::from(&start_position, right.position());
+
             left = Node::new(
                 NodeContent::BinaryOp(Box::new(NodeBinaryOperation::new(current_kind, Box::new(left), Some(Box::new(right))))),
-                current_position,
+                position,
             );
         }
 
@@ -700,12 +705,13 @@ impl<'a> Parser<'a> {
             ))
         }
 
+        let package_position = Position::from(&position, next.position());
         Node::new(
             NodeContent::PackageCall(Box::new(NodePackageCall::new(
                 self.context.source.text_from(&position).unwrap_or("").into(),
                 Box::new(next)))
             ),
-            position,
+            package_position,
         )
     }
 
@@ -725,13 +731,15 @@ impl<'a> Parser<'a> {
             parameters.push(self.parse_parameter());
         }
 
+        let function_call_position = Position::from(&position, self.get().position());
         self.match_token(TokenKind::RightParenthesis, errors::PAR_ERROR_UNTERMINATED_FUNCTION_CALL);
+
         Node::new(
             NodeContent::FunctionCall(Box::new(NodeFunctionCall::new(
                 self.context.source.text_from(&position).unwrap_or("").into(),
                 parameters,
             ))),
-            position,
+            function_call_position,
         )
     }
 
@@ -748,6 +756,7 @@ impl<'a> Parser<'a> {
 
         let expression = self.parse_statement(ParserModifier::INNER_SCOPE);
         let position = Position::from(&first_position, expression.position());
+
         Node::new(
             NodeContent::Parameter(Box::new(NodeParameter::new(
                 Box::new(expression), name
@@ -898,7 +907,14 @@ impl<'a> Parser<'a> {
     }
 
     fn create_raw_string(&mut self, position: Position) -> Node {
-        let text = self.context.source.text_from(&position).unwrap_or("");
+        let raw_position = Position::with_coords(
+            position.ascii_start() + 1,
+            position.ascii_length() - 1,
+            position.utf8_start() + 1,
+            position.utf8_length() - 1,
+        );
+
+        let text = self.context.source.text_from(&raw_position).unwrap_or("");
         Node::new(
             NodeContent::Literal(NodeLiteral::new(Value::String(ValueString::with_value(text.into())))),
             position,

@@ -1,5 +1,4 @@
-﻿use apica_common::values::error::ValueError;
-use lsp_server::{Connection, Message};
+﻿use lsp_server::{Connection, Message};
 use lsp_types::{PublishDiagnosticsParams, Range, Uri};
 use crate::utils::position::Position;
 use crate::utils::source::SourceText;
@@ -32,10 +31,11 @@ impl Diagnostic {
         Diagnostic { kind, message, position: Some(position) }
     }
 
-    pub fn from_error(error: &ValueError, position: Position) -> Diagnostic {
-        let message = match error.details() {
-            Some(d) => format!("{}: {}", error.name().unwrap_or("error"), d),
-            None => error.name().unwrap_or("error").to_string(),
+    pub fn from_error(name: &str, details: Option<&str>, position: Position) -> Diagnostic {
+        let message = if let Some(details) = details {
+            format!("{}: {}", name, details)
+        } else {
+            name.to_string()
         };
 
         Diagnostic { kind: DiagnosticKind::Error, message, position: Some(position) }

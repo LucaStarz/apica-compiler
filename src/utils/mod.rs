@@ -6,6 +6,5 @@ pub mod token;
 pub mod decoder;
 pub mod options;
 pub mod constants;
-pub mod optimized;
 pub mod info;
 pub mod modifiers;

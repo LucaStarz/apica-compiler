@@ -2,12 +2,10 @@ use crate::core::analyzer::extract::analyze_and_extract;
 use crate::core::commands::lsp::{lsp_initialize, lsp_mainloop};
 use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
-use crate::core::optimizer::Optimizer;
 use crate::core::parser::Parser;
 use crate::nodes::node::NodeTrait;
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
 use crate::utils::options::ApicOptionKind;
-use crate::utils::position::Position;
 use crate::utils::constants::{constants, errors};
 use lsp_server::Connection;
 use std::fs;
@@ -86,12 +84,6 @@ pub fn build_bytecode_file(context: &mut CompilerContext) -> bool {
 
     // Analyze the node tree
     analyze_and_extract(&mut root, context);
-    
-    // Optimize the node tree
-    {
-        let mut optimizer = Optimizer::new(context);
-        root.optimize(&mut optimizer, Position::new());
-    }
 
     // Show nodes
     if !context.diagnostic_bag.has_errors() {

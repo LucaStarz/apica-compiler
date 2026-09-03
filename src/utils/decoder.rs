@@ -79,11 +79,11 @@ fn decode_special_character(bytes: &[u8], index: &mut usize) -> [u8; 4] {
     }
 }
 
-fn calculate_exponent(bytes: &[u8], index: usize) -> i32 {
+fn calculate_exponent(bytes: &[u8], index: usize, end: usize) -> i32 {
     let mut exponent: i32 = 0;
     let mut index = index;
     
-    while index < bytes.len() {
+    while index < end {
         let c = bytes[index];
         index += 1;
 
@@ -109,10 +109,18 @@ pub fn decode_integer(text: &str) -> u32 {
 
 pub fn decode_binary(text: &str) -> u32 {
     let mut result: u32 = 0;
-    for c in text.bytes() {
+    let mut i: usize = 2;
+
+    let bytes = text.as_bytes();
+    let end = bytes.len();
+
+    while i < end {
+        let c = bytes[i];
         if c != b'_' {
             result = (result << 1) + (c - b'0') as u32;
         }
+
+        i += 1;
     }
 
     result
@@ -120,10 +128,18 @@ pub fn decode_binary(text: &str) -> u32 {
 
 pub fn decode_octal(text: &str) -> u32 {
     let mut result: u32 = 0;
-    for c in text.bytes() {
+    let mut i: usize = 2;
+
+    let bytes = text.as_bytes();
+    let end = bytes.len();
+
+    while i < end {
+        let c = bytes[i];
         if c != b'_' {
             result = (result << 3) + (c - b'0') as u32;
         }
+
+        i += 1;
     }
 
     result
@@ -131,10 +147,18 @@ pub fn decode_octal(text: &str) -> u32 {
 
 pub fn decode_hexadecimal(text: &str) -> u32 {
     let mut result: u32 = 0;
-    for c in text.bytes() {
+    let mut i: usize = 2;
+
+    let bytes = text.as_bytes();
+    let end = bytes.len();
+
+    while i < end {
+        let c = bytes[i];
         if c != b'_' {
             result = (result << 4) + hexadecimal_value(c) as u32;
         }
+
+        i += 1;
     }
 
     result
@@ -142,10 +166,18 @@ pub fn decode_hexadecimal(text: &str) -> u32 {
 
 pub fn decode_big_integer(text: &str) -> u64 {
     let mut result: u64 = 0;
-    for c in text.bytes() {
+    let mut i: usize = 0;
+
+    let bytes = text.as_bytes();
+    let end = bytes.len() - 1;
+
+    while i < end {
+        let c = bytes[i];
         if c != b'_' {
             result = result * 10 + (c - b'0') as u64;
         }
+
+        i += 1;
     }
 
     result
@@ -153,10 +185,18 @@ pub fn decode_big_integer(text: &str) -> u64 {
 
 pub fn decode_big_binary(text: &str) -> u64 {
     let mut result: u64 = 0;
-    for c in text.bytes() {
+    let mut i: usize = 2;
+
+    let bytes = text.as_bytes();
+    let end = bytes.len() - 1;
+
+    while i < end {
+        let c = bytes[i];
         if c != b'_' {
             result = (result << 1) + (c - b'0') as u64;
         }
+
+        i += 1;
     }
 
     result
@@ -164,10 +204,18 @@ pub fn decode_big_binary(text: &str) -> u64 {
 
 pub fn decode_big_octal(text: &str) -> u64 {
     let mut result: u64 = 0;
-    for c in text.bytes() {
+    let mut i: usize = 2;
+
+    let bytes = text.as_bytes();
+    let end = bytes.len() - 1;
+
+    while i < end {
+        let c = bytes[i];
         if c != b'_' {
             result = (result << 3) + (c - b'0') as u64;
         }
+
+        i += 1;
     }
 
     result
@@ -175,10 +223,18 @@ pub fn decode_big_octal(text: &str) -> u64 {
 
 pub fn decode_big_hexadecimal(text: &str) -> u64 {
     let mut result: u64 = 0;
-    for c in text.bytes() {
+    let mut i: usize = 2;
+
+    let bytes = text.as_bytes();
+    let end = bytes.len() - 1;
+
+    while i < end {
+        let c = bytes[i];
         if c != b'_' {
             result = (result << 4) + hexadecimal_value(c) as u64;
         }
+
+        i += 1;
     }
 
     result
@@ -189,7 +245,9 @@ pub fn decode_decimal(text: &str) -> f32 {
     let mut i: usize = 0;
 
     let bytes = text.as_bytes();
-    while i < bytes.len() {
+    let end = bytes.len();
+
+    while i < end {
         let c = bytes[i];
         i += 1;
 
@@ -199,10 +257,10 @@ pub fn decode_decimal(text: &str) -> f32 {
         result = result * 10.0 + (c - b'0') as f32;
     }
 
-    if i < bytes.len() && bytes[i] == b'.' {
+    if i < end && bytes[i] == b'.' {
         i += 1;
         let mut factor: f32 = 0.1;
-        while i < bytes.len() {
+        while i < end {
             let c = bytes[i];
             i += 1;
 
@@ -214,12 +272,12 @@ pub fn decode_decimal(text: &str) -> f32 {
         }
     }
 
-    if i < bytes.len() && (bytes[i] == b'e' || bytes[i] == b'E') {
+    if i < end && (bytes[i] == b'e' || bytes[i] == b'E') {
         i += 1;
         let negative = bytes[i] == b'-';
         i += 1;
 
-        let power = 10.0_f32.powi(calculate_exponent(bytes, i));
+        let power = 10.0_f32.powi(calculate_exponent(bytes, i, end));
         if negative {
             result /= power;
         } else {
@@ -235,7 +293,9 @@ pub fn decode_big_decimal(text: &str) -> f64 {
     let mut i: usize = 0;
 
     let bytes = text.as_bytes();
-    while i < bytes.len() {
+    let end = bytes.len() - 1;
+
+    while i < end {
         let c = bytes[i];
         i += 1;
 
@@ -245,10 +305,10 @@ pub fn decode_big_decimal(text: &str) -> f64 {
         result = result * 10.0 + (c - b'0') as f64;
     }
 
-    if i < bytes.len() && bytes[i] == b'.' {
+    if i < end && bytes[i] == b'.' {
         i += 1;
         let mut factor: f64 = 0.1;
-        while i < bytes.len() {
+        while i < end {
             let c = bytes[i];
             i += 1;
 
@@ -260,12 +320,12 @@ pub fn decode_big_decimal(text: &str) -> f64 {
         }
     }
 
-    if i < bytes.len() && (bytes[i] == b'e' || bytes[i] == b'E') {
+    if i < end && (bytes[i] == b'e' || bytes[i] == b'E') {
         i += 1;
         let negative = bytes[i] == b'-';
         i += 1;
 
-        let power = 10.0_f64.powi(calculate_exponent(bytes, i));
+        let power = 10.0_f64.powi(calculate_exponent(bytes, i, end));
         if negative {
             result /= power;
         } else {
@@ -278,19 +338,20 @@ pub fn decode_big_decimal(text: &str) -> f64 {
 
 pub fn decode_character(text: &str) -> u32 {
     let mut result: u32 = 0;
+    let mut index: usize = 1;
+
     let bytes = text.as_bytes();
-    let first_char = bytes.get(0).unwrap_or(&b'\0');
+    let first_char = bytes.get(index).unwrap_or(&b'\0');
 
     if *first_char == b'\\' {
-        let mut index: usize = 0;
         for c in decode_special_character(bytes, &mut index) {
             if c == b'\0' { break; }
             result = (result << 8) | c as u32;
         }
     } else {
-        let length = char_length(*first_char);
-        for i in 0..length {
-            result = (result << 8) | *bytes.get(i as usize).unwrap_or(&b'\0') as u32;
+        let length = (char_length(*first_char) + 1) as usize;
+        for i in 1..length {
+            result = (result << 8) | *bytes.get(i).unwrap_or(&b'\0') as u32;
         }
     }
 
@@ -299,10 +360,12 @@ pub fn decode_character(text: &str) -> u32 {
 
 pub fn decode_string(text: &str) -> String {
     let mut result = Vec::new();
-    let mut index = 0;
-    let bytes = text.as_bytes();
+    let mut index = 1;
 
-    while index < text.len() {
+    let bytes = text.as_bytes();
+    let end = bytes.len() - 1;
+
+    while index < end {
         if bytes[index] == b'\\' {
             for c in decode_special_character(bytes, &mut index) {
                 if c == b'\0' { break; }
@@ -335,43 +398,43 @@ mod tests {
 
     #[test]
     fn test_decode_binary() {
-        assert_eq!(decode_binary("1010_1010"), 170);
-        assert_eq!(decode_binary("00___"), 0);
+        assert_eq!(decode_binary("0b1010_1010"), 170);
+        assert_eq!(decode_binary("0b00___"), 0);
 
-        assert_eq!(decode_big_binary("1010_1010"), 170);
-        assert_eq!(decode_big_binary("00___"), 0);
+        assert_eq!(decode_big_binary("0b1010_1010i"), 170);
+        assert_eq!(decode_big_binary("0b00___i"), 0);
     }
 
     #[test]
     fn test_decode_octal() {
-        assert_eq!(decode_octal("765_12___"), 32074);
-        assert_eq!(decode_octal("70"), 56);
+        assert_eq!(decode_octal("0o765_12___"), 32074);
+        assert_eq!(decode_octal("0o70"), 56);
 
-        assert_eq!(decode_big_octal("765_12___"), 32074);
-        assert_eq!(decode_big_octal("70"), 56);
+        assert_eq!(decode_big_octal("0o765_12___i"), 32074);
+        assert_eq!(decode_big_octal("0o70i"), 56);
     }
 
     #[test]
     fn test_decode_hexadecimal() {
-        assert_eq!(decode_hexadecimal("aF123"), 717091);
-        assert_eq!(decode_hexadecimal("a__"), 10);
+        assert_eq!(decode_hexadecimal("0xaF123"), 717091);
+        assert_eq!(decode_hexadecimal("0xa__"), 10);
 
-        assert_eq!(decode_big_hexadecimal("aF123"), 717091);
-        assert_eq!(decode_big_hexadecimal("a__"), 10);
+        assert_eq!(decode_big_hexadecimal("0xaF123i"), 717091);
+        assert_eq!(decode_big_hexadecimal("0xa__i"), 10);
     }
 
     #[test]
     fn test_decode_character() {
-        assert_eq!(decode_character("_"), 0x5f);
-        assert_eq!(decode_character("€"), 0xe282ac);
-        assert_eq!(decode_character("\\ue282ac"), 0xe282ac);
-        assert_eq!(decode_character("\\n"), b'\n' as u32);
+        assert_eq!(decode_character("'_'"), 0x5f);
+        assert_eq!(decode_character("'€'"), 0xe282ac);
+        assert_eq!(decode_character("'\\ue282ac'"), 0xe282ac);
+        assert_eq!(decode_character("'\\n'"), b'\n' as u32);
     }
 
     #[test]
     fn test_decode_string() {
-        assert_eq!(decode_string(""), "");
-        assert_eq!(decode_string("あなたはバカ"), "あなたはバカ");
-        assert_eq!(decode_string("123\\n\\ue282ac"), "123\n€");
+        assert_eq!(decode_string("\"\""), "");
+        assert_eq!(decode_string("\"あなたはバカ\""), "あなたはバカ");
+        assert_eq!(decode_string("\"123\\n\\ue282ac\""), "123\n€");
     }
 }

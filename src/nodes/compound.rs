@@ -1,14 +1,16 @@
 ﻿use crate::core::analyzer::analyzer::Analyzer;
 use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
-use crate::core::optimizer::{Optimizer, OptimizerModifier};
-use crate::nodes::no_op::NodeNoOperation;
 use crate::nodes::node::{Node, NodeContent, NodeTrait};
-use crate::utils::diag::{Diagnostic, DiagnosticKind};
-use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
-use crate::utils::position::Position;
+use crate::nodes::specials::no_op::NodeNoOperation;
 use crate::utils::constants::warnings;
+use crate::utils::diag::{Diagnostic, DiagnosticKind};
+use crate::utils::info::analyze_info::AnalyzeInfo;
+use crate::utils::modifiers::optimization::OptimizedResultModifier;
+use crate::utils::position::Position;
 use apica_common::bytecodes::apica::ApicaBytecode;
+use apica_common::bytecodes::types::ApicaTypeBytecode;
+use crate::utils::modifiers::analyze::AnalyzerModifier;
 
 pub struct NodeCompound {
     nodes: Vec<Node>,
@@ -62,61 +64,61 @@ impl NodeTrait for NodeCompound {
         indent.pop();
     }
 
-    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, _position: Position) {
+    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) -> AnalyzeInfo {
         analyzer.id_check().push_context();
-
-        for node in self.nodes.iter_mut() {
-            node.analyze(analyzer, context, Position::copy(node.position()));
+        
+        let ignore_compound = analyzer.analyzer_modifier().contains(AnalyzerModifier::IGNORE_COMPOUND);
+        analyzer.analyzer_modifier().remove(AnalyzerModifier::IGNORE_COMPOUND);
+        
+        let mut index = 0;
+        while index < self.nodes.len() {
+            let node = self.nodes.get_mut(index).unwrap();
+            let mut node_info = node.analyze(analyzer, context, Position::copy(node.position()));
+            
+            if node_info.optimized_modifier().intersects(OptimizedResultModifier::LITERAL | OptimizedResultModifier::VAR_CONST_CALL) {
+                context.diagnostic_bag.add(Diagnostic::with_position(
+                    DiagnosticKind::Warning,
+                    warnings::ANL_WRN_USELESS_COMPOUND_EXPRESSION.into(),
+                    Position::copy(node.position()),
+                ));
+                
+                self.nodes.remove(index);
+                continue;
+            } else if let Some(optimized) = node_info.take_optimized_result() {
+                if matches!(optimized.content(), NodeContent::NoOp(_)) {
+                    context.diagnostic_bag.add(Diagnostic::with_position(
+                        DiagnosticKind::Warning,
+                        warnings::ANL_WRN_USELESS_COMPOUND_EXPRESSION.into(),
+                        Position::copy(node.position()),
+                    ));
+                    
+                    self.nodes.remove(index);
+                    continue;
+                } else {
+                    *node = optimized;
+                }
+            }
+            
+            index += 1;
         }
 
         analyzer.id_check().pop_context(context);
-    }
-
-    fn optimize(&mut self, optimizer: &mut Optimizer, position: Position) -> OptimizedResult {
-        let ignore_compound = optimizer.has_modifier(OptimizerModifier::IGNORE_COMPOUND);
-        optimizer.remove_modifier(OptimizerModifier::IGNORE_COMPOUND);
-
-        let mut i = 0;
-        while i < self.nodes.len() {
-            let node = &mut self.nodes[i];
-            let optimized = node.optimize(optimizer, Position::copy(node.position()));
-            if optimized.modifier.intersects(OptimizedResultModifier::LITERAL) {
-                self.nodes.remove(i);
-                continue;
-            } else if optimized.modifier.contains(OptimizedResultModifier::OPTIMIZED) {
-                let optimized_node = optimized.optimized.unwrap();
-                if matches!(optimized_node.content(), NodeContent::NoOp(_)) {
-                    self.nodes.remove(i);
-                    continue
-                } else {
-                    *node = optimized_node;
-                }
-            }
-
-            i += 1;
-        }
-
         if self.nodes.is_empty() {
             if !ignore_compound {
-                optimizer.diagnostic_bag().add(Diagnostic::with_position(
+                context.diagnostic_bag.add(Diagnostic::with_position(
                     DiagnosticKind::Warning,
-                    warnings::OPM_WRN_USELESS_COMPOUND.into(),
+                    warnings::ANL_WRN_USELESS_COMPOUND.into(),
                     Position::copy(&position),
                 ));
             }
 
-            OptimizedResult::new(
-                OptimizedResultModifier::OPTIMIZED | OptimizedResultModifier::ALWAYS_NULL,
-                Some(Node::new(
-                    NodeContent::NoOp(NodeNoOperation::new()),
-                    position,
-                ))
+            AnalyzeInfo::with_data(
+                OptimizedResultModifier::ALWAYS_NULL,
+                Node::new(NodeContent::NoOp(NodeNoOperation::new()), position),
+                ApicaTypeBytecode::Any,
             )
         } else {
-            OptimizedResult::new(
-                OptimizedResultModifier::ALWAYS_NULL,
-                None
-            )
+            AnalyzeInfo::new(OptimizedResultModifier::ALWAYS_NULL)
         }
     }
 

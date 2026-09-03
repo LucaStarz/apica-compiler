@@ -1,14 +1,15 @@
 ﻿use crate::core::analyzer::analyzer::Analyzer;
 use crate::core::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
-use crate::core::optimizer::{Optimizer, OptimizerModifier};
 use crate::nodes::node::{Node, NodeTrait};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
 use crate::utils::constants::errors;
-use crate::utils::optimized::{OptimizedResult, OptimizedResultModifier};
 use crate::utils::position::Position;
 use apica_common::bytecodes::apica::ApicaBytecode;
 use apica_common::bytecodes::entrypoint::ApicaEntrypointBytecode;
+use crate::utils::info::analyze_info::AnalyzeInfo;
+use crate::utils::modifiers::analyze::AnalyzerModifier;
+use crate::utils::modifiers::optimization::OptimizedResultModifier;
 
 pub struct NodeEntrypoint {
     body: Box<Node>,
@@ -39,7 +40,7 @@ impl NodeTrait for NodeEntrypoint {
         indent.pop();
     }
 
-    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) {
+    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) -> AnalyzeInfo {
         if !analyzer.is_main_scope {
             context.diagnostic_bag.add(Diagnostic::with_position(
                 DiagnosticKind::Error,
@@ -54,20 +55,15 @@ impl NodeTrait for NodeEntrypoint {
             ApicaEntrypointBytecode::Quit => analyzer.entry_check().detect_quit(),
         }
         
-        self.body.analyze(analyzer, context, Position::copy(self.body.position()));
-    }
-
-    fn optimize(&mut self, optimizer: &mut Optimizer, _position: Position) -> OptimizedResult {
-        optimizer.add_modifier(OptimizerModifier::IGNORE_COMPOUND);
-        let optimized_body = self.body.optimize(optimizer, Position::copy(self.body.position()));
-        if optimized_body.modifier.contains(OptimizedResultModifier::OPTIMIZED) {
-            self.body = Box::new(optimized_body.optimized.unwrap());
+        analyzer.analyzer_modifier().insert(AnalyzerModifier::IGNORE_COMPOUND);
+        let mut body_info = self.body.analyze(analyzer, context, Position::copy(self.body.position()));
+        analyzer.analyzer_modifier().remove(AnalyzerModifier::IGNORE_COMPOUND);
+        
+        if let Some(optimized) = body_info.take_optimized_result() {
+            self.body = Box::new(optimized);
         }
-
-        OptimizedResult::new(
-            OptimizedResultModifier::NONE,
-            None
-        )
+        
+        AnalyzeInfo::new(OptimizedResultModifier::NONE)
     }
 
     fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, _position: &Position) {
