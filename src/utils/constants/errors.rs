@@ -100,6 +100,7 @@ pub const EPC_ERROR_OUT_OF_MAIN_SCOPE: &str = "EntrypointCheckerError: Entrypoin
 pub const TYC_ERROR_INCORRECT_TYPEOF: &str = "TypeCheckerError: An unknown type literal was found in the typeof";
 pub const TYC_ERROR_VAR_CONST_INCORRECT_TYPE: &str = "TypeCheckerError: An unknown type was found to declare a variable or a constant";
 pub const TYC_ERROR_INCORRECT_EXPRESSION_TYPE: &str = "TypeCheckerError: Cannot convert the expression to the expected type";
+pub const TYC_ERROR_INCORRECT_AS_RIGHT_OPERAND: &str = "TypeCheckerError: `as` right operand should be a typeof expression";
 
 
 // IdGenerator errors

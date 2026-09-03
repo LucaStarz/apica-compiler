@@ -35,10 +35,13 @@ impl NodeBinaryOperation {
                 TokenKind::Plus => (left_literal.value().add(right_literal.value()), "+"),
                 TokenKind::Minus => (left_literal.value().subtract(right_literal.value()), "-"),
                 TokenKind::Star => (left_literal.value().times(right_literal.value()), "*"),
+
                 TokenKind::Less => (left_literal.value().less_than(right_literal.value()), "<"),
                 TokenKind::LessEquals => (left_literal.value().less_or_equal(right_literal.value()), "<="),
                 TokenKind::Greater => (left_literal.value().greater_than(right_literal.value()), ">"),
                 TokenKind::GreaterEquals => (left_literal.value().greater_or_equal(right_literal.value()), ">="),
+                TokenKind::EqualsEquals => (left_literal.value().equals(right_literal.value()), "=="),
+                TokenKind::BangEquals => (left_literal.value().not_equals(right_literal.value()), "!="),
 
                 _ => return no_optimization,
             };
@@ -74,12 +77,16 @@ impl NodeBinaryOperation {
                 TokenKind::Plus => (left_type.resolve_type_operators(*right_type, ApicaBytecode::Add), "+"),
                 TokenKind::Minus => (left_type.resolve_type_operators(*right_type, ApicaBytecode::Subtract), "-"),
                 TokenKind::Star => (left_type.resolve_type_operators(*right_type, ApicaBytecode::Multiply), "*"),
-                TokenKind::Equals => (left_type.resolve_type_operators(*right_type, ApicaBytecode::Assign), "="),
                 
                 TokenKind::Less => (left_type.resolve_type_operators(*right_type, ApicaBytecode::LessThan), "<"),
                 TokenKind::LessEquals => (left_type.resolve_type_operators(*right_type, ApicaBytecode::LessOrEquals), "<="),
                 TokenKind::Greater => (left_type.resolve_type_operators(*right_type, ApicaBytecode::GreaterThan), ">"),
                 TokenKind::GreaterEquals => (left_type.resolve_type_operators(*right_type, ApicaBytecode::GreaterOrEquals), ">="),
+                TokenKind::EqualsEquals => (left_type.resolve_type_operators(*right_type, ApicaBytecode::Equals), "=="),
+                TokenKind::BangEquals => (left_type.resolve_type_operators(*right_type, ApicaBytecode::NotEquals), "!="),
+
+                TokenKind::Equals => (left_type.resolve_type_operators(*right_type, ApicaBytecode::Assign), "="),
+                TokenKind::As => (left_type.resolve_type_operators(*right_type, ApicaBytecode::As), "as"),
 
                 _ => return no_optimization,
             };
@@ -168,6 +175,18 @@ impl NodeTrait for NodeBinaryOperation {
             } else if let Some(optimized) = right_info.take_optimized_result() {
                 self.right = Some(Box::new(optimized));
             }
+
+            if right_info.optimized_modifier().contains(OptimizedResultModifier::TYPE) {
+                if self.operator != TokenKind::As {
+                    right_type = ApicaTypeBytecode::Type;
+                }
+            } else if self.operator == TokenKind::As {
+                context.diagnostic_bag.add(Diagnostic::with_position(
+                    DiagnosticKind::Error,
+                    errors::TYC_ERROR_INCORRECT_AS_RIGHT_OPERAND.into(),
+                    Position::copy(&position),
+                ))
+            }
         }
 
         self.optimize_operation(context, position, left_info.associated_type(), &right_type)
@@ -198,6 +217,8 @@ impl NodeTrait for NodeBinaryOperation {
             TokenKind::LessEquals => emitter.write_bytecode(context, ApicaBytecode::LessOrEquals),
             TokenKind::Greater => emitter.write_bytecode(context, ApicaBytecode::GreaterThan),
             TokenKind::GreaterEquals => emitter.write_bytecode(context, ApicaBytecode::GreaterOrEquals),
+            TokenKind::EqualsEquals => emitter.write_bytecode(context, ApicaBytecode::Equals),
+            TokenKind::BangEquals => emitter.write_bytecode(context, ApicaBytecode::NotEquals),
 
             TokenKind::As => emitter.write_bytecode(context, ApicaBytecode::As),
 

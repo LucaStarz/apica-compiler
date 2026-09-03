@@ -52,13 +52,12 @@ pub enum TokenKind {
 impl TokenKind {
     pub fn binary_precedence(&self) -> u8 {
         match self {
-            TokenKind::At => 16,
             TokenKind::Dot | TokenKind::QuestionDot => 15,
             TokenKind::PlusPlus | TokenKind::MinusMinus => 14,
-            TokenKind::Star | TokenKind::Slash | TokenKind::Percent => 12,
-            TokenKind::Plus | TokenKind::Minus => 11,
-            TokenKind::LeftShift | TokenKind::RightShift => 10,
-            TokenKind::As => 9,
+            TokenKind::As => 13,
+            TokenKind::Star | TokenKind::Slash | TokenKind::Percent => 11,
+            TokenKind::Plus | TokenKind::Minus => 10,
+            TokenKind::LeftShift | TokenKind::RightShift => 9,
 
             TokenKind::Less | TokenKind::LessEquals |
             TokenKind::Greater | TokenKind::GreaterEquals => 8,
@@ -81,12 +80,10 @@ impl TokenKind {
 
     pub fn unary_precedence(&self) -> u8 {
         match self {
-            TokenKind::At => 17,
-
             TokenKind::Ampersand | TokenKind::Plus |
             TokenKind::Minus | TokenKind::Tilde |
             TokenKind::Bang | TokenKind::PlusPlus |
-            TokenKind::MinusMinus => 13,
+            TokenKind::MinusMinus => 12,
 
             _ => 0,
         }

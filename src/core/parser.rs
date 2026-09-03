@@ -789,12 +789,14 @@ impl<'a> Parser<'a> {
             ));
         }
 
+        let typeof_position = Position::from(&position, self.get().position());
         self.match_token(TokenKind::Greater, errors::PAR_ERROR_UNTERMINATED_TYPEOF);
+
         Node::new(
             NodeContent::Typeof(Box::new(NodeTypeof::new(
                 self.context.source.text_from(&type_position).unwrap_or("").into(),
             ))),
-            position,
+            typeof_position,
         )
     }
 

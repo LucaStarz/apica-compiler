@@ -39,7 +39,7 @@ impl NodeTrait for NodeTypeof {
             )),
         }
         
-        AnalyzeInfo::new(OptimizedResultModifier::NONE)
+        AnalyzeInfo::with_type(OptimizedResultModifier::TYPE | OptimizedResultModifier::LITERAL, self.declared_type.clone())
     }
 
     fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, _position: &Position) {

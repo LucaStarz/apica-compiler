@@ -129,8 +129,14 @@ impl NodeTrait for NodeUnaryOperation {
                 Position::copy(&position),
             ));
         }
+        
+        let associated_type = if operand_info.optimized_modifier().contains(OptimizedResultModifier::TYPE) {
+            &ApicaTypeBytecode::Type
+        } else {
+            operand_info.associated_type()
+        };
 
-        self.optimize_operation(context, position, operand_info.associated_type())
+        self.optimize_operation(context, position, associated_type)
     }
 
     fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, position: &Position) {
