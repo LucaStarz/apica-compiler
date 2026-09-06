@@ -2,7 +2,7 @@ use crate::core::analyzer::entry_check::EntrypointChecker;
 use crate::core::analyzer::id_check::IdChecker;
 use crate::core::analyzer::spec_check::SpecificationChecker;
 use crate::core::analyzer::type_check::TypeChecker;
-use crate::core::compiler_context::CompilerContext;
+use crate::core::context::compiler_context::CompilerContext;
 use crate::utils::modifiers::analyze::AnalyzerModifier;
 
 pub struct Analyzer {

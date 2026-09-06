@@ -1,4 +1,4 @@
-use crate::core::compiler_context::CompilerContext;
+use crate::core::context::compiler_context::CompilerContext;
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
 use crate::utils::info::id_info::IdInfo;
 use crate::utils::position::Position;

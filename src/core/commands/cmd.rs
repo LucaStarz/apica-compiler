@@ -1,6 +1,6 @@
 use crate::core::analyzer::extract::analyze_and_extract;
 use crate::core::commands::lsp::{lsp_initialize, lsp_mainloop};
-use crate::core::compiler_context::CompilerContext;
+use crate::core::context::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
 use crate::core::parser::Parser;
 use crate::nodes::node::NodeTrait;

@@ -6,7 +6,7 @@ use crate::utils::position::Position;
 use apica_common::bytecodes::apica::ApicaBytecode;
 use apica_common::bytecodes::types::ApicaTypeBytecode;
 use crate::core::analyzer::analyzer::Analyzer;
-use crate::core::compiler_context::CompilerContext;
+use crate::core::context::compiler_context::CompilerContext;
 use crate::utils::info::analyze_info::AnalyzeInfo;
 use crate::utils::info::id_info::IdInfo;
 use crate::utils::modifiers::optimization::OptimizedResultModifier;
@@ -51,7 +51,7 @@ impl NodeTrait for NodeVarConstDeclaration {
 
     fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) -> AnalyzeInfo {
         if let Some(value_type) = &self.value_type {
-            match context.types.get(value_type) { 
+            match context.types.get(value_type.as_str()) { 
                 Some(ty) => self.declared_type = ty.clone(),
                 None => {
                     context.diagnostic_bag.add(Diagnostic::with_position(

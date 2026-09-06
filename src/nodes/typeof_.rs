@@ -1,5 +1,5 @@
 ﻿use crate::core::analyzer::analyzer::Analyzer;
-use crate::core::compiler_context::CompilerContext;
+use crate::core::context::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
 use crate::nodes::node::NodeTrait;
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
@@ -30,7 +30,7 @@ impl NodeTrait for NodeTypeof {
     }
 
     fn analyze(&mut self, _analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) -> AnalyzeInfo {
-        match context.types.get(&self.value_type) { 
+        match context.types.get(self.value_type.as_str()) { 
             Some(ty) => self.declared_type = ty.clone(),
             None => context.diagnostic_bag.add(Diagnostic::with_position(
                 DiagnosticKind::Error,

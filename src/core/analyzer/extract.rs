@@ -1,5 +1,5 @@
 use crate::core::analyzer::analyzer::Analyzer;
-use crate::core::compiler_context::CompilerContext;
+use crate::core::context::compiler_context::CompilerContext;
 use crate::nodes::compound::NodeCompound;
 use crate::nodes::data::{NodeData, NodeDataContent};
 use crate::nodes::global::NodeGlobalScope;

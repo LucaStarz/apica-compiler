@@ -1,5 +1,5 @@
 use self::core::commands::cmd::{build_bytecode_file, init_apica_workdir, lsp_entrypoint};
-use crate::core::compiler_context::CompilerContext;
+use crate::core::context::compiler_context::CompilerContext;
 use crate::utils::constants::constants;
 use crate::utils::options::ApicOptionKind;
 use std::process::ExitCode;
@@ -59,7 +59,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use crate::core::analyzer::analyzer::Analyzer;
-    use crate::core::compiler_context::CompilerContext;
+    use crate::core::context::compiler_context::CompilerContext;
     use crate::nodes::compound::NodeCompound;
     use crate::nodes::literal::NodeLiteral;
     use crate::nodes::node::{Node, NodeContent, NodeTrait};

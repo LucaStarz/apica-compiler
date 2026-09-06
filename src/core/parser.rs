@@ -1,4 +1,4 @@
-use crate::core::compiler_context::CompilerContext;
+use crate::core::context::compiler_context::CompilerContext;
 use crate::core::lexer::Lexer;
 use crate::nodes::compound::NodeCompound;
 use crate::nodes::control_flow::break_::NodeBreak;
@@ -342,7 +342,7 @@ impl<'a> Parser<'a> {
 
         self.match_token(TokenKind::Colon, errors::PAR_ERROR_SPEC_WITHOUT_COLON);
         let spec_name = self.context.source.text_from(&spec_name_position).unwrap_or("").to_string();
-        let spec_bytecode = self.context.specifications.get(&spec_name);
+        let spec_bytecode = self.context.specifications.get(spec_name.as_str());
         Some(match spec_bytecode {
             Some(spec) => {
                 match spec {
@@ -989,7 +989,7 @@ impl<'a> Parser<'a> {
 
 #[cfg(test)]
 mod tests {
-    use crate::core::compiler_context::CompilerContext;
+    use crate::core::context::compiler_context::CompilerContext;
     use crate::core::parser::Parser;
     use crate::nodes::node::NodeContent;
 

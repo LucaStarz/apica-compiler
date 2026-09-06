@@ -3,17 +3,17 @@ use apica_common::bytecodes::types::ApicaTypeBytecode;
 
 #[derive(Clone)]
 pub struct FunctionParameterInfo {
-    name: Option<String>,
+    name: Option<&'static str>,
     param_type: ApicaTypeBytecode,
 }
 
 impl FunctionParameterInfo {
-    pub fn new(name: Option<String>, param_type: ApicaTypeBytecode) -> FunctionParameterInfo {
+    pub fn new(name: Option<&'static str>, param_type: ApicaTypeBytecode) -> FunctionParameterInfo {
         FunctionParameterInfo { name, param_type }
     }
     
-    pub fn name(&self) -> Option<&String> {
-        self.name.as_ref()
+    pub fn name(&self) -> Option<&str> {
+        self.name
     }
     
     pub fn param_type(&self) -> &ApicaTypeBytecode {

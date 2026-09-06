@@ -4,8 +4,8 @@ version = 4
 
 [[package]]
 name = "apica-common"
-version = "0.3.0"
-source = "git+https://github.com/LucaStarz/apica-common.git?tag=v0.3.0#a9d5880cf239734f1b4c2e86fbe5beb440298a03"
+version = "0.3.3"
+source = "git+https://github.com/LucaStarz/apica-common.git?tag=v0.3.3#2a9b090793e81ad418eb44e9b4fdd4ac91802d1c"
 dependencies = [
  "bitflags 2.13.1",
  "num_enum",
@@ -13,7 +13,7 @@ dependencies = [
 
 [[package]]
 name = "apica-compiler"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "apica-common",
  "bitflags 2.13.1",

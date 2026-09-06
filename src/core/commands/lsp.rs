@@ -1,7 +1,7 @@
 use lsp_server::{Connection, Message, Notification, Request, Response, ResponseError};
 use lsp_types::{CompletionItem, CompletionItemKind, CompletionOptions, SaveOptions, ServerCapabilities, TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions, Uri};
 use crate::core::analyzer::extract::analyze_and_extract;
-use crate::core::compiler_context::CompilerContext;
+use crate::core::context::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
 use crate::core::parser::Parser;
 

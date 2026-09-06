@@ -1,5 +1,5 @@
 ﻿use crate::core::analyzer::analyzer::Analyzer;
-use crate::core::compiler_context::CompilerContext;
+use crate::core::context::compiler_context::CompilerContext;
 use crate::core::emitter::Emitter;
 use crate::nodes::node::NodeTrait;
 use crate::utils::info::analyze_info::AnalyzeInfo;

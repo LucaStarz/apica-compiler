@@ -9,7 +9,7 @@ use apica_common::bytecodes::apica::ApicaBytecode;
 use apica_common::bytecodes::types::ApicaTypeBytecode;
 use apica_common::values::value::{Value, ValueTrait};
 use crate::core::analyzer::analyzer::Analyzer;
-use crate::core::compiler_context::CompilerContext;
+use crate::core::context::compiler_context::CompilerContext;
 use crate::utils::info::analyze_info::AnalyzeInfo;
 use crate::utils::modifiers::optimization::OptimizedResultModifier;
 

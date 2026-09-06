@@ -1,4 +1,4 @@
-﻿use crate::core::compiler_context::CompilerContext;
+﻿use crate::core::context::compiler_context::CompilerContext;
 use crate::utils::chars::{char_length, is_id_part};
 use crate::utils::diag::{Diagnostic, DiagnosticKind};
 use crate::utils::constants::errors;
@@ -416,7 +416,7 @@ impl<'a> Lexer<'a> {
         }
 
         let word = String::from_utf8_lossy(&bytes).into_owned();
-        let kind = if let Some(k) = self.context.keywords.get(&word) {
+        let kind = if let Some(k) = self.context.keywords.get(word.as_str()) {
             k.clone()
         } else {
             TokenKind::Identifier
@@ -676,7 +676,7 @@ impl<'a> Lexer<'a> {
 
 #[cfg(test)]
 mod tests {
-    use crate::core::compiler_context::CompilerContext;
+    use crate::core::context::compiler_context::CompilerContext;
     use crate::core::lexer::Lexer;
     use crate::utils::token::TokenKind;
 

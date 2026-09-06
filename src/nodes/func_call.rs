@@ -6,7 +6,7 @@ use crate::utils::position::Position;
 use apica_common::bytecodes::apica::ApicaBytecode;
 use apica_common::bytecodes::builtin_function::ApicaBuiltinFunctionBytecode;
 use crate::core::analyzer::analyzer::Analyzer;
-use crate::core::compiler_context::CompilerContext;
+use crate::core::context::compiler_context::CompilerContext;
 use crate::utils::info::analyze_info::AnalyzeInfo;
 use crate::utils::modifiers::analyze::AnalyzerModifier;
 use crate::utils::modifiers::optimization::OptimizedResultModifier;
@@ -37,7 +37,7 @@ impl NodeTrait for NodeFunctionCall {
 
     fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) -> AnalyzeInfo {
         if analyzer.analyzer_modifier().contains(AnalyzerModifier::BUILTIN) {
-            let builtin_function = match context.functions.get(&self.name) {
+            let builtin_function = match context.functions.get(self.name.as_str()) {
                 Some(builtin) => builtin.clone(),
                 None => {
                     context.diagnostic_bag.add(Diagnostic::with_position(

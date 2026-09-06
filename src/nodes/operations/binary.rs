@@ -9,7 +9,7 @@ use apica_common::bytecodes::apica::ApicaBytecode;
 use apica_common::bytecodes::types::ApicaTypeBytecode;
 use apica_common::values::value::{Value, ValueTrait};
 use crate::core::analyzer::analyzer::Analyzer;
-use crate::core::compiler_context::CompilerContext;
+use crate::core::context::compiler_context::CompilerContext;
 use crate::utils::info::analyze_info::AnalyzeInfo;
 use crate::utils::modifiers::optimization::OptimizedResultModifier;
 
@@ -35,6 +35,10 @@ impl NodeBinaryOperation {
                 TokenKind::Plus => (left_literal.value().add(right_literal.value()), "+"),
                 TokenKind::Minus => (left_literal.value().subtract(right_literal.value()), "-"),
                 TokenKind::Star => (left_literal.value().times(right_literal.value()), "*"),
+
+                TokenKind::Pipe => (left_literal.value().bitwise_or(right_literal.value()), "|"),
+                TokenKind::Hat => (left_literal.value().bitwise_xor(right_literal.value()), "^"),
+                TokenKind::Ampersand => (left_literal.value().bitwise_and(right_literal.value()), "&"),
 
                 TokenKind::Less => (left_literal.value().less_than(right_literal.value()), "<"),
                 TokenKind::LessEquals => (left_literal.value().less_or_equal(right_literal.value()), "<="),
@@ -77,7 +81,11 @@ impl NodeBinaryOperation {
                 TokenKind::Plus => (left_type.resolve_type_operators(*right_type, ApicaBytecode::Add), "+"),
                 TokenKind::Minus => (left_type.resolve_type_operators(*right_type, ApicaBytecode::Subtract), "-"),
                 TokenKind::Star => (left_type.resolve_type_operators(*right_type, ApicaBytecode::Multiply), "*"),
-                
+
+                TokenKind::Pipe => (left_type.resolve_type_operators(*right_type, ApicaBytecode::BitwiseOr), "|"),
+                TokenKind::Hat => (left_type.resolve_type_operators(*right_type, ApicaBytecode::BitwiseXor), "^"),
+                TokenKind::Ampersand => (left_type.resolve_type_operators(*right_type, ApicaBytecode::BitwiseAnd), "&"),
+
                 TokenKind::Less => (left_type.resolve_type_operators(*right_type, ApicaBytecode::LessThan), "<"),
                 TokenKind::LessEquals => (left_type.resolve_type_operators(*right_type, ApicaBytecode::LessOrEquals), "<="),
                 TokenKind::Greater => (left_type.resolve_type_operators(*right_type, ApicaBytecode::GreaterThan), ">"),
@@ -210,8 +218,11 @@ impl NodeTrait for NodeBinaryOperation {
             
             TokenKind::Plus => emitter.write_bytecode(context, ApicaBytecode::Add),
             TokenKind::Minus => emitter.write_bytecode(context, ApicaBytecode::Subtract),
-
             TokenKind::Star => emitter.write_bytecode(context, ApicaBytecode::Multiply),
+
+            TokenKind::Pipe => emitter.write_bytecode(context, ApicaBytecode::BitwiseOr),
+            TokenKind::Hat => emitter.write_bytecode(context, ApicaBytecode::BitwiseXor),
+            TokenKind::Ampersand => emitter.write_bytecode(context, ApicaBytecode::BitwiseAnd),
 
             TokenKind::Less => emitter.write_bytecode(context, ApicaBytecode::LessThan),
             TokenKind::LessEquals => emitter.write_bytecode(context, ApicaBytecode::LessOrEquals),

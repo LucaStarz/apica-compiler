@@ -7,7 +7,7 @@ use crate::utils::position::Position;
 use apica_common::bytecodes::apica::ApicaBytecode;
 use apica_common::values::value::ValueTrait;
 use crate::core::analyzer::analyzer::Analyzer;
-use crate::core::compiler_context::CompilerContext;
+use crate::core::context::compiler_context::CompilerContext;
 use crate::utils::info::analyze_info::AnalyzeInfo;
 use crate::utils::modifiers::analyze::AnalyzerModifier;
 use crate::utils::modifiers::optimization::OptimizedResultModifier;
@@ -40,7 +40,7 @@ impl NodeTrait for NodeVarConstCall {
     fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) -> AnalyzeInfo {
         let analyzer_modifier = analyzer.analyzer_modifier().clone();
         if analyzer_modifier.contains(AnalyzerModifier::BUILTIN) {
-            match context.constants.get(&self.name) { 
+            match context.constants.get(self.name.as_str()) { 
                 Some(builtin) => AnalyzeInfo::with_data(
                     OptimizedResultModifier::VAR_CONST_CALL,
                     Node::new(NodeContent::Literal(NodeLiteral::new(builtin.copy())), position),
