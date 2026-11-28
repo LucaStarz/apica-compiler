@@ -1,0 +1,64 @@
+specs {
+    id: "test_while",
+    title: "Test While",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+
+entry init {
+    var i: int! = 1
+    var sum: int! = 0
+    while (i <= 10) {
+        sum += i
+        i++
+    }
+    assert_true(sum == 55 && i == 11, "while sum 1..10 == 55")
+
+    var never_runs: int! = 0
+    while (false) never_runs++
+    assert_true(never_runs == 0, "while(false) executes 0 times")
+
+    var n: int! = 0
+    var odd_sum: int! = 0
+    while (n < 20) {
+        n++
+        if (n % 2 == 0) continue
+        if (n > 10) break
+
+        odd_sum += n
+    }
+    assert_true(odd_sum == 25 && n == 11, "while with continue and break")
+
+    var outer: int! = 0
+    var total_pairs: int! = 0
+    while (outer < 4) {
+        var inner: int! = 0
+        while (inner < 10) {
+            if (inner == 3) break
+            total_pairs++
+            inner++
+        }
+
+        outer++
+    }
+    assert_true(total_pairs == 12 && outer == 4, "nested while loops with inner break")
+
+    var items: list<int!>! = [2, 4, 6, 8]
+    var index: uint! = 0
+    while (index < items.length()) {
+        items[index] *= 2
+        index++
+    }
+    assert_true(items[0] == 4 && items[3] == 16, "while loop mutating list elements")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

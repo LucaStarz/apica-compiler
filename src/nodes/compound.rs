@@ -1,135 +1,64 @@
-﻿use crate::core::analyzer::analyzer::Analyzer;
-use crate::core::context::compiler_context::CompilerContext;
+use std::io::Write;
+use apica_common::utils::InternalError;
+use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
-use crate::nodes::node::{Node, NodeContent, NodeTrait};
-use crate::nodes::specials::no_op::NodeNoOperation;
-use crate::utils::constants::warnings;
-use crate::utils::diag::{Diagnostic, DiagnosticKind};
-use crate::utils::info::analyze_info::AnalyzeInfo;
-use crate::utils::modifiers::optimization::OptimizedResultModifier;
+use crate::nodes::node::{Node, NodeContent, NodeInfo};
+use crate::utils::indent::calculate_indent;
 use crate::utils::position::Position;
-use apica_common::bytecodes::apica::ApicaBytecode;
-use apica_common::bytecodes::types::ApicaTypeBytecode;
-use crate::utils::modifiers::analyze::AnalyzerModifier;
 
+#[derive(Debug, Clone, Default)]
 pub struct NodeCompound {
-    nodes: Vec<Node>,
+    pub nodes: Vec<Node>,
 }
 
 impl NodeCompound {
-    pub fn new(nodes: Vec<Node>) -> NodeCompound {
-        NodeCompound { nodes }
-    }
-    
-    pub fn nodes(&self) -> &Vec<Node> {
-        &self.nodes
-    }
-
-    pub fn mut_nodes(&mut self) -> &mut Vec<Node> {
-        &mut self.nodes
-    }
-
-    pub fn analyze_root(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext) {
-        analyzer.id_check().push_context();
-
-        for node in self.nodes.iter_mut() {
-            analyzer.is_main_scope = true;
-            node.analyze(analyzer, context, Position::copy(node.position()));
-        }
-
-        analyzer.id_check().pop_context(context);
-    }
-
-    pub fn emit_root(&self, emitter: &mut Emitter, context: &mut CompilerContext) {
-        for node in &self.nodes {
-            node.emit(emitter, context, node.position());
-        }
-    }
-}
-
-impl NodeTrait for NodeCompound {
-    fn show(&self, indent: &mut String, end: char) {
+    pub fn show(&self, indent: &str, io: &mut dyn Write) -> Result<(), InternalError> {
         if indent.is_empty() {
-            print!("ROOT{}", end);
+            writeln!(io, "ROOT").map_err(|_| InternalError::WriteFailed)?;
         } else {
-            print!("{}NodeCompound<>{}", indent, end);
+            writeln!(io, "{indent}NodeCompound").map_err(|_| InternalError::WriteFailed)?;
         }
-        
-        indent.push_str("  ");
-        for node in self.nodes.iter() {
-            node.show(indent, end);
+        let mut indent_buf = [0u8; 512];
+        let child_indent = calculate_indent(indent, &mut indent_buf);
+        for node in &self.nodes {
+            node.show(child_indent, io)?;
         }
-        
-        indent.pop();
-        indent.pop();
+        Ok(())
     }
 
-    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) -> AnalyzeInfo {
-        analyzer.id_check().push_context();
-        
-        let ignore_compound = analyzer.analyzer_modifier().contains(AnalyzerModifier::IGNORE_COMPOUND);
-        analyzer.analyzer_modifier().remove(AnalyzerModifier::IGNORE_COMPOUND);
-        
-        let mut index = 0;
-        while index < self.nodes.len() {
-            let node = self.nodes.get_mut(index).unwrap();
-            let mut node_info = node.analyze(analyzer, context, Position::copy(node.position()));
-            
-            if node_info.optimized_modifier().intersects(OptimizedResultModifier::LITERAL | OptimizedResultModifier::VAR_CONST_CALL) {
-                context.diagnostic_bag.add(Diagnostic::with_position(
-                    DiagnosticKind::Warning,
-                    warnings::ANL_WRN_USELESS_COMPOUND_EXPRESSION.into(),
-                    Position::copy(node.position()),
-                ));
-                
-                self.nodes.remove(index);
-                continue;
-            } else if let Some(optimized) = node_info.take_optimized_result() {
-                if matches!(optimized.content(), NodeContent::NoOp(_)) {
-                    context.diagnostic_bag.add(Diagnostic::with_position(
-                        DiagnosticKind::Warning,
-                        warnings::ANL_WRN_USELESS_COMPOUND_EXPRESSION.into(),
-                        Position::copy(node.position()),
-                    ));
-                    
-                    self.nodes.remove(index);
-                    continue;
-                } else {
-                    *node = optimized;
-                }
-            }
-            
-            index += 1;
+    pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
+        let inner = !emitter.is_global_scope;
+        if inner {
+            emitter.write_enter_scope()?;
         }
-
-        analyzer.id_check().pop_context(context);
-        if self.nodes.is_empty() {
-            if !ignore_compound {
-                context.diagnostic_bag.add(Diagnostic::with_position(
-                    DiagnosticKind::Warning,
-                    warnings::ANL_WRN_USELESS_COMPOUND.into(),
-                    Position::copy(&position),
-                ));
-            }
-
-            AnalyzeInfo::with_data(
-                OptimizedResultModifier::ALWAYS_NULL,
-                Node::new(NodeContent::NoOp(NodeNoOperation::new()), position),
-                ApicaTypeBytecode::Any,
-            )
-        } else {
-            AnalyzeInfo::new(OptimizedResultModifier::ALWAYS_NULL)
+        for node in &self.nodes {
+            node.emit(emitter)?;
         }
+        if inner {
+            emitter.write_exit_scope()?;
+        }
+        Ok(())
     }
 
-    fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, _position: &Position) {
-        emitter.write_bytecode(context, ApicaBytecode::Compound);
-        emitter.write_u32(context, self.nodes.len() as u32);
-
-        for node in self.nodes.iter() {
-            node.emit(emitter, context, node.position());
+    pub fn analyze(
+        &mut self,
+        pos: Position,
+        info: &mut NodeInfo,
+        analyzer: &mut Analyzer,
+    ) -> Result<(), InternalError> {
+        analyzer.push_scope();
+        let mut has_effective = false;
+        for child in &mut self.nodes {
+            child.analyze(analyzer)?;
+            if !matches!(child.effective().content, NodeContent::NoOp) {
+                has_effective = true;
+            }
         }
+        analyzer.pop_scope();
 
-        emitter.write_bytecode(context, ApicaBytecode::EndOfBlock);
+        if !has_effective && self.nodes.is_empty() {
+            info.optimized_result = Some(Node::boxed(NodeContent::NoOp, pos));
+        }
+        Ok(())
     }
 }

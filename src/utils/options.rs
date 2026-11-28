@@ -1,142 +1,151 @@
-﻿use crate::utils::constants::errors;
-use std::collections::HashMap;
-use std::ffi::{OsStr, OsString};
+use crate::utils::constants::errors::options as opt_err;
 
-#[derive(PartialEq, Eq, Hash, Clone, Debug)]
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApicOptionKind {
-    Bad,
-
-    Init, Build, Help, Version, Lsp,
-
-    SourcePath, OutputPath,
-
-    ShowNodes,
-
-    WarningsAsErrors,
+    Bad = 0,
+    Init = 1,
+    Build = 2,
+    Help = 3,
+    Version = 4,
+    Lsp = 5,
+    SourcePath = 6,
+    OutputPath = 7,
+    ShowNodes = 8,
+    WarningsAsErrors = 9,
 }
 
+const OPTION_COUNT: usize = 10;
+
+#[derive(Clone, Copy)]
+enum FlagAction {
+    Value(ApicOptionKind),
+    Toggle(ApicOptionKind),
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct ApicOptions {
-    options: HashMap<ApicOptionKind, String>,
+    options: [Option<String>; OPTION_COUNT],
 }
 
 impl ApicOptions {
-    pub fn new(args: Vec<OsString>) -> ApicOptions {
-        let mut options = HashMap::<ApicOptionKind, String>::new();
+    pub fn empty() -> Self {
+        Self::default()
+    }
 
+    pub fn init<S: AsRef<str>>(args: &[S]) -> Self {
+        let mut s = Self::empty();
         if args.len() < 2 {
-            options.insert(ApicOptionKind::Bad, errors::OPT_ERROR_NO_ARGUMENT.into());
-            return ApicOptions { options };
+            s.set(ApicOptionKind::Bad, opt_err::OPT_NO_ARGUMENT);
+            return s;
         }
 
-        if let Some(command) = ApicOptions::handle_command(args[1].as_os_str()) {
-            options.insert(command, String::new());
-        } else {
-            options.insert(ApicOptionKind::Bad, errors::OPT_ERROR_UNKNOWN_COMMAND.into());
-            return ApicOptions { options };
-        }
+        let cmd = match args[1].as_ref() {
+            "help" => ApicOptionKind::Help,
+            "init" => ApicOptionKind::Init,
+            "build" => ApicOptionKind::Build,
+            "version" => ApicOptionKind::Version,
+            "lsp" => ApicOptionKind::Lsp,
+            _ => {
+                s.set(ApicOptionKind::Bad, opt_err::OPT_UNKNOWN_COMMAND);
+                return s;
+            }
+        };
+        s.set(cmd, "");
 
         let mut awaited_kind: Option<ApicOptionKind> = None;
         let mut awaited_cmd: Option<&str> = None;
 
-        for i in 2..args.len() {
-            let arg = args[i].as_os_str();
-
-            if *arg.as_encoded_bytes().get(0).unwrap_or(&b'\0') == b'-' {
-                if let Some(cmd) = awaited_cmd {
-                    options.insert(ApicOptionKind::Bad, format!("{}: `{}`", errors::OPT_ERROR_OPTION_EXPECTED_VALUE, cmd));
-                    return ApicOptions { options };
+        for raw_arg in &args[2..] {
+            let arg = raw_arg.as_ref();
+            if arg.starts_with('-') {
+                if let Some(prev_cmd) = awaited_cmd {
+                    return s.fail_fmt(format!(
+                        "{}: `{prev_cmd}`",
+                        opt_err::OPT_OPTION_EXPECTED_VALUE
+                    ));
                 }
 
-                match arg.to_str() {
-                    Some("-i") => {
-                        awaited_kind = Some(ApicOptionKind::SourcePath);
-                        awaited_cmd = Some("-i");
-                    },
+                let action = match arg {
+                    "-i" => FlagAction::Value(ApicOptionKind::SourcePath),
+                    "-o" => FlagAction::Value(ApicOptionKind::OutputPath),
+                    "--nodes" => FlagAction::Toggle(ApicOptionKind::ShowNodes),
+                    "--werror" => FlagAction::Toggle(ApicOptionKind::WarningsAsErrors),
+                    _ => return s.fail_fmt(format!("{}: `{arg}`", opt_err::OPT_INVALID_OPTION)),
+                };
 
-                    Some("-o") => {
-                        awaited_kind = Some(ApicOptionKind::OutputPath);
-                        awaited_cmd = Some("-o");
-                    },
-
-                    Some("--nodes") => {
-                        options.insert(ApicOptionKind::ShowNodes, String::new());
-                    },
-
-                    Some("--werror") => {
-                        options.insert(ApicOptionKind::WarningsAsErrors, String::new());
-                    },
-
-                    _ => {
-                        options.insert(ApicOptionKind::Bad, format!("{}: `{}`", errors::OPT_ERROR_INVALID_OPTION, arg.to_str().unwrap_or("")));
-                        return ApicOptions { options };
+                match action {
+                    FlagAction::Value(kind) => {
+                        awaited_kind = Some(kind);
+                        awaited_cmd = Some(arg);
                     }
+                    FlagAction::Toggle(kind) => s.set(kind, ""),
                 }
+            } else if let Some(kind) = awaited_kind {
+                s.set(kind, arg);
+                awaited_kind = None;
+                awaited_cmd = None;
             } else {
-                if let Some(kind) = awaited_kind.clone() {
-                    let value = arg.to_str().unwrap_or("");
-                    options.insert(kind, value.into());
-                    awaited_cmd = None;
-                    awaited_kind = None;
-                } else {
-                    options.insert(ApicOptionKind::Bad, format!("{}: `{}`", errors::OPT_ERROR_VALUE_UNEXPECTED, arg.to_str().unwrap_or("")));
-                    return ApicOptions { options };
-                }
+                return s.fail_fmt(format!("{}: `{arg}`", opt_err::OPT_VALUE_UNEXPECTED));
             }
         }
 
-        if let Some(cmd) = awaited_cmd {
-            options.insert(ApicOptionKind::Bad, format!("{}: `{}`", errors::OPT_ERROR_AWAITED_VALUE, cmd));
-            return ApicOptions { options };
+        if let Some(prev_cmd) = awaited_cmd {
+            return s.fail_fmt(format!("{}: `{prev_cmd}`", opt_err::OPT_AWAITED_VALUE));
         }
 
-        ApicOptions { options }
+        s
     }
 
+    #[inline]
     pub fn option(&self, kind: ApicOptionKind) -> Option<&str> {
-        if let Some(opt) = self.options.get(&kind) {
-            Some(opt.as_str())
-        } else {
-            None
-        }
+        self.options[kind as usize].as_deref()
     }
 
-    fn handle_command(command: &OsStr) -> Option<ApicOptionKind> {
-        match command.to_str() {
-            Some("help") => Some(ApicOptionKind::Help),
-            Some("init") => Some(ApicOptionKind::Init),
-            Some("build") => Some(ApicOptionKind::Build),
-            Some("version") => Some(ApicOptionKind::Version),
-            Some("lsp") => Some(ApicOptionKind::Lsp),
+    #[inline]
+    pub fn has(&self, kind: ApicOptionKind) -> bool {
+        self.options[kind as usize].is_some()
+    }
 
-            _ => None,
-        }
+    fn set(&mut self, kind: ApicOptionKind, val: impl Into<String>) {
+        self.options[kind as usize] = Some(val.into());
+    }
+
+    fn fail_fmt(mut self, msg: String) -> Self {
+        self.set(ApicOptionKind::Bad, msg);
+        self
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::utils::options::{ApicOptionKind, ApicOptions};
-    use std::ffi::OsString;
+    use super::*;
 
     #[test]
-    fn test_options() {
-        fn check(name: &str, args: Vec<OsString>, expected: Vec<ApicOptionKind>) {
-            let options = ApicOptions::new(args);
-            for ok in expected.iter() {
-                assert!(options.option(ok.clone()).is_some(), "{}-test should have an option {:?}", name, ok);
-            }
+    fn valid_commands_and_flags() {
+        let opts = ApicOptions::init(&[
+            "apic", "build", "-i", "src/main.ap", "-o", "out.apb", "--nodes", "--werror",
+        ]);
+        assert!(!opts.has(ApicOptionKind::Bad));
+        assert!(opts.has(ApicOptionKind::Build));
+        assert_eq!(opts.option(ApicOptionKind::SourcePath), Some("src/main.ap"));
+        assert_eq!(opts.option(ApicOptionKind::OutputPath), Some("out.apb"));
+        assert!(opts.has(ApicOptionKind::ShowNodes));
+        assert!(opts.has(ApicOptionKind::WarningsAsErrors));
+    }
+
+    #[test]
+    fn error_cases() {
+        for bad in [
+            &["apic"][..],
+            &["apic", "unknown"],
+            &["apic", "build", "-i"],
+            &["apic", "build", "-i", "--nodes"],
+            &["apic", "build", "--invalid"],
+            &["apic", "build", "unexpected_value"],
+        ] {
+            let opts = ApicOptions::init(bad);
+            assert!(opts.has(ApicOptionKind::Bad));
         }
-
-        // Simple command
-        check("empty", vec![OsString::new()], vec![ApicOptionKind::Bad]);
-        check("help", vec![OsString::new(), OsString::from("help")], vec![ApicOptionKind::Help]);
-        check("version", vec![OsString::new(), OsString::from("version")], vec![ApicOptionKind::Version]);
-
-        // Complex command
-        check(
-            "build",
-            vec![OsString::new(), OsString::from("build"), OsString::from("-i"), OsString::from("file_path")],
-            vec![ApicOptionKind::Build, ApicOptionKind::SourcePath]
-        );
     }
 }

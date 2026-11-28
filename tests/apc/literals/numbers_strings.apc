@@ -1,0 +1,46 @@
+specs {
+    id: "test_numbers_strings",
+    title: "Test Number / Char / String Literals",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+entry init {
+    assert_true(0b1011 == 11, "binary literal")
+    assert_true(0o17 == 15, "octal literal")
+    assert_true(0xFF == 255, "hexadecimal literal")
+    assert_true(1_000_000 == 1000000, "underscore separators")
+    assert_true(1.25 == 1.25 && 2e+2 == 200.0, "decimal and exponent")
+
+    const c: char! = 'a'
+    const euro: char! = '€'
+    const escaped: char! = '\n'
+    const hex_char: char! = '\x41'
+    APICA::LognInfo(c, euro, escaped, hex_char)
+
+    const plain: string! = "Hello, Apica!"
+    assert_true(plain.length() == 13, "string length")
+    assert_true(plain[0] == 'H' && plain[-1] == '!', "string indexing")
+
+    const escapes: string! = "tab\tquote\"backslash\\"
+    APICA::LognInfo(escapes)
+
+    const raw: string! = `raw \n not escaped`
+    assert_true(raw.length() == 18, "raw string keeps backslashes")
+
+    const unicode: string! = "été"
+    assert_true(unicode.length() == 3, "string length counts code points")
+
+    const empty: string! = ""
+    assert_true(empty.is_empty(), "empty string is_empty()")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

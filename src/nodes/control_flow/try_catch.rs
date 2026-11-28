@@ -1,0 +1,200 @@
+use std::collections::HashSet;
+use std::io::Write;
+use apica_common::bytecodes::{ApicaBytecode, BuiltinMethodBytecode, TypeBytecode};
+use apica_common::utils::InternalError;
+use crate::core::analyzer::Analyzer;
+use crate::core::emitter::Emitter;
+use crate::nodes::node::{Node, NodeInfo};
+use crate::utils::indent::calculate_indent;
+use crate::utils::position::Position;
+
+#[derive(Debug, Clone)]
+pub struct CatchClause {
+    pub catch_var: Option<String>,
+    /// Position of the catch variable name in the source.
+    pub var_position: Option<Position>,
+    pub error_name: Option<String>,
+    pub body: Box<Node>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NodeTryCatch {
+    pub try_body: Box<Node>,
+    pub catches: Vec<CatchClause>,
+    pub finally_body: Option<Box<Node>>,
+}
+
+impl NodeTryCatch {
+    pub fn show(&self, indent: &str, io: &mut dyn Write) -> Result<(), InternalError> {
+        writeln!(io, "{indent}NodeTryCatch<catches: {}>", self.catches.len())
+            .map_err(|_| InternalError::WriteFailed)?;
+        let mut indent_buf = [0u8; 512];
+        let child_indent = calculate_indent(indent, &mut indent_buf);
+
+        self.try_body.show(child_indent, io)?;
+        for c in &self.catches {
+            writeln!(
+                io,
+                "{child_indent}CatchClause<var: {}, error: {}>",
+                c.catch_var.as_deref().unwrap_or("none"),
+                c.error_name.as_deref().unwrap_or("any")
+            )
+                .map_err(|_| InternalError::WriteFailed)?;
+            let mut clause_buf = [0u8; 512];
+            let clause_indent = calculate_indent(child_indent, &mut clause_buf);
+            c.body.show(clause_indent, io)?;
+        }
+        if let Some(fb) = &self.finally_body {
+            fb.show(child_indent, io)?;
+        }
+        Ok(())
+    }
+
+    pub fn analyze(
+        &mut self,
+        pos: Position,
+        info: &mut NodeInfo,
+        analyzer: &mut Analyzer,
+    ) -> Result<(), InternalError> {
+        analyzer.push_scope();
+        self.try_body.analyze(analyzer)?;
+        analyzer.pop_scope();
+
+        let mut has_catch_all = false;
+        let mut seen_error_names = HashSet::new();
+
+        for clause in &mut self.catches {
+            if has_catch_all {
+                analyzer.report_error(
+                    clause.body.position,
+                    "Unreachable catch clause after catch-all block",
+                );
+            }
+
+            analyzer.push_scope();
+            if let Some(err_name) = &clause.error_name {
+                if err_name == "error" {
+                    has_catch_all = true;
+                } else if !seen_error_names.insert(err_name.clone()) {
+                    analyzer.report_error(
+                        clause.body.position,
+                        format!("Duplicate catch clause for error `{err_name}`"),
+                    );
+                }
+            } else {
+                has_catch_all = true;
+            }
+
+            if let Some(var_name) = &clause.catch_var {
+                let var_pos = clause.var_position.unwrap_or(pos);
+                analyzer.declare_symbol(
+                    var_pos,
+                    crate::core::analyzer::Symbol {
+                        name: var_name.clone(),
+                        is_const: true,
+                        is_global: false,
+                        is_parameter: false,
+                        var_type: Analyzer::make_simple_type(TypeBytecode::Error, false),
+                        const_value: None,
+                        position: var_pos,
+                        used: true,
+                        mutated: true,
+                    },
+                );
+            }
+
+            clause.body.analyze(analyzer)?;
+            analyzer.pop_scope();
+        }
+
+        if let Some(fb) = &mut self.finally_body {
+            analyzer.push_scope();
+            fb.analyze(analyzer)?;
+            analyzer.pop_scope();
+        }
+
+        info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
+        Ok(())
+    }
+
+    pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
+        emitter.write_op(ApicaBytecode::TryBegin)?;
+        let catch_dispatch_patch = emitter.emit_jump_placeholder()?;
+
+        self.try_body.emit(emitter)?;
+
+        emitter.write_op(ApicaBytecode::TryEnd)?;
+        emitter.write_op(ApicaBytecode::Jump)?;
+        let end_all_patch = emitter.emit_jump_placeholder()?;
+
+        emitter.patch_jump(catch_dispatch_patch)?;
+
+        let mut end_patches = Vec::with_capacity(self.catches.len());
+        for clause in &self.catches {
+            let mut next_clause_patch = None;
+
+            if let Some(err_name) = &clause.error_name {
+                if err_name != "error" {
+                    emitter.write_op(ApicaBytecode::Dup)?;
+                    emitter.write_op(ApicaBytecode::BuiltinMethodCall)?;
+                    emitter.write_u32(BuiltinMethodBytecode::Name as u32)?;
+                    emitter.write_op(ApicaBytecode::LoadConst)?;
+                    emitter.write_u8(TypeBytecode::String as u8)?;
+                    emitter.write_string(err_name)?;
+                    emitter.write_op(ApicaBytecode::Equals)?;
+                    emitter.write_op(ApicaBytecode::JumpIfFalse)?;
+                    next_clause_patch = Some(emitter.emit_jump_placeholder()?);
+                }
+            }
+
+            emitter.write_enter_scope()?;
+            if let Some(var_name) = &clause.catch_var {
+                let entry = emitter.declare_variable(var_name);
+                emitter.write_op(ApicaBytecode::DeclareConst)?;
+                emitter.write_u16(entry.slot)?;
+                emitter.write_bool(false)?;
+            } else {
+                emitter.write_op(ApicaBytecode::Pop)?;
+            }
+
+            clause.body.emit(emitter)?;
+            emitter.write_exit_scope()?;
+
+            emitter.write_op(ApicaBytecode::Jump)?;
+            end_patches.push(emitter.emit_jump_placeholder()?);
+
+            if let Some(patch) = next_clause_patch {
+                emitter.patch_jump(patch)?;
+            }
+        }
+
+        // No clause matched: run `finally`, then rethrow. The error is parked in a hidden
+        // local because statements of the `finally` body may leave values on the stack.
+        if let Some(fb) = &self.finally_body {
+            emitter.write_enter_scope()?;
+            let pending = emitter.declare_variable("\0pending_error");
+            emitter.write_op(ApicaBytecode::DeclareConst)?;
+            emitter.write_u16(pending.slot)?;
+            emitter.write_bool(pending.is_global)?;
+            fb.emit(emitter)?;
+            emitter.write_op(if pending.is_global {
+                ApicaBytecode::LoadGlobal
+            } else {
+                ApicaBytecode::LoadVar
+            })?;
+            emitter.write_u16(pending.slot)?;
+            emitter.write_exit_scope()?;
+        }
+        emitter.write_op(ApicaBytecode::Throw)?;
+
+        emitter.patch_jump(end_all_patch)?;
+        for patch in end_patches {
+            emitter.patch_jump(patch)?;
+        }
+
+        if let Some(fb) = &self.finally_body {
+            fb.emit(emitter)?;
+        }
+        Ok(())
+    }
+}

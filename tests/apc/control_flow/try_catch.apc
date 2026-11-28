@@ -1,0 +1,134 @@
+specs {
+    id: "test_try_catch",
+    title: "Test Try / Catch / Finally / Throw",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func safe_divide(a: int!, b: int!): int! {
+    try {
+        return a / b
+    } catch (e: ZeroDivisionError) {
+        return 0
+    }
+}
+
+func checked_positive(x: int!): int! {
+    if (x < 0) throw error("NegativeValueError", $"{x} is negative")
+    return x
+}
+
+entry init {
+    assert_true(safe_divide(10, 2) == 5, "division without error")
+    assert_true(safe_divide(10, 0) == 0, "ZeroDivisionError caught")
+
+    var finally_runs: int! = 0
+    try {
+        const ok: int! = checked_positive(3)
+        assert_true(ok == 3, "no throw on positive")
+    } catch (e: error) {
+        APICA::LognError("Should not catch anything")
+    } finally {
+        finally_runs++
+    }
+    assert_true(finally_runs == 1, "finally runs without error")
+
+    var caught_throw: bool! = false
+    try {
+        checked_positive(-1)
+        APICA::LognError("Should have thrown")
+    } catch (e: error) {
+        caught_throw = true
+    } finally {
+        finally_runs++
+    }
+    assert_true(caught_throw && finally_runs == 2, "thrown value caught, finally runs")
+
+    var which: string! = ""
+    try {
+        const values: list<int!>! = [1, 2, 3]
+        APICA::LognInfo(values[10])
+    } catch (e: KeyError) {
+        which = "key"
+    } catch (e: IndexOutOfBoundsError) {
+        which = "index"
+    } catch (e: error) {
+        which = "other"
+    }
+    assert_true(which == "index", "first matching catch clause selected")
+
+    var nested: int! = 0
+    try {
+        try {
+            throw error("InnerError")
+        } catch (e: InnerError) {
+            nested++
+            throw e
+        }
+    } catch (e: error) {
+        nested++
+    }
+    assert_true(nested == 2, "nested try and rethrow")
+
+    var custom_name: string! = ""
+    var custom_details: string = ""
+    try {
+        throw error("ConfigError", "missing key")
+    } catch (e: KeyError) {
+        APICA::LognError("Should not match KeyError")
+    } catch (e: ConfigError) {
+        custom_name = e.name()
+        custom_details = e.details()
+    }
+    assert_true(custom_name == "ConfigError", "custom error caught by name")
+    assert_true(custom_details == "missing key", "custom error details")
+
+    var named_args: string = ""
+    try {
+        throw error(details: "by name", name: "NamedError")
+    } catch (e: NamedError) {
+        named_args = e.details()
+    }
+    assert_true(named_args == "by name", "error() with named arguments")
+
+    const stored: error! = error("StoredError", null)
+    assert_true(stored.name() == "StoredError" && stored.details() == null, "error value stored in a constant")
+
+    var rethrown_name: string! = ""
+    try {
+        try {
+            throw stored
+        } catch (e: error) {
+            throw e
+        }
+    } catch (e: StoredError) {
+        rethrown_name = e.name()
+    }
+    assert_true(rethrown_name == "StoredError", "stored error rethrown and caught by name")
+
+    var unmatched_finally: int! = 0
+    var outer_caught: string! = ""
+    try {
+        try {
+            throw error("OuterError", "not handled here")
+        } catch (e: KeyError) {
+            APICA::LognError("Should not match KeyError")
+        } finally {
+            unmatched_finally++
+        }
+    } catch (e: error) {
+        outer_caught = e.name()
+    }
+    assert_true(unmatched_finally == 1, "finally runs when no catch clause matches")
+    assert_true(outer_caught == "OuterError", "unmatched error is rethrown after finally")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

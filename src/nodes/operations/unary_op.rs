@@ -1,0 +1,150 @@
+use std::io::Write;
+use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
+use apica_common::utils::InternalError;
+use apica_common::values::TypeValue;
+use crate::core::analyzer::Analyzer;
+use crate::core::emitter::Emitter;
+use crate::nodes::operations::binary_op::NodeBinaryOperation;
+use crate::nodes::literals::literal::NodeLiteral;
+use crate::nodes::node::{Node, NodeContent, NodeInfo};
+use crate::utils::indent::calculate_indent;
+use crate::utils::optimized::OptimizedResultModifier;
+use crate::utils::position::Position;
+use crate::utils::token::TokenKind;
+
+#[derive(Debug, Clone)]
+pub struct NodeUnaryOperation {
+    pub operator: TokenKind,
+    pub operand: Box<Node>,
+}
+
+impl NodeUnaryOperation {
+    pub fn show(&self, indent: &str, io: &mut dyn Write) -> Result<(), InternalError> {
+        writeln!(io, "{indent}NodeUnaryOperation<op: {:?}>", self.operator)
+            .map_err(|_| InternalError::WriteFailed)?;
+        let mut indent_buf = [0u8; 512];
+        self.operand
+            .show(calculate_indent(indent, &mut indent_buf), io)
+    }
+
+    pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
+        if self.operator == TokenKind::Ampersand {
+            if let NodeContent::VarConstCall(vc) = &self.operand.content {
+                let entry = emitter.get_variable(&vc.name);
+                emitter.write_op(ApicaBytecode::ReferenceOf)?;
+                emitter.write_bool(entry.is_global)?;
+                return emitter.write_u16(entry.slot);
+            }
+        }
+
+        if matches!(self.operator, TokenKind::PlusPlus | TokenKind::MinusMinus) {
+            let increment = self.operator == TokenKind::PlusPlus;
+            if let NodeContent::UnaryOp(deref) = &self.operand.content {
+                if deref.operator == TokenKind::Star {
+                    return emitter.emit_reference_step(&deref.operand, increment, false);
+                }
+            }
+            if let NodeContent::BinaryOp(index_op) = &self.operand.content {
+                if index_op.emit_index_step(emitter, increment, false)? {
+                    return Ok(());
+                }
+            }
+        }
+
+        self.operand.emit(emitter)?;
+        match self.operator {
+            TokenKind::Minus => emitter.write_op(ApicaBytecode::Negate),
+            TokenKind::Bang => emitter.write_op(ApicaBytecode::LogicalNot),
+            TokenKind::Tilde => emitter.write_op(ApicaBytecode::BitwiseNot),
+            TokenKind::PlusPlus => emitter.write_op(ApicaBytecode::LeftIncrement),
+            TokenKind::MinusMinus => emitter.write_op(ApicaBytecode::LeftDecrement),
+            TokenKind::Ampersand => emitter.write_op(ApicaBytecode::ReferenceOf),
+            TokenKind::Star => emitter.write_op(ApicaBytecode::Dereference),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn analyze(
+        &mut self,
+        pos: Position,
+        info: &mut NodeInfo,
+        analyzer: &mut Analyzer,
+    ) -> Result<(), InternalError> {
+        self.operand.analyze(analyzer)?;
+        let eff_op = self.operand.effective().clone();
+
+        if matches!(self.operator, TokenKind::PlusPlus | TokenKind::MinusMinus) {
+            if let Some(root) = NodeBinaryOperation::extract_root_var_name(&eff_op) {
+                analyzer.mark_symbol_mutated(root);
+                if let Some(sym) = analyzer.lookup_symbol(root) {
+                    if sym.is_const && !matches!(eff_op.content, NodeContent::VarConstCall(_)) {
+                        analyzer.report_error(pos, format!("Cannot mutate constant {}", sym.name));
+                    }
+                }
+            }
+            if let NodeContent::VarConstCall(vc) = &eff_op.content {
+                analyzer.mark_symbol_mutated(&vc.name);
+                if let Some(sym) = analyzer.lookup_symbol(&vc.name) {
+                    if sym.is_const {
+                        analyzer.report_error(
+                            pos,
+                            format!("Cannot mutate constant {}", sym.name),
+                        );
+                    }
+                }
+            }
+        }
+
+        if let NodeContent::Literal(lit) = &eff_op.content {
+            if let Some(folded_val) = analyzer.fold_unary(self.operator, &lit.value) {
+                let mut lit_node =
+                    Node::create(NodeContent::Literal(NodeLiteral { value: folded_val }), pos);
+                lit_node.info.associated_type = Analyzer::type_of_value(
+                    if let NodeContent::Literal(literal) = &lit_node.content {
+                        &literal.value
+                    } else {
+                        unreachable!()
+                    },
+                );
+                lit_node.info.optimized_modifier = OptimizedResultModifier::LITERAL;
+                info.associated_type = lit_node.info.associated_type.clone();
+                info.optimized_result = Some(Box::new(lit_node));
+                return Ok(());
+            }
+        }
+
+        info.associated_type = match self.operator {
+            TokenKind::Bang => Analyzer::make_simple_type(TypeBytecode::Bool, false),
+            TokenKind::Ampersand => {
+                if let NodeContent::VarConstCall(vc) = &eff_op.content {
+                    analyzer.mark_symbol_mutated(&vc.name);
+                }
+                TypeValue::with_contained(
+                    TypeBytecode::Reference,
+                    false,
+                    vec![eff_op.info.associated_type],
+                )
+            }
+            TokenKind::Star => {
+                if eff_op.info.associated_type.kind == TypeBytecode::Reference
+                    && eff_op.info.associated_type.contained.len() == 1
+                {
+                    eff_op.info.associated_type.contained[0].clone()
+                } else {
+                    if eff_op.info.associated_type.kind != TypeBytecode::Any {
+                        analyzer.report_error(
+                            pos,
+                            format!(
+                                "Cannot dereference non-reference type {}",
+                                apica_common::operations::repr_type(&eff_op.info.associated_type)
+                            ),
+                        );
+                    }
+                    Analyzer::make_simple_type(TypeBytecode::Any, true)
+                }
+            }
+            _ => eff_op.info.associated_type,
+        };
+        Ok(())
+    }
+}

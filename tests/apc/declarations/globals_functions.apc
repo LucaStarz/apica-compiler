@@ -1,0 +1,67 @@
+specs {
+    id: "test_globals_functions",
+    title: "Test Globals / Functions",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+global var counter: int! = 0
+global const STEP: int! = 3
+
+func bump() {
+    counter += STEP
+}
+
+func add(a: int!, b: int! = 10): int! {
+    return a + b
+}
+
+func describe(name: string!, greeting: string! = "Hello", suffix: string! = "!"): string! {
+    return greeting + ", " + name + suffix
+}
+
+func factorial(n: uint!): uint! {
+    if (n <= 1) return 1
+    return n * factorial(n - 1)
+}
+
+func triple(n: int!): int! { return n * 3 }
+
+func sign(n: int!): int! { if (n < 0) { return -1 } else { return 1 } }
+
+func is_even(n: uint!): bool! {
+    if (n == 0) return true
+    return is_odd(n - 1)
+}
+
+func is_odd(n: uint!): bool! {
+    if (n == 0) return false
+    return is_even(n - 1)
+}
+
+entry init {
+    bump()
+    bump()
+    assert_true(counter == 6, "global mutated by function")
+
+    assert_true(add(1) == 11, "default parameter used")
+    assert_true(add(1, 2) == 3, "default parameter overridden")
+    assert_true(describe("Apica") == "Hello, Apica!", "all defaults")
+    assert_true(describe("Apica", "Hi") == "Hi, Apica!", "one default overridden")
+    assert_true(describe("Apica", "Hi", "?") == "Hi, Apica?", "no default used")
+
+    assert_true(triple(4) == 12, "single-line function body")
+    assert_true(sign(-3) == -1 && sign(3) == 1, "single-line if / else blocks")
+    assert_true(factorial(5) == 120, "recursion")
+    assert_true(is_even(10) && is_odd(7), "mutual recursion")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

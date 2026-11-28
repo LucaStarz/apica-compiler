@@ -1,0 +1,57 @@
+specs {
+    id: "test_arithmetic",
+    title: "Test Arithmetic",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func id_int(x: int!): int! {
+    return x
+}
+
+entry init {
+    const a: int! = id_int(17)
+    const b: int! = id_int(5)
+
+    assert_true(a + b == 22, "addition")
+    assert_true(a - b == 12, "subtraction")
+    assert_true(a * b == 85, "multiplication")
+    assert_true(a / b == 3, "integer division")
+    assert_true(a % b == 2, "modulo")
+    assert_true(-a == -17, "negation")
+    assert_true(2 + 3 * 4 == 14, "precedence * over +")
+    assert_true((2 + 3) * 4 == 20, "parentheses")
+
+    const f: float! = 2.5
+    assert_true(f * 2 == 5.0, "float times int")
+    assert_true(1.5e+1 == 15.0, "float with exponent")
+
+    assert_true("ab" + "cd" == "abcd", "string concatenation")
+    assert_true("x" + 1 == "x1", "string + int")
+    assert_true("ab" * 3 == "ababab", "string repetition")
+
+    var v: int! = 10
+    v += 5
+    v -= 3
+    v *= 2
+    v /= 4
+    v %= 4
+    assert_true(v == 2, "compound assignments")
+
+    var c: int! = 0
+    assert_true(c++ == 0 && c == 1, "postfix increment returns old value")
+    assert_true(++c == 2, "prefix increment")
+    assert_true(c-- == 2 && c == 1, "postfix decrement returns old value")
+    assert_true(--c == 0, "prefix decrement")
+    assert_true(c++ + 10 == 10 && c == 1, "postfix inside arithmetic")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

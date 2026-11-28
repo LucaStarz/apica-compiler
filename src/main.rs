@@ -1,115 +1,69 @@
-use self::core::commands::cmd::{build_bytecode_file, init_apica_workdir, lsp_entrypoint};
-use crate::core::context::compiler_context::CompilerContext;
-use crate::utils::constants::constants;
-use crate::utils::options::ApicOptionKind;
+mod core;
+mod nodes;
+mod utils;
+
+use crate::core::commands;
+use crate::utils::constants::cmd;
+use crate::utils::options::{ApicOptionKind, ApicOptions};
+use apica_common::utils::InternalError;
+use std::io::{self, BufWriter, Write};
 use std::process::ExitCode;
 
-pub mod utils;
-pub mod core;
-pub mod nodes;
+fn handle_options(
+    args: &[String],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> Result<u8, InternalError> {
+    let options = ApicOptions::init(args);
 
-fn main() -> ExitCode {
-    let mut context = CompilerContext::new();
-
-    // Error parsing apic options
-    if let Some(error_option) = context.options.option(ApicOptionKind::Bad) {
-        println!("\x1b[31m{}\x1b[0m", error_option);
-        return ExitCode::FAILURE;
+    if let Some(err_msg) = options.option(ApicOptionKind::Bad) {
+        writeln!(stdout, "{}", cmd::APIC_HELP_MESSAGE).map_err(|_| InternalError::WriteFailed)?;
+        writeln!(stderr, "\x1b[31m{err_msg}\x1b[0m").map_err(|_| InternalError::WriteFailed)?;
+        return Ok(1);
     }
 
-    // Help
-    if let Some(_) = context.options.option(ApicOptionKind::Help) {
-        println!("{}", constants::APICA_HELP_MESSAGE);
-        return ExitCode::SUCCESS;
+    if options.has(ApicOptionKind::Help) {
+        writeln!(stdout, "{}", cmd::APIC_HELP_MESSAGE).map_err(|_| InternalError::WriteFailed)?;
+        return Ok(0);
     }
 
-    // Version
-    if let Some(_) = context.options.option(ApicOptionKind::Version) {
-        println!("apic {}", env!("CARGO_PKG_VERSION"));
-        return ExitCode::SUCCESS;
+    if options.has(ApicOptionKind::Version) {
+        writeln!(stdout, "apic {}", cmd::APIC_VERSION).map_err(|_| InternalError::WriteFailed)?;
+        return Ok(0);
     }
 
-    // Init workdir
-    if let Some(_) = context.options.option(ApicOptionKind::Init) {
-        return if init_apica_workdir() {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        }
+    if options.has(ApicOptionKind::Init) {
+        let ok = commands::init_apica_workdir(stdout, stderr)?;
+        return Ok(if ok { 0 } else { 1 });
     }
 
-    // Build bytecode file
-    if let Some(_) = context.options.option(ApicOptionKind::Build) {
-        return if build_bytecode_file(&mut context) {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        }
+    if options.has(ApicOptionKind::Build) {
+        let ok = commands::build_bytecode_file(options, stdout, stderr)?;
+        return Ok(if ok { 0 } else { 1 });
     }
 
-    // LSP
-    if let Some(_) = context.options.option(ApicOptionKind::Lsp) {
-        lsp_entrypoint();
-        return ExitCode::SUCCESS;
+    if options.has(ApicOptionKind::Lsp) {
+        commands::lsp_entrypoint()?;
+        return Ok(0);
     }
 
-    ExitCode::FAILURE
+    Ok(1)
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::core::analyzer::analyzer::Analyzer;
-    use crate::core::context::compiler_context::CompilerContext;
-    use crate::nodes::compound::NodeCompound;
-    use crate::nodes::literal::NodeLiteral;
-    use crate::nodes::node::{Node, NodeContent, NodeTrait};
-    use crate::nodes::operations::binary::NodeBinaryOperation;
-    use crate::utils::modifiers::optimization::OptimizedResultModifier;
-    use crate::utils::position::Position;
-    use crate::utils::token::TokenKind;
-    use apica_common::bytecodes::types::ApicaTypeBytecode;
-    use apica_common::values::f64::ValueF64;
-    use apica_common::values::u64::ValueU64;
-    use apica_common::values::value::Value;
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+    let mut stdout = BufWriter::new(io::stdout().lock());
+    let mut stderr = BufWriter::new(io::stderr().lock());
 
-    #[test]
-    fn test_no_op() {
-        let mut context = CompilerContext::new();
-        let mut analyzer = Analyzer::new();
+    let code = match handle_options(&args, &mut stdout, &mut stderr) {
+        Ok(c) => c,
+        Err(err) => {
+            let _ = writeln!(stderr, "\x1b[31merror: An internal error occured: {err:?}\x1b[0m");
+            1
+        }
+    };
 
-        let mut empty_compound = NodeCompound::new(vec![]);
-        let info = empty_compound.analyze(&mut analyzer, &mut context, Position::new());
-
-        const ERROR_MESSAGE: &str = "Empty compound should be optimized to no-op";
-        assert!(info.optimized_result().is_some(), "{}", ERROR_MESSAGE);
-        assert!(matches!(info.optimized_result().unwrap().content(), NodeContent::NoOp(_)), "{}", ERROR_MESSAGE);
-        assert_eq!(*info.optimized_modifier(), OptimizedResultModifier::ALWAYS_NULL, "No-op should have modifier `ALWAYS_NULL`");
-        assert_eq!(*info.associated_type(), ApicaTypeBytecode::Any, "No-op should have associated type `ANY`");
-    }
-
-    #[test]
-    fn test_binary_op() {
-        let mut context = CompilerContext::new();
-        let mut analyzer = Analyzer::new();
-
-        let mut binary = NodeBinaryOperation::new(
-            TokenKind::Plus,
-            Box::new(Node::new(
-                NodeContent::Literal(NodeLiteral::new(Value::U64(ValueU64::with_value(12)))),
-                Position::new(),
-            )),
-            Some(Box::new(Node::new(
-                NodeContent::Literal(NodeLiteral::new(Value::F64(ValueF64::with_value(12.0)))),
-                Position::new()
-            ))),
-        );
-
-        let info = binary.analyze(&mut analyzer, &mut context, Position::new());
-
-        const ERROR_MESSAGE: &str = "Binary operation of literals should be optimizer to a literal";
-        assert!(info.optimized_result().is_some(), "{}", ERROR_MESSAGE);
-        assert!(matches!(info.optimized_result().unwrap().content(), NodeContent::Literal(_)), "{}", ERROR_MESSAGE);
-        assert_eq!(*info.optimized_modifier(), OptimizedResultModifier::LITERAL, "Binary optimized literal should have modifier `LITERAL`");
-        assert_eq!(*info.associated_type(), ApicaTypeBytecode::F64, "Binary operation between u64 and f64 should have associated type `F64`");
-    }
+    let _ = stdout.flush();
+    let _ = stderr.flush();
+    ExitCode::from(code)
 }

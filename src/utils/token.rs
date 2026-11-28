@@ -1,116 +1,165 @@
-﻿use crate::utils::position::Position;
+use crate::utils::position::Position;
 
 #[repr(u8)]
-#[derive(PartialEq, Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TokenKind {
-    Bad, EndOfFile, NewLine,
+    Bad,
+    EndOfFile,
+    NewLine,
 
-    Plus, PlusPlus, PlusEquals,
-    Minus, MinusMinus, MinusEquals,
-    Star, StarEquals,
-    Slash, SlashEquals,
-    Equals, EqualsEquals,
-    Bang, BangEquals,
-    At, AtEquals,
-    Ampersand, AmpersandAmpersand, AmpersandEquals,
-    Pipe, PipePipe, PipeEquals,
+    Plus,
+    PlusPlus,
+    PlusEquals,
+    Minus,
+    MinusMinus,
+    MinusEquals,
+    Star,
+    StarEquals,
+    Slash,
+    SlashEquals,
+    Equals,
+    EqualsEquals,
+    Bang,
+    BangEquals,
+    At,
+    AtEquals,
+    Ampersand,
+    AmpersandAmpersand,
+    AmpersandEquals,
+    Pipe,
+    PipePipe,
+    PipeEquals,
     Tilde,
-    Hat, HatEquals,
-    Less, LessEquals,
-    LeftShift, LeftShiftEquals,
-    Greater, GreaterEquals,
-    RightShift, RightShiftEquals,
-    Percent, PercentEquals,
+    Hat,
+    HatEquals,
+    Less,
+    LessEquals,
+    LeftShift,
+    LeftShiftEquals,
+    Greater,
+    GreaterEquals,
+    RightShift,
+    RightShiftEquals,
+    Percent,
+    PercentEquals,
 
-    Identifier, Macro, Character, String,
-    RawString, FormattedString,
-    Integer, BigInteger, Decimal, BigDecimal,
-    Binary, Octal, Hexadecimal, BigBinary,
-    BigOctal, BigHexadecimal,
+    Identifier,
+    Macro,
+    Character,
+    String,
+    RawString,
+    FormattedString,
+    Integer,
+    Decimal,
+    Binary,
+    Octal,
+    Hexadecimal,
 
-    Var, Const, Func, Lambda,
-    True, False, Null,
-    Entrypoint, Specifications, Global,
+    Var,
+    Const,
+    Func,
+    Lambda,
+    True,
+    False,
+    Null,
+    Entrypoint,
+    Specifications,
+    Global,
 
-    Break, Continue, Return,
+    Break,
+    Continue,
+    Return,
 
-    If, Else, Switch, Case, Default,
-    For, Foreach, While, Do,
-    Try, Catch, Finally, Throw,
+    If,
+    Else,
+    Switch,
+    Case,
+    Default,
+    For,
+    Foreach,
+    While,
+    Do,
+    Try,
+    Catch,
+    Finally,
+    Throw,
 
-    As, Typeof,
+    As,
+    Typeof,
 
-    Colon, DoubleColon, SemiColon,
-    Comma, Dot,
-    Question, QuestionDot,
-    LeftParenthesis, RightParenthesis,
-    LeftBrace, RightBrace,
-    LeftBracket, RightBracket,
+    Colon,
+    DoubleColon,
+    SemiColon,
+    Comma,
+    Dot,
+    Question,
+    QuestionDot,
+    LeftParenthesis,
+    RightParenthesis,
+    LeftBrace,
+    RightBrace,
+    LeftBracket,
+    RightBracket,
     TypeParameter, // @<
 }
 
 impl TokenKind {
-    pub fn binary_precedence(&self) -> u8 {
+    #[inline]
+    pub const fn binary_precedence(self) -> u8 {
         match self {
-            TokenKind::Dot | TokenKind::QuestionDot => 15,
-            TokenKind::PlusPlus | TokenKind::MinusMinus => 14,
-            TokenKind::As => 13,
-            TokenKind::Star | TokenKind::Slash | TokenKind::Percent => 11,
-            TokenKind::Plus | TokenKind::Minus => 10,
-            TokenKind::LeftShift | TokenKind::RightShift => 9,
-
-            TokenKind::Less | TokenKind::LessEquals |
-            TokenKind::Greater | TokenKind::GreaterEquals => 8,
-
-            TokenKind::EqualsEquals | TokenKind::BangEquals => 7,
-            TokenKind::Ampersand => 6,
-            TokenKind::Hat => 5,
-            TokenKind::Pipe => 4,
-            TokenKind::AmpersandAmpersand => 3,
-            TokenKind::PipePipe => 2,
-
-            TokenKind::Equals | TokenKind::PlusEquals | TokenKind::MinusEquals |
-            TokenKind::StarEquals | TokenKind::SlashEquals | TokenKind::PercentEquals |
-            TokenKind::AtEquals | TokenKind::AmpersandEquals | TokenKind::PipeEquals |
-            TokenKind::HatEquals | TokenKind::LeftShiftEquals | TokenKind::RightShiftEquals => 1,
-
+            Self::Dot | Self::QuestionDot | Self::LeftBracket => 15,
+            Self::PlusPlus | Self::MinusMinus => 14,
+            Self::As => 13,
+            Self::Star | Self::Slash | Self::Percent => 11,
+            Self::Plus | Self::Minus => 10,
+            Self::LeftShift | Self::RightShift => 9,
+            Self::Less | Self::LessEquals | Self::Greater | Self::GreaterEquals => 8,
+            Self::EqualsEquals | Self::BangEquals => 7,
+            Self::Ampersand => 6,
+            Self::Hat => 5,
+            Self::Pipe => 4,
+            Self::AmpersandAmpersand => 3,
+            Self::PipePipe => 2,
+            Self::Equals
+            | Self::PlusEquals
+            | Self::MinusEquals
+            | Self::StarEquals
+            | Self::SlashEquals
+            | Self::PercentEquals
+            | Self::AtEquals
+            | Self::AmpersandEquals
+            | Self::PipeEquals
+            | Self::HatEquals
+            | Self::LeftShiftEquals
+            | Self::RightShiftEquals => 1,
             _ => 0,
         }
     }
 
-    pub fn unary_precedence(&self) -> u8 {
+    #[inline]
+    pub const fn unary_precedence(self) -> u8 {
         match self {
-            TokenKind::Ampersand | TokenKind::Plus |
-            TokenKind::Minus | TokenKind::Tilde |
-            TokenKind::Bang | TokenKind::PlusPlus |
-            TokenKind::MinusMinus => 12,
-
+            Self::Ampersand
+            | Self::Star
+            | Self::Minus
+            | Self::Tilde
+            | Self::Bang
+            | Self::PlusPlus
+            | Self::MinusMinus => 12,
             _ => 0,
         }
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Token {
-    kind: TokenKind,
-    position: Position,
+    pub kind: TokenKind,
+    pub position: Position,
 }
 
 impl Token {
-    pub fn new(kind: TokenKind, position: Position) -> Token {
-        Token { kind, position }
-    }
-
-    pub fn kind(&self) -> &TokenKind {
-        &self.kind
-    }
-
-    pub fn position(&self) -> &Position {
-        &self.position
-    }
-
-    pub fn show(&self, end: char) {
-        print!("Token<kind: {:?}, pos: ", self.kind);
-        self.position.show('\0');
-        print!(">{}", end);
+    #[inline]
+    pub const fn init(kind: TokenKind, position: Position) -> Self {
+        Self { kind, position }
     }
 }

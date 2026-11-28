@@ -1,0 +1,43 @@
+specs {
+    id: "test_comparison_logic",
+    title: "Test Comparison / Logic / Ternary",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func id_int(x: int!): int! {
+    return x
+}
+
+entry init {
+    const a: int! = id_int(3)
+    const b: int! = id_int(7)
+
+    assert_true(a < b && a <= b && b > a && b >= a, "ordering")
+    assert_true(a == 3 && a != b, "equality")
+    assert_true(a <= 3 && a >= 3, "non-strict ordering on equal values")
+    assert_true("abc" == "abc" && "abc" != "abd", "string equality")
+    assert_true([1, 2] == [1, 2], "list deep equality")
+
+    assert_true(!false, "logical not")
+    assert_true(true && !false, "logical and")
+    assert_true(false || true, "logical or")
+    assert_true(!(a > b) || false, "combined logic")
+
+    const max: int! = ? a > b : a : b
+    assert_true(max == 7, "ternary picks false branch")
+    const label: string! = ? a < b : "less" : "greater"
+    assert_true(label == "less", "ternary picks true branch")
+    const sign: string! = ? a > 0 : (? a > 5 : "big" : "small") : "negative"
+    assert_true(sign == "small", "nested ternary")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

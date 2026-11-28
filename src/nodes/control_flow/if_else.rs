@@ -1,140 +1,78 @@
-﻿use crate::core::analyzer::analyzer::Analyzer;
-use crate::core::context::compiler_context::CompilerContext;
+use std::io::Write;
+use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
+use apica_common::utils::InternalError;
+use apica_common::values::Value;
+use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
-use crate::nodes::node::{Node, NodeContent, NodeTrait};
-use crate::nodes::specials::no_op::NodeNoOperation;
-use crate::utils::constants::{errors, warnings};
-use crate::utils::diag::{Diagnostic, DiagnosticKind};
+use crate::nodes::literals::literal::NodeLiteral;
+use crate::nodes::node::{Node, NodeContent, NodeInfo};
+use crate::utils::indent::calculate_indent;
 use crate::utils::position::Position;
-use apica_common::bytecodes::apica::ApicaBytecode;
-use apica_common::bytecodes::types::ApicaTypeBytecode;
-use crate::utils::info::analyze_info::AnalyzeInfo;
-use crate::utils::modifiers::optimization::OptimizedResultModifier;
 
-enum IfElseUseless {
-    NotUseless,
-    OnlyIfBodyUseful,
-    OnlyElseBodyUseful,
-    AllBodyUseless,
-}
-
+#[derive(Debug, Clone)]
 pub struct NodeIfElse {
-    condition: Box<Node>,
-    if_body: Box<Node>,
-    else_body: Option<Box<Node>>,
+    pub condition: Box<Node>,
+    pub if_body: Box<Node>,
+    pub else_body: Option<Box<Node>>,
 }
 
 impl NodeIfElse {
-    pub fn new(condition: Box<Node>, if_body: Box<Node>, else_body: Option<Box<Node>>) -> NodeIfElse {
-        NodeIfElse { condition, if_body, else_body }
-    }
-}
-
-impl NodeTrait for NodeIfElse {
-    fn show(&self, indent: &mut String, end: char) {
-        print!("{}NodeIfElse<>{}", indent, end);
-        indent.push_str("  ");
-
-        self.condition.show(indent, end);
-        self.if_body.show(indent, end);
-        if let Some(else_body) = &self.else_body {
-            else_body.show(indent, end);
+    pub fn show(&self, indent: &str, io: &mut dyn Write) -> Result<(), InternalError> {
+        writeln!(io, "{indent}NodeIfElse").map_err(|_| InternalError::WriteFailed)?;
+        let mut indent_buf = [0u8; 512];
+        let child_indent = calculate_indent(indent, &mut indent_buf);
+        self.condition.show(child_indent, io)?;
+        self.if_body.show(child_indent, io)?;
+        if let Some(eb) = &self.else_body {
+            eb.show(child_indent, io)?;
         }
-
-        indent.pop();
-        indent.pop();
+        Ok(())
     }
 
-    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) -> AnalyzeInfo {
-        let mut useless_state = IfElseUseless::NotUseless;
+    pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
+        self.condition.emit(emitter)?;
+        emitter.write_op(ApicaBytecode::JumpIfFalse)?;
+        let else_patch = emitter.emit_jump_placeholder()?;
 
-        let mut condition_info = self.condition.analyze(analyzer, context, Position::copy(self.condition.position()));
-        if condition_info.optimized_modifier().contains(OptimizedResultModifier::ALWAYS_NULL) {
-            context.diagnostic_bag.add(Diagnostic::with_position(
-                DiagnosticKind::Error,
-                errors::ANL_ERROR_UNEXPECTED_IF_CONDITION.into(),
-                Position::copy(self.condition.position()),
-            ));
-        } else if let Some(optimized) = condition_info.take_optimized_result() {
-            if condition_info.optimized_modifier().contains(OptimizedResultModifier::LITERAL) {
-                context.diagnostic_bag.add(Diagnostic::with_position(
-                    DiagnosticKind::Warning,
-                    warnings::ANL_WRN_USELESS_IF.into(),
-                    Position::copy(&position),
-                ));
-
-                match AnalyzeInfo::check_is_true(&optimized) {
-                    true => useless_state = IfElseUseless::OnlyIfBodyUseful,
-                    false => useless_state = if self.else_body.is_some() { IfElseUseless::OnlyElseBodyUseful } else { IfElseUseless::AllBodyUseless },
-                }
-            } else {
-                self.condition = Box::new(optimized);
-            }
-        }
-
-        let mut if_body_info = self.if_body.analyze(analyzer, context, Position::copy(self.if_body.position()));
-        if let Some(optimized) = if_body_info.take_optimized_result() {
-            self.if_body = Box::new(optimized);
-        }
-
-        if let Some(else_body) = &mut self.else_body {
-            let mut else_body_info = else_body.analyze(analyzer, context, Position::copy(else_body.position()));
-            if let Some(optimized) = else_body_info.take_optimized_result() {
-                if matches!(optimized.content(), NodeContent::NoOp(_)) {
-                    self.else_body = None;
-                } else {
-                    self.else_body = Some(Box::new(optimized));
-                }
-            }
-        }
-
-        match useless_state {
-            IfElseUseless::OnlyIfBodyUseful => {
-                let optimized = std::mem::replace(
-                    &mut self.if_body,
-                    Box::new(Node::new(NodeContent::NoOp(NodeNoOperation::new()), Position::new()))
-                );
-
-                AnalyzeInfo::with_data(
-                    OptimizedResultModifier::ALWAYS_NULL,
-                    *optimized,
-                    ApicaTypeBytecode::Any,
-                )
-            },
-
-            IfElseUseless::OnlyElseBodyUseful => {
-                let optimized = std::mem::replace(
-                    self.else_body.as_mut().unwrap(),
-                    Box::new(Node::new(NodeContent::NoOp(NodeNoOperation::new()), Position::new()))
-                );
-
-                AnalyzeInfo::with_data(
-                    OptimizedResultModifier::ALWAYS_NULL,
-                    *optimized,
-                    ApicaTypeBytecode::Any,
-                )
-            },
-
-            IfElseUseless::AllBodyUseless => AnalyzeInfo::with_data(
-                OptimizedResultModifier::ALWAYS_NULL,
-                Node::new(NodeContent::NoOp(NodeNoOperation::new()), position),
-                ApicaTypeBytecode::Any,
-            ),
-
-            IfElseUseless::NotUseless => AnalyzeInfo::new(OptimizedResultModifier::ALWAYS_NULL),
-        }
-    }
-
-    fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, _position: &Position) {
-        if let Some(else_body) = &self.else_body {
-            emitter.write_bytecode(context, ApicaBytecode::IfElse);
-            self.condition.emit(emitter, context, self.condition.position());
-            self.if_body.emit(emitter, context, self.if_body.position());
-            else_body.emit(emitter, context, else_body.position());
+        self.if_body.emit(emitter)?;
+        if let Some(eb) = &self.else_body {
+            emitter.write_op(ApicaBytecode::Jump)?;
+            let end_patch = emitter.emit_jump_placeholder()?;
+            emitter.patch_jump(else_patch)?;
+            eb.emit(emitter)?;
+            emitter.patch_jump(end_patch)?;
         } else {
-            emitter.write_bytecode(context, ApicaBytecode::If);
-            self.condition.emit(emitter, context, self.condition.position());
-            self.if_body.emit(emitter, context, self.if_body.position());
+            emitter.patch_jump(else_patch)?;
         }
+        Ok(())
+    }
+
+    pub fn analyze(
+        &mut self,
+        pos: Position,
+        info: &mut NodeInfo,
+        analyzer: &mut Analyzer,
+    ) -> Result<(), InternalError> {
+        self.condition.analyze(analyzer)?;
+        self.if_body.analyze(analyzer)?;
+        if let Some(eb) = &mut self.else_body {
+            eb.analyze(analyzer)?;
+        }
+
+        let eff_cond = self.condition.effective();
+        if let NodeContent::Literal(NodeLiteral {
+                                        value: Value::Boolean(Some(b)),
+                                    }) = &eff_cond.content
+        {
+            if *b {
+                info.optimized_result = Some(Box::new(self.if_body.effective().clone()));
+            } else if let Some(eb) = &self.else_body {
+                info.optimized_result = Some(Box::new(eb.effective().clone()));
+            } else {
+                info.optimized_result = Some(Node::boxed(NodeContent::NoOp, pos));
+            }
+        }
+        info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
+        Ok(())
     }
 }

@@ -1,0 +1,61 @@
+specs {
+    id: "test_builtin_functions",
+    title: "Test Builtin Functions",
+    version: "1.0.0",
+    width: 1280,
+    height: 720,
+    renderer_width: 320,
+    renderer_height: 180,
+    logger: true,
+}
+
+global var frames: uint! = 0
+
+entry init {
+    APICA::LogInfo("info ")
+    APICA::LognInfo("info line")
+    APICA::LogSuccess("success ")
+    APICA::LognSuccess("success line")
+    APICA::LogWarning("warning ")
+    APICA::LognWarning("warning line")
+    // Error logs fail the VM test run, so they are compiled but never executed.
+    if (frames > 1000) {
+        APICA::LogError("error ")
+        APICA::LognError("error line")
+    }
+
+    APICA::SetWindowTitle("Builtins")
+    APICA::SetWindowSize(1280, 720)
+    APICA::SetWindowResizable(true)
+    APICA::SetWindowClearColor(0, 0, 0)
+
+    APICA::SetSystemLanguage("en")
+    APICA::LognInfo("language: ", APICA::GetSystemLanguage())
+    APICA::LognInfo("timestamp: ", APICA::GetActualMilliTimestamp())
+
+    const sheet = APICA::LoadSpritesheet2D("hero.png", 4, 2)
+    APICA::LognInfo(
+        APICA::GetSpritesheet2DColumns(sheet),
+        APICA::GetSpritesheet2DRows(sheet),
+        APICA::GetSpritesheet2DFrames(sheet),
+    )
+    APICA::DrawSprite2DAt(sheet, 0, 16.0, 32.0)
+    APICA::UnloadSpritesheet2D(sheet)
+
+    const font = APICA::LoadFont("pixel.png")
+    APICA::DisplayTextAt(font, "SCORE: 100", 10.0, 20.0, 8.0)
+    APICA::UnloadFont(font)
+}
+
+entry update {
+    frames++
+    APICA::LognInfo("dt: ", APICA::GetDeltaTime())
+    if (APICA::IsKeyJustPressed(APICA::KEY_SPACE)) APICA::LognInfo("space pressed")
+    if (APICA::IsKeyPressed(APICA::KEY_A) || APICA::IsKeyReleased(APICA::KEY_LSHIFT))
+        APICA::LognInfo("a / shift")
+    if (APICA::IsKeyJustReleased(APICA::KEY_F1) || frames > 2) APICA::QuitApp()
+}
+
+entry quit {
+    APICA::LognInfo("frames: ", frames)
+}

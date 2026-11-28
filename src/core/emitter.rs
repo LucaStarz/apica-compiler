@@ -1,189 +1,378 @@
-use crate::core::context::compiler_context::CompilerContext;
-use crate::utils::diag::{Diagnostic, DiagnosticKind};
-use crate::utils::constants::errors;
-use apica_common::bytecodes::apica::ApicaBytecode;
-use apica_common::bytecodes::builtin_function::ApicaBuiltinFunctionBytecode;
-use apica_common::bytecodes::entrypoint::ApicaEntrypointBytecode;
-use apica_common::bytecodes::specification::ApicaSpecificationBytecode;
-use apica_common::bytecodes::types::ApicaTypeBytecode;
-use std::fs;
-use std::io::Write;
+use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
+use apica_common::utils::InternalError;
+use apica_common::values::{TypeValue, Value};
+use std::collections::HashMap;
+use apica_common::bytecodes::format::{BYTECODE_VERSION, MAX_STRING_BYTES, MAX_TYPE_CHILDREN};
+use crate::nodes::compound::NodeCompound;
+use crate::nodes::node::NodeContent;
+
+#[derive(Debug, Clone, Default)]
+struct LoopContext {
+    /// Where `continue` jumps; `None` while it is not emitted yet (the step of a `for`).
+    continue_target: Option<u64>,
+    /// Forward `continue` jumps waiting for `continue_target`.
+    continue_patches: Vec<u64>,
+    break_patches: Vec<u64>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct VariableEntry {
+    pub slot: u16,
+    pub is_global: bool,
+}
 
 pub struct Emitter {
-    output_path: String,
-    output_file: Option<fs::File>,
-    write_error_happened: bool,
-    is_mock: bool,
+    pub buffer: Vec<u8>,
+    /// Lexical scopes, innermost last. `scopes[0]` holds the globals.
+    scopes: Vec<HashMap<String, VariableEntry>>,
+    /// Emitted index of each used function, by analyzer `func_index`. Unused functions
+    /// are not emitted and the VM numbers functions in emission order.
+    function_slots: HashMap<u16, u16>,
+    pub next_local_slot: u16,
+    pub next_global_slot: u16,
+    pub is_global_scope: bool,
+    loop_stack: Vec<LoopContext>,
+    pub functions: HashMap<u16, u64>,
+}
+
+impl Default for Emitter {
+    fn default() -> Self {
+        Self::init()
+    }
 }
 
 impl Emitter {
-    pub fn new(context: &mut CompilerContext, output_path: String) -> Emitter {
-        let file = match fs::File::create(output_path.as_str()) {
-            Ok(f) => Some(f),
-            Err(_) => {
-                context.diagnostic_bag.add(Diagnostic::simple_message(
-                    DiagnosticKind::Error,
-                    format!("{}: `{}`", errors::EMT_ERROR_OUTPUT_FILE, output_path),
-                ));
-                None
-            },
-        };
-
-        Emitter { output_path, output_file: file, write_error_happened: false, is_mock: false }
+    pub fn init() -> Self {
+        Self {
+            buffer: Vec::with_capacity(4096),
+            scopes: vec![HashMap::new()],
+            function_slots: HashMap::new(),
+            next_local_slot: 0,
+            next_global_slot: 0,
+            is_global_scope: true,
+            loop_stack: Vec::new(),
+            functions: HashMap::new(),
+        }
     }
 
-    pub fn mock() -> Emitter {
-        Emitter { output_path: String::new(), output_file: None, write_error_happened: false, is_mock: true }
+    #[inline(always)]
+    pub fn current_offset(&self) -> u64 {
+        self.buffer.len() as u64
     }
 
-    pub fn process_result(&mut self, context: &mut CompilerContext) {
-        if self.is_mock { return; }
+    pub fn emit_root(&mut self, root: &NodeCompound) -> Result<(), InternalError> {
+        let mut next_slot = 0u16;
+        for node in &root.nodes {
+            if let NodeContent::FunctionDecl(decl) = &node.content {
+                if decl.is_used {
+                    self.function_slots.insert(decl.func_index, next_slot);
+                    next_slot += 1;
+                }
+            }
+        }
+        self.write_u64(BYTECODE_VERSION)?;
+        root.emit(self)
+    }
 
-        if context.diagnostic_bag.has_errors() {
-            self.output_file = None;
-            _ = fs::remove_file(self.output_path.as_str());
+    /// Index under which the VM knows the function the analyzer numbered `func_index`.
+    #[inline]
+    pub fn function_slot(&self, func_index: u16) -> u16 {
+        self.function_slots.get(&func_index).copied().unwrap_or(func_index)
+    }
+
+    /// Opens a lexical scope: names declared until [`Self::exit_scope`] shadow outer ones.
+    #[inline]
+    pub fn enter_scope(&mut self) {
+        self.scopes.push(HashMap::new());
+    }
+
+    /// Closes the innermost scope. Its slots are not reused, so a value cannot alias a
+    /// variable that is still alive in the same frame.
+    #[inline]
+    pub fn exit_scope(&mut self) {
+        if self.scopes.len() > 1 {
+            self.scopes.pop();
+        }
+    }
+
+    /// Emits `++` / `--` on `*reference`, as `*reference = *reference ± 1`.
+    ///
+    /// The VM only writes increments back when the operand comes straight from a
+    /// variable, so increments through a reference are lowered to an explicit
+    /// assignment. Leaves the old value (postfix) or the new value (prefix) on the stack.
+    pub fn emit_reference_step(
+        &mut self,
+        reference: &crate::nodes::node::Node,
+        increment: bool,
+        postfix: bool,
+    ) -> Result<(), InternalError> {
+        reference.emit(self)?;
+        self.write_op(ApicaBytecode::Dereference)?;
+        if postfix {
+            self.write_op(ApicaBytecode::Dup)?;
+        }
+        self.write_value(&Value::UnsignedInteger(Some(1)))?;
+        self.write_op(if increment {
+            ApicaBytecode::Add
         } else {
-            self.write_bytecode(context, ApicaBytecode::EndOfFile);
-            context.diagnostic_bag.add(Diagnostic::simple_message(
-                DiagnosticKind::Success,
-                "apic : source code emitted successfully".into(),
-            ));
+            ApicaBytecode::Subtract
+        })?;
+        reference.emit(self)?;
+        self.write_op(ApicaBytecode::Assign)?;
+        if postfix {
+            self.write_op(ApicaBytecode::Pop)?;
+        }
+        Ok(())
+    }
+
+    /// Writes `EnterScope` and opens a lexical scope.
+    pub fn write_enter_scope(&mut self) -> Result<(), InternalError> {
+        self.enter_scope();
+        self.write_op(ApicaBytecode::EnterScope)
+    }
+
+    /// Writes `ExitScope` and closes the innermost lexical scope.
+    pub fn write_exit_scope(&mut self) -> Result<(), InternalError> {
+        self.exit_scope();
+        self.write_op(ApicaBytecode::ExitScope)
+    }
+
+    #[inline(always)]
+    pub fn write_op(&mut self, op: ApicaBytecode) -> Result<(), InternalError> {
+        self.write_u8(op as u8)
+    }
+
+    #[inline(always)]
+    pub fn write_u8(&mut self, val: u8) -> Result<(), InternalError> {
+        self.buffer.push(val);
+        Ok(())
+    }
+
+    #[inline(always)]
+    pub fn write_bool(&mut self, val: bool) -> Result<(), InternalError> {
+        self.write_u8(u8::from(val))
+    }
+
+    #[inline(always)]
+    pub fn write_u16(&mut self, val: u16) -> Result<(), InternalError> {
+        self.buffer.extend_from_slice(&val.to_le_bytes());
+        Ok(())
+    }
+
+    #[inline(always)]
+    pub fn write_u32(&mut self, val: u32) -> Result<(), InternalError> {
+        self.buffer.extend_from_slice(&val.to_le_bytes());
+        Ok(())
+    }
+
+    #[inline(always)]
+    pub fn write_u64(&mut self, val: u64) -> Result<(), InternalError> {
+        self.buffer.extend_from_slice(&val.to_le_bytes());
+        Ok(())
+    }
+
+    #[inline(always)]
+    pub fn write_f64(&mut self, val: f64) -> Result<(), InternalError> {
+        self.write_u64(val.to_bits())
+    }
+
+    #[inline(always)]
+    pub fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), InternalError> {
+        self.buffer.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    pub fn write_string(&mut self, s: &str) -> Result<(), InternalError> {
+        if s.len() > MAX_STRING_BYTES {
+            return Err(InternalError::LimitExceeded);
+        }
+
+        self.write_u32(s.len() as u32)?;
+        self.write_bytes(s.as_bytes())
+    }
+
+    pub fn write_type_value(&mut self, tv: &TypeValue) -> Result<(), InternalError> {
+        if tv.contained.len() > MAX_TYPE_CHILDREN {
+            return Err(InternalError::LimitExceeded);
+        }
+
+        self.write_op(ApicaBytecode::BuildType)?;
+        self.write_u8(tv.kind as u8)?;
+        self.write_bool(tv.is_nullable)?;
+        self.write_u8(tv.contained.len() as u8)?;
+        for child in &tv.contained {
+            self.write_type_value(child)?;
+        }
+        Ok(())
+    }
+
+    pub fn write_value(&mut self, val: &Value) -> Result<(), InternalError> {
+        match val {
+            Value::Null => self.write_op(ApicaBytecode::LoadNull),
+            Value::Boolean(Some(b)) => self.write_op(if *b {
+                ApicaBytecode::LoadTrue
+            } else {
+                ApicaBytecode::LoadFalse
+            }),
+            Value::Boolean(None) => self.write_op(ApicaBytecode::LoadNull),
+            Value::Integer(Some(v)) => {
+                self.write_op(ApicaBytecode::LoadConst)?;
+                self.write_u8(TypeBytecode::Int as u8)?;
+                self.write_u64(*v as u64)
+            }
+            Value::Integer(None) => self.write_op(ApicaBytecode::LoadNull),
+            Value::UnsignedInteger(Some(v)) => {
+                self.write_op(ApicaBytecode::LoadConst)?;
+                self.write_u8(TypeBytecode::UnsignedInt as u8)?;
+                self.write_u64(*v)
+            }
+            Value::UnsignedInteger(None) => self.write_op(ApicaBytecode::LoadNull),
+            Value::Float(Some(v)) => {
+                self.write_op(ApicaBytecode::LoadConst)?;
+                self.write_u8(TypeBytecode::Float as u8)?;
+                self.write_f64(*v)
+            }
+            Value::Float(None) => self.write_op(ApicaBytecode::LoadNull),
+            Value::Character(Some(v)) => {
+                self.write_op(ApicaBytecode::LoadConst)?;
+                self.write_u8(TypeBytecode::Char as u8)?;
+                self.write_u32(*v)
+            }
+            Value::Character(None) => self.write_op(ApicaBytecode::LoadNull),
+            Value::String(Some(v)) => {
+                self.write_op(ApicaBytecode::LoadConst)?;
+                self.write_u8(TypeBytecode::String as u8)?;
+                self.write_string(v)
+            }
+            Value::String(None) => self.write_op(ApicaBytecode::LoadNull),
+            Value::Type(tv) => self.write_type_value(tv),
+            _ => self.write_op(ApicaBytecode::LoadNull),
         }
     }
 
-    pub fn write_u8(&mut self, context: &mut CompilerContext, data: u8) {
-        if self.is_mock { return; }
+    #[inline]
+    pub fn emit_jump_placeholder(&mut self) -> Result<u64, InternalError> {
+        let offset = self.current_offset();
+        self.write_u32(0xFFFF_FFFF)?;
+        Ok(offset)
+    }
 
-        if let Some(file) = &mut self.output_file {
-            if let Err(_) = file.write_all(&[data]) && !self.write_error_happened {
-                self.write_error_happened = true;
-                context.diagnostic_bag.add(Diagnostic::simple_message(
-                    DiagnosticKind::Error,
-                    errors::EMT_ERROR_WRITING_U8.into(),
-                ))
-            }
+    #[inline]
+    pub fn patch_jump(&mut self, patch_offset: u64) -> Result<(), InternalError> {
+        let end_offset = self.current_offset();
+        let jump_distance = (end_offset - (patch_offset + 4)) as u32;
+        let idx = patch_offset as usize;
+        self.buffer[idx..idx + 4].copy_from_slice(&jump_distance.to_le_bytes());
+        Ok(())
+    }
+
+    #[inline]
+    pub fn emit_loop_back(&mut self, target_offset: u64) -> Result<(), InternalError> {
+        self.write_op(ApicaBytecode::LoopBack)?;
+        let distance = (self.current_offset() + 4 - target_offset) as u32;
+        self.write_u32(distance)
+    }
+
+    pub fn declare_variable(&mut self, name: &str) -> VariableEntry {
+        if let Some(&existing) = self.scopes.last().and_then(|s| s.get(name)) {
+            return existing;
         }
-    }
-
-    pub fn write_u16(&mut self, context: &mut CompilerContext, data: u16) {
-        if self.is_mock { return; }
-
-        if let Some(file) = &mut self.output_file {
-            if let Err(_) = file.write_all(&data.to_le_bytes()) && !self.write_error_happened {
-                self.write_error_happened = true;
-                context.diagnostic_bag.add(Diagnostic::simple_message(
-                    DiagnosticKind::Error,
-                    errors::EMT_ERROR_WRITING_U16.into(),
-                ))
+        let entry = if self.is_global_scope {
+            let slot = self.next_global_slot;
+            self.next_global_slot += 1;
+            VariableEntry {
+                slot,
+                is_global: true,
             }
+        } else {
+            let slot = self.next_local_slot;
+            self.next_local_slot += 1;
+            VariableEntry {
+                slot,
+                is_global: false,
+            }
+        };
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_string(), entry);
         }
+        entry
     }
 
-    pub fn write_u32(&mut self, context: &mut CompilerContext, data: u32) {
-        if self.is_mock { return; }
+    /// Resolves `name` from the innermost scope outwards.
+    #[inline]
+    pub fn get_variable(&self, name: &str) -> VariableEntry {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name).copied())
+            .unwrap_or_default()
+    }
 
-        if let Some(file) = &mut self.output_file {
-            if let Err(_) = file.write_all(&data.to_le_bytes()) && !self.write_error_happened {
-                self.write_error_happened = true;
-                context.diagnostic_bag.add(Diagnostic::simple_message(
-                    DiagnosticKind::Error,
-                    errors::EMT_ERROR_WRITING_U32.into(),
-                ))
-            }
+    /// Opens a loop whose `continue` jumps back to `continue_target`.
+    pub fn push_loop(&mut self, continue_target: u64) {
+        self.loop_stack.push(LoopContext {
+            continue_target: Some(continue_target),
+            ..Default::default()
+        });
+    }
+
+    /// Opens a loop whose `continue` target comes after the body (`for` step):
+    /// call [`Self::set_loop_continue_target`] once it is reached.
+    pub fn push_loop_with_deferred_continue(&mut self) {
+        self.loop_stack.push(LoopContext::default());
+    }
+
+    /// Marks the current offset as the `continue` target and patches pending jumps to it.
+    pub fn set_loop_continue_target(&mut self) -> Result<(), InternalError> {
+        let target = self.current_offset();
+        let Some(top) = self.loop_stack.last_mut() else {
+            return Ok(());
+        };
+        top.continue_target = Some(target);
+        for patch in std::mem::take(&mut top.continue_patches) {
+            self.patch_jump(patch)?;
         }
+        Ok(())
     }
 
-    pub fn write_u64(&mut self, context: &mut CompilerContext, data: u64) {
-        if self.is_mock { return; }
-
-        if let Some(file) = &mut self.output_file {
-            if let Err(_) = file.write_all(&data.to_le_bytes()) && !self.write_error_happened {
-                self.write_error_happened = true;
-                context.diagnostic_bag.add(Diagnostic::simple_message(
-                    DiagnosticKind::Error,
-                    errors::EMT_ERROR_WRITING_U64.into(),
-                ));
-            }
+    pub fn pop_loop(&mut self) -> Result<(), InternalError> {
+        let Some(loop_ctx) = self.loop_stack.pop() else {
+            return Ok(());
+        };
+        for patch_offset in loop_ctx.break_patches {
+            self.patch_jump(patch_offset)?;
         }
+        Ok(())
     }
 
-    pub fn write_f32(&mut self, context: &mut CompilerContext, data: f32) {
-        if self.is_mock { return; }
+    pub fn register_function(&mut self, func_index: u16, start_offset: u64) {
+        self.functions.insert(func_index, start_offset);
+    }
 
-        if let Some(file) = &mut self.output_file {
-            if let Err(_) = file.write_all(&data.to_le_bytes()) && !self.write_error_happened {
-                self.write_error_happened = true;
-                context.diagnostic_bag.add(Diagnostic::simple_message(
-                    DiagnosticKind::Error,
-                    errors::EMT_ERROR_WRITING_F32.into(),
-                ))
-            }
+    pub fn register_break(&mut self) -> Result<(), InternalError> {
+        if self.loop_stack.is_empty() {
+            return Ok(());
         }
-    }
-
-    pub fn write_f64(&mut self, context: &mut CompilerContext, data: f64) {
-        if self.is_mock { return; }
-
-        if let Some(file) = &mut self.output_file {
-            if let Err(_) = file.write_all(&data.to_le_bytes()) && !self.write_error_happened {
-                self.write_error_happened = true;
-                context.diagnostic_bag.add(Diagnostic::simple_message(
-                    DiagnosticKind::Error,
-                    errors::EMT_ERROR_WRITING_F64.into(),
-                ))
-            }
+        self.write_op(ApicaBytecode::Jump)?;
+        let patch = self.emit_jump_placeholder()?;
+        if let Some(top) = self.loop_stack.last_mut() {
+            top.break_patches.push(patch);
         }
+        Ok(())
     }
 
-    pub fn write_string(&mut self, context: &mut CompilerContext, data: &str) {
-        if self.is_mock { return; }
-
-        if let Some(file) = &mut self.output_file {
-            if let Err(_) = file.write_all(data.as_bytes()) && !self.write_error_happened {
-                self.write_error_happened = true;
-                context.diagnostic_bag.add(Diagnostic::simple_message(
-                    DiagnosticKind::Error,
-                    errors::EMT_ERROR_WRITING_STRING.into(),
-                ));
-            }
-
-            if let Err(_) = file.write_all(&[b'\0']) && !self.write_error_happened {
-                self.write_error_happened = true;
-                context.diagnostic_bag.add(Diagnostic::simple_message(
-                    DiagnosticKind::Error,
-                    errors::EMT_ERROR_WRITING_STRING.into(),
-                ));
-            }
+    pub fn emit_continue(&mut self) -> Result<(), InternalError> {
+        let Some(top) = self.loop_stack.last() else {
+            return Ok(());
+        };
+        if let Some(target) = top.continue_target {
+            return self.emit_loop_back(target);
         }
-    }
-
-    pub fn write_bytecode(&mut self, context: &mut CompilerContext, data: ApicaBytecode) {
-        if self.is_mock { return; }
-
-        self.write_u32(context, data.into());
-    }
-    
-    pub fn write_builtin_func_bytecode(&mut self, context: &mut CompilerContext, data: ApicaBuiltinFunctionBytecode) {
-        if self.is_mock { return; }
-        
-        self.write_u32(context, data.into());
-    }
-    
-    pub fn write_type_bytecode(&mut self, context: &mut CompilerContext, data: ApicaTypeBytecode) {
-        if self.is_mock { return; }
-        
-        self.write_u8(context, data.into());
-    }
-    
-    pub fn write_spec_bytecode(&mut self, context: &mut CompilerContext, data: ApicaSpecificationBytecode) {
-        if self.is_mock { return; }
-        
-        self.write_u16(context, data.into());
-    }
-    
-    pub fn write_entrypoint_bytecode(&mut self, context: &mut CompilerContext, data: ApicaEntrypointBytecode) {
-        if self.is_mock { return; }
-        
-        self.write_u8(context, data.into());
+        self.write_op(ApicaBytecode::Jump)?;
+        let patch = self.emit_jump_placeholder()?;
+        if let Some(top) = self.loop_stack.last_mut() {
+            top.continue_patches.push(patch);
+        }
+        Ok(())
     }
 }

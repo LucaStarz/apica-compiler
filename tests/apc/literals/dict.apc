@@ -1,0 +1,98 @@
+specs {
+    id: "test_dicts",
+    title: "Test Dicts",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func get_or_default(d: dict<string!, int!>!, key: string!, fallback: int!): int! {
+    try {
+        return d[key]
+    } catch (e: KeyError) {
+        return fallback
+    }
+}
+
+func set_dict_entry(target: reference<dict<int!, string!>>, key: int!, val: string!) {
+    (*target)[key] = val
+}
+
+entry init {
+    var empty_dict: dict<string!, int!>! = [:]
+    assert_true(empty_dict.is_empty(), "empty dict [:] is_empty()")
+    assert_true(empty_dict.length() == 0, "empty dict [:] length() == 0")
+
+    empty_dict["first"] = 100
+    assert_true(!empty_dict.is_empty() && empty_dict.length() == 1, "dict after first insertion")
+    assert_true(empty_dict["first"] == 100, "read inserted entry in previously empty dict")
+
+    var scores: dict<string!, uint!>! = [
+        "alice": 10,
+        "bob": 20,
+    ]
+    assert_true(scores.length() == 2, "initial dict length == 2")
+    assert_true(scores["alice"] == 10 && scores["bob"] == 20, "read initial entries")
+
+    scores["charlie"] = 30
+    scores["alice"] += 15
+    scores["bob"] *= 2
+    assert_true(scores.length() == 3, "dict length after adding key == 3")
+    assert_true(scores["alice"] == 25, "compound += update on dict entry")
+    assert_true(scores["bob"] == 40, "compound *= update on dict entry")
+    assert_true(scores["charlie"] == 30, "new entry value == 30")
+
+    var id_map: dict<int!, string!>! = [1: "one", 2: "two"]
+    id_map[-1] = "minus_one"
+    assert_true(id_map[-1] == "minus_one" && id_map[2] == "two", "signed int keys")
+
+    const bool_map: dict<bool!, string!>! = [true: "yes", false: "no"]
+    assert_true(bool_map[true] == "yes" && bool_map[false] == "no", "bool keys")
+
+    var nullable_vals: dict<string!, string>! = ["host": "localhost", "port": null]
+    assert_true(nullable_vals.length() == 2, "nullable values dict length == 2")
+    assert_true(nullable_vals["port"] == null, "null value stored under existing key")
+    nullable_vals["port"] = "8080"
+    assert_true(nullable_vals["port"] == "8080", "updated nullable entry to non-null")
+
+    const config: dict<string!, dict<string!, int!>!>! = [
+        "window": ["width": 1280, "height": 720],
+        "audio": ["volume": 80],
+    ]
+    assert_true(config["window"]["width"] == 1280, "nested dict read")
+    assert_true(get_or_default(config["audio"], "volume", 50) == 80, "get_or_default existing key")
+    assert_true(get_or_default(config["audio"], "muted", 0) == 0, "get_or_default missing key")
+
+    set_dict_entry(&id_map, 1, "ONE")
+    set_dict_entry(&id_map, 3, "THREE")
+    assert_true(id_map[1] == "ONE", "dict entry updated via reference")
+    assert_true(id_map[3] == "THREE" && id_map.length() == 4, "dict entry inserted via reference")
+
+    var caught_key_error: bool! = false
+    try {
+        const missing: uint! = scores["unknown_player"]
+        APICA::LognError("Should not read missing key: ", missing)
+    } catch (e: KeyError) {
+        caught_key_error = true
+    }
+    assert_true(caught_key_error, "KeyError raised on missing key")
+
+    var caught_null_dict: bool! = false
+    const null_dict: dict<string!, int!> = null
+    try {
+        const len: uint! = null_dict.length()
+        APICA::LognError("Should not call length() on null dict: ", len)
+    } catch (e: NullMethodError) {
+        caught_null_dict = true
+    }
+    assert_true(caught_null_dict, "NullMethodError raised on null dict")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

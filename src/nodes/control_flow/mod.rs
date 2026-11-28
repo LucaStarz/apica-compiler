@@ -1,6 +1,6 @@
-pub mod break_;
-pub mod continue_;
-pub mod return_;
-pub mod for_;
+pub mod _for;
+pub mod _return;
+pub mod _while;
 pub mod if_else;
-pub mod while_;
+pub mod throw;
+pub mod try_catch;

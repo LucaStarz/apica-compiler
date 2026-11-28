@@ -1,0 +1,38 @@
+specs {
+    id: "test_cast_typeof",
+    title: "Test Cast / Typeof",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func id_int(x: int!): int! {
+    return x
+}
+
+entry init {
+    const n: int! = id_int(42)
+
+    assert_true(n as float == 42.0, "int as float")
+    assert_true(n as string == "42", "int as string")
+    assert_true('A' as uint! == 65, "char as uint!")
+    assert_true(n as float! / 8 == 5.25, "runtime cast then float division")
+    assert_true(3.9 as int == 3, "float as int")
+    assert_true(n as string + "!" == "42!", "cast binds tighter than +")
+
+    const floats = [1, 2] as list<float!>!
+    assert_true(floats[0] == 1.0, "list<int> as list<float!>!")
+
+    assert_true(n as typeof<string!> == "42", "cast to typeof<...>")
+    const target = typeof<float!>
+    assert_true(n as target == 42.0, "cast to a type stored in a constant")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

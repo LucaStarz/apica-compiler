@@ -1,18 +1,15 @@
 [package]
 name = "apica-compiler"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
+license = "MIT"
 
 [[bin]]
 name = "apic"
 path = "src/main.rs"
 
 [dependencies]
-apica-common = { git = "https://github.com/LucaStarz/apica-common.git", tag = "v0.3.3" }
-bitflags = "2.13.1"
-lsp-server = "0.10.0"
-lsp-types = "0.97.0"
-serde_json = "1.0.151"
+apica-common = { git = "https://github.com/LucaStarz/apica-common.git", tag = "v0.4.2" }
 
 [profile.release]
 opt-level = 3

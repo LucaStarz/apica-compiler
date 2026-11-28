@@ -1,0 +1,82 @@
+specs {
+    id: "test_lists",
+    title: "Test Lists",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func sum_list(values: list<int!>!): int! {
+    var total: int! = 0
+    for (var i: uint! = 0; i < values.length(); i++)
+        total += values[i]
+    
+    return total
+}
+
+func double_first_element(target: reference<list<int!>>) {
+    (*target)[0] *= 2
+}
+
+entry init {
+    const empty_list: list<string!>! = []
+    assert_true(empty_list.is_empty(), "empty list is_empty()")
+    assert_true(empty_list.length() == 0, "empty list length() == 0")
+
+    var numbers: list<int!>! = [10, 20, 30, 40]
+    assert_true(!numbers.is_empty(), "non-empty list !is_empty()")
+    assert_true(numbers.length() == 4, "numbers length() == 4")
+
+    assert_true(numbers[0] == 10 && numbers[2] == 30, "positive indexing")
+    assert_true(numbers[-1] == 40 && numbers[-4] == 10, "negative indexing")
+
+    numbers[1] = 25
+    numbers[-1] += 10
+    assert_true(numbers[1] == 25, "simple index assignment")
+    assert_true(numbers[3] == 50, "compound index assignment on negative index")
+
+    assert_true(sum_list(numbers) == 115, "sum_list == 115")
+    double_first_element(&numbers)
+    assert_true(numbers[0] == 20, "list mutated via reference")
+
+    const matrix: list<list<int!>!>! = [
+        [1, 2],
+        [3, 4]
+    ]
+    assert_true(matrix.length() == 2 && matrix[0].length() == 2, "2D matrix dimensions")
+    assert_true(matrix[1][0] == 3 && matrix[-1][-1] == 4, "2D matrix nested indexing")
+
+    var nullable_items: list<string>! = ["apica", null, "lang"]
+    assert_true(nullable_items.length() == 3, "nullable list length == 3")
+    assert_true(nullable_items[1] == null && nullable_items[0] == "apica", "nullable elements")
+    nullable_items[1] = "core"
+    assert_true(nullable_items[1] == "core", "assign non-null to nullable slot")
+
+    var caught_oob: bool! = false
+    try {
+        const invalid: int! = numbers[99]
+        APICA::LognError("Should not read out-of-bounds element: ", invalid)
+    } catch (e: IndexOutOfBoundsError) {
+        caught_oob = true
+    }
+    assert_true(caught_oob, "out-of-bounds read raises error")
+
+    var caught_null_list: bool! = false
+    const null_list: list<int!> = null
+    try {
+        const len: uint! = null_list.length()
+        APICA::LognError("Should not call length() on null list: ", len)
+    } catch (e: NullMethodError) {
+        caught_null_list = true
+    }
+    assert_true(caught_null_list, "NullMethodError raised on null list")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

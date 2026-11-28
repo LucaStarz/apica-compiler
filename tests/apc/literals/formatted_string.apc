@@ -1,0 +1,40 @@
+specs {
+    id: "test_formatted_string",
+    title: "Test Formatted Strings",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func square(x: int!): int! {
+    return x * x
+}
+
+entry init {
+    const name: string! = "Apica"
+    const n: int! = square(3)
+
+    assert_true($"Hello {name}!" == "Hello Apica!", "variable interpolation")
+    assert_true($"{n}" == "9", "interpolation only")
+    assert_true($"{n + 1} / {square(2)}" == "10 / 4", "expressions and calls")
+    assert_true($"{name.length()} letters" == "5 letters", "method call")
+    assert_true($"{? n > 5 : "big" : "small"}" == "big", "ternary inside interpolation")
+    assert_true($"{"quoted"}" == "quoted", "string literal inside interpolation")
+    assert_true($"<{$"[{name}]"}>" == "<[Apica]>", "nested formatted string")
+    assert_true($"{{literal}}" == "{literal}", "escaped braces")
+    assert_true($"tab\tend" == "tab\tend", "escape sequences")
+    assert_true($"plain" == "plain", "no interpolation")
+    assert_true($"" == "", "empty formatted string")
+
+    const items: list<int!>! = [1, 2, 3]
+    assert_true($"first={items[0]}, count={items.length()}" == "first=1, count=3", "indexing")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

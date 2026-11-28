@@ -1,0 +1,43 @@
+specs {
+    id: "test_builtin_methods",
+    title: "Test Builtin Methods",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func zero(): int! {
+    return 0
+}
+
+entry init {
+    const n: int! = 10
+    assert_true(n.bin_repr() == "0b1010", "bin_repr")
+    assert_true(n.oct_repr() == "0o12", "oct_repr")
+    assert_true(n.hex_repr() == "0xa", "hex_repr")
+
+    const s: string! = "Apica"
+    assert_true(s.length() == 5 && !s.is_empty(), "string length / is_empty")
+
+    const l: list<int!>! = [1, 2, 3]
+    assert_true(l.length() == 3 && !l.is_empty(), "list length / is_empty")
+
+    const d: dict<string!, int!>! = ["a": 1]
+    assert_true(d.length() == 1 && !d.is_empty(), "dict length / is_empty")
+
+    try {
+        APICA::LognInfo(n / zero())
+    } catch (e: ZeroDivisionError) {
+        assert_true(e.name() == "ZeroDivisionError", "error name()")
+        APICA::LognInfo(e.details(), e.stack_trace())
+    }
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

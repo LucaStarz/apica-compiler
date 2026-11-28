@@ -1,0 +1,26 @@
+specs {
+    id: "test_lists",
+    title: "Test Lists",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func increment(a: reference<uint!>!) {
+    (*a)++
+}
+
+entry init {
+    var test: uint! = 12
+    increment(&test)
+    assert_true(test == 13, "test incremented by 1 should be equal to 13")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

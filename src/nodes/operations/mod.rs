@@ -1,3 +1,3 @@
-pub mod binary;
-pub mod ternary;
-pub mod unary;
+pub mod binary_op;
+pub mod ternary_op;
+pub mod unary_op;

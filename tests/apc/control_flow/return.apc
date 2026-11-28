@@ -1,0 +1,84 @@
+specs {
+    id: "test_return",
+    title: "Test Return",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func set_if_positive(target: reference<int!>, val: int!) {
+    if (val <= 0) return
+
+    *target = val
+}
+
+func find_first_multiple(limit: int!, divisor: int!): int! {
+    var i: int! = 1
+    while (i <= limit) {
+        if (i % divisor == 0) return i
+        i++
+    }
+
+    return -1
+}
+
+func double_val(x: int!): int! {
+    return x * 2
+}
+
+func add_and_double(a: int!, b: int!): int! {
+    return double_val(a + b)
+}
+
+func build_pair(a: int!, b: int!): list<int!>! {
+    return [a, b]
+}
+
+func build_status(ok: bool!): dict<string!, bool!>! {
+    if (ok) return ["valid": true]
+    return ["valid": false]
+}
+
+func fib(n: uint!): uint! {
+    if (n <= 1) return n
+    return fib(n - 1) + fib(n - 2)
+}
+
+func maybe_positive(x: int!): int {
+    if (x < 0) return null
+    return x
+}
+
+entry init {
+    var value: int! = 42
+    set_if_positive(&value, -5)
+    assert_true(value == 42, "early blank return prevented mutation")
+    set_if_positive(&value, 99)
+    assert_true(value == 99, "full execution mutated target")
+
+    assert_true(find_first_multiple(20, 7) == 7, "return inside while loop")
+    assert_true(find_first_multiple(5, 7) == -1, "fallback return after while loop")
+
+    assert_true(add_and_double(3, 4) == 14, "chained function returns == 14")
+
+    const pair: list<int!>! = build_pair(10, 20)
+    assert_true(pair.length() == 2 && pair[0] == 10 && pair[1] == 20, "return list literal")
+
+    const status_ok = build_status(true)
+    const status_ko = build_status(false)
+    assert_true(status_ok["valid"] && !status_ko["valid"], "return dict literals")
+
+    assert_true(fib(7) == 13, "recursive fib(7) == 13")
+
+    assert_true(maybe_positive(-1) == null, "nullable return null")
+    assert_true(maybe_positive(8) == 8, "nullable return 8")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

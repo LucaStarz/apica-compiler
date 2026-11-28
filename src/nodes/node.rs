@@ -1,184 +1,250 @@
-﻿use crate::core::analyzer::analyzer::Analyzer;
-use crate::core::context::compiler_context::CompilerContext;
+use std::io::Write;
+use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
+use apica_common::utils::InternalError;
+use apica_common::values::TypeValue;
+use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
+use crate::nodes::calls::_typeof::NodeTypeof;
+use crate::nodes::calls::func_call::NodeFunctionCall;
+use crate::nodes::calls::package_call::NodePackageCall;
+use crate::nodes::calls::var_const_call::NodeVarConstCall;
 use crate::nodes::compound::NodeCompound;
-use crate::nodes::control_flow::break_::NodeBreak;
-use crate::nodes::control_flow::continue_::NodeContinue;
-use crate::nodes::control_flow::for_::NodeFor;
+use crate::nodes::control_flow::_for::NodeFor;
+use crate::nodes::control_flow::_return::NodeReturn;
+use crate::nodes::control_flow::_while::NodeWhile;
 use crate::nodes::control_flow::if_else::NodeIfElse;
-use crate::nodes::control_flow::return_::NodeReturn;
-use crate::nodes::control_flow::while_::NodeWhile;
-use crate::nodes::data::NodeData;
-use crate::nodes::entry::NodeEntrypoint;
-use crate::nodes::func_call::NodeFunctionCall;
-use crate::nodes::global::NodeGlobalScope;
-use crate::nodes::literal::NodeLiteral;
-use crate::nodes::operations::binary::NodeBinaryOperation;
-use crate::nodes::operations::ternary::NodeTernaryOperation;
-use crate::nodes::operations::unary::NodeUnaryOperation;
-use crate::nodes::package_call::NodePackageCall;
-use crate::nodes::parameter::NodeParameter;
-use crate::nodes::specials::bad::NodeBad;
-use crate::nodes::specials::eof::NodeEndOfFile;
-use crate::nodes::specials::no_op::NodeNoOperation;
-use crate::nodes::specs::NodeDataSpecifications;
-use crate::nodes::typeof_::NodeTypeof;
-use crate::nodes::var_const_call::NodeVarConstCall;
-use crate::nodes::var_const_decl::NodeVarConstDeclaration;
-use crate::utils::info::analyze_info::AnalyzeInfo;
+use crate::nodes::control_flow::throw::NodeThrow;
+use crate::nodes::control_flow::try_catch::NodeTryCatch;
+use crate::nodes::declarations::data::NodeData;
+use crate::nodes::declarations::entrypoint::NodeEntrypoint;
+use crate::nodes::declarations::func_decl::NodeFunctionDeclaration;
+use crate::nodes::declarations::global::NodeGlobalScope;
+use crate::nodes::declarations::parameter::NodeParameter;
+use crate::nodes::declarations::specs::NodeDataSpecifications;
+use crate::nodes::declarations::var_const_decl::NodeVarConstDeclaration;
+use crate::nodes::literals::dict_literal::NodeDictLiteral;
+use crate::nodes::literals::list_literal::NodeListLiteral;
+use crate::nodes::literals::literal::NodeLiteral;
+use crate::nodes::operations::binary_op::NodeBinaryOperation;
+use crate::nodes::operations::ternary_op::NodeTernaryOperation;
+use crate::nodes::operations::unary_op::NodeUnaryOperation;
+use crate::utils::optimized::OptimizedResultModifier;
 use crate::utils::position::Position;
 
-pub trait NodeTrait {
-    fn show(&self, indent: &mut String, end: char);
-    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) -> AnalyzeInfo;
-    fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, position: &Position);
+#[derive(Debug, Clone)]
+pub struct NodeInfo {
+    pub optimized_result: Option<Box<Node>>,
+    pub optimized_modifier: OptimizedResultModifier,
+    pub associated_type: TypeValue,
+    pub is_void: bool,
+    /// Numeric type the value must be converted to when it is stored (set by
+    /// [`Analyzer::coerce`]); emitted as a `Cast` after the value.
+    pub coerce_to: Option<TypeValue>,
 }
 
-pub enum NodeContent {
-    Bad(NodeBad),
-    BinaryOp(Box<NodeBinaryOperation>),
-    Break(NodeBreak),
-    Compound(NodeCompound),
-    Continue(NodeContinue),
-    Data(NodeData),
-    Entrypoint(NodeEntrypoint),
-    EndOfFile(NodeEndOfFile),
-    For(Box<NodeFor>),
-    FunctionCall(Box<NodeFunctionCall>),
-    GlobalScope(NodeGlobalScope),
-    IfElse(NodeIfElse),
-    Literal(NodeLiteral),
-    NoOp(NodeNoOperation),
-    PackageCall(Box<NodePackageCall>),
-    Parameter(Box<NodeParameter>),
-    Return(NodeReturn),
-    Specs(NodeDataSpecifications),
-    TernaryOp(NodeTernaryOperation),
-    Typeof(Box<NodeTypeof>),
-    UnaryOp(NodeUnaryOperation),
-    VarConstCall(Box<NodeVarConstCall>),
-    VarConstDecl(Box<NodeVarConstDeclaration>),
-    While(NodeWhile),
+impl Default for NodeInfo {
+    fn default() -> Self {
+        Self {
+            optimized_result: None,
+            optimized_modifier: OptimizedResultModifier::NONE,
+            associated_type: TypeValue::new(TypeBytecode::Any, true),
+            is_void: false,
+            coerce_to: None,
+        }
+    }
 }
 
+#[derive(Debug, Clone)]
 pub struct Node {
-    content: NodeContent,
-    position: Position,
+    pub content: NodeContent,
+    pub position: Position,
+    pub info: NodeInfo,
+}
+
+#[derive(Debug, Clone)]
+pub enum NodeContent {
+    EndOfFile,
+    Bad,
+    NoOp,
+
+    Return(NodeReturn),
+    Continue,
+    Break,
+    IfElse(NodeIfElse),
+    While(NodeWhile),
+    For(NodeFor),
+    TryCatch(NodeTryCatch),
+    Throw(NodeThrow),
+
+    UnaryOp(NodeUnaryOperation),
+    BinaryOp(NodeBinaryOperation),
+    TernaryOp(NodeTernaryOperation),
+
+    Entrypoint(NodeEntrypoint),
+    GlobalScope(NodeGlobalScope),
+    VarConstDecl(NodeVarConstDeclaration),
+    Parameter(NodeParameter),
+    Data(NodeData),
+    Specifications(NodeDataSpecifications),
+    FunctionDecl(NodeFunctionDeclaration),
+
+    VarConstCall(NodeVarConstCall),
+    PackageCall(NodePackageCall),
+    FunctionCall(NodeFunctionCall),
+    Typeof(NodeTypeof),
+
+    Compound(NodeCompound),
+    
+    Literal(NodeLiteral),
+    ListLiteral(NodeListLiteral),
+    DictLiteral(NodeDictLiteral),
 }
 
 impl Node {
-    pub fn new(content: NodeContent, position: Position) -> Node {
-        Node { content, position }
-    }
-
-    pub fn content(&self) -> &NodeContent {
-        &self.content
-    }
-
-    pub fn mut_content(&mut self) -> &mut NodeContent {
-        &mut self.content
-    }
-    
-    pub fn position(&self) -> &Position {
-        &self.position
-    }
-}
-
-impl NodeTrait for Node {
-    fn show(&self, indent: &mut String, end: char) {
-        match &self.content {
-            NodeContent::Bad(n) => n.show(indent, end),
-            NodeContent::BinaryOp(n) => n.show(indent, end),
-            NodeContent::Break(n) => n.show(indent, end),
-            NodeContent::Compound(n) => n.show(indent, end),
-            NodeContent::Continue(n) => n.show(indent, end),
-            NodeContent::Data(n) => n.show(indent, end),
-            NodeContent::Entrypoint(n) => n.show(indent, end),
-            NodeContent::EndOfFile(n) => n.show(indent, end),
-            NodeContent::For(n) => n.show(indent, end),
-            NodeContent::FunctionCall(n) => n.show(indent, end),
-            NodeContent::GlobalScope(n) => n.show(indent, end),
-            NodeContent::IfElse(n) => n.show(indent, end),
-            NodeContent::Literal(n) => n.show(indent, end),
-            NodeContent::NoOp(n) => n.show(indent, end),
-            NodeContent::PackageCall(n) => n.show(indent, end),
-            NodeContent::Parameter(n) => n.show(indent, end),
-            NodeContent::Return(n) => n.show(indent, end),
-            NodeContent::Specs(n) => n.show(indent, end),
-            NodeContent::TernaryOp(n) => n.show(indent, end),
-            NodeContent::Typeof(n) => n.show(indent, end),
-            NodeContent::UnaryOp(n) => n.show(indent, end),
-            NodeContent::VarConstCall(n) => n.show(indent, end),
-            NodeContent::VarConstDecl(n) => n.show(indent, end),
-            NodeContent::While(n) => n.show(indent, end),
+    #[inline]
+    pub fn create(content: NodeContent, position: Position) -> Self {
+        Self {
+            content,
+            position,
+            info: NodeInfo::default(),
         }
     }
 
-    fn analyze(&mut self, analyzer: &mut Analyzer, context: &mut CompilerContext, position: Position) -> AnalyzeInfo {
+    #[inline]
+    pub fn boxed(content: NodeContent, position: Position) -> Box<Self> {
+        Box::new(Self::create(content, position))
+    }
+
+    #[inline]
+    pub fn effective(&self) -> &Node {
+        self.info.optimized_result.as_deref().unwrap_or(self)
+    }
+
+    pub fn show(&self, indent: &str, io: &mut dyn Write) -> Result<(), InternalError> {
+        match &self.content {
+            NodeContent::EndOfFile => {
+                writeln!(io, "{indent}NodeEndOfFile").map_err(|_| InternalError::WriteFailed)
+            }
+            NodeContent::Bad => {
+                writeln!(io, "{indent}NodeBad").map_err(|_| InternalError::WriteFailed)
+            }
+            NodeContent::NoOp => {
+                writeln!(io, "{indent}NodeNoOperation").map_err(|_| InternalError::WriteFailed)
+            }
+            NodeContent::Return(node) => node.show(indent, io),
+            NodeContent::Continue => {
+                writeln!(io, "{indent}NodeContinue").map_err(|_| InternalError::WriteFailed)
+            }
+            NodeContent::Break => {
+                writeln!(io, "{indent}NodeBreak").map_err(|_| InternalError::WriteFailed)
+            }
+            NodeContent::IfElse(node) => node.show(indent, io),
+            NodeContent::While(node) => node.show(indent, io),
+            NodeContent::For(node) => node.show(indent, io),
+            NodeContent::TryCatch(node) => node.show(indent, io),
+            NodeContent::Throw(node) => node.show(indent, io),
+            NodeContent::UnaryOp(node) => node.show(indent, io),
+            NodeContent::BinaryOp(node) => node.show(indent, io),
+            NodeContent::TernaryOp(node) => node.show(indent, io),
+            NodeContent::Entrypoint(node) => node.show(indent, io),
+            NodeContent::GlobalScope(node) => node.show(indent, io),
+            NodeContent::VarConstDecl(node) => node.show(indent, io),
+            NodeContent::Parameter(node) => node.show(indent, io),
+            NodeContent::Data(node) => node.show(indent, io),
+            NodeContent::Specifications(node) => node.show(indent, io),
+            NodeContent::FunctionDecl(node) => node.show(indent, io),
+            NodeContent::VarConstCall(node) => node.show(indent, io),
+            NodeContent::PackageCall(node) => node.show(indent, io),
+            NodeContent::FunctionCall(node) => node.show(indent, io),
+            NodeContent::Typeof(node) => node.show(indent, io),
+            NodeContent::Compound(node) => node.show(indent, io),
+            NodeContent::Literal(node) => node.show(indent, io),
+            NodeContent::ListLiteral(node) => node.show(indent, io),
+            NodeContent::DictLiteral(node) => node.show(indent, io),
+        }
+    }
+
+    pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
+        self.emit_value(emitter)?;
+        if let Some(target_type) = &self.info.coerce_to {
+            emitter.write_type_value(target_type)?;
+            emitter.write_op(ApicaBytecode::Cast)?;
+        }
+        Ok(())
+    }
+
+    fn emit_value(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
+        let target = self.effective();
+        match &target.content {
+            NodeContent::EndOfFile => emitter.write_op(ApicaBytecode::Halt),
+            NodeContent::Bad => Ok(()),
+            NodeContent::NoOp => emitter.write_op(ApicaBytecode::NoOperation),
+            NodeContent::Return(node) => node.emit(emitter),
+            NodeContent::Continue => emitter.emit_continue(),
+            NodeContent::Break => emitter.register_break(),
+            NodeContent::IfElse(node) => node.emit(emitter),
+            NodeContent::While(node) => node.emit(emitter),
+            NodeContent::For(node) => node.emit(emitter),
+            NodeContent::TryCatch(node) => node.emit(emitter),
+            NodeContent::Throw(node) => node.emit(emitter),
+            NodeContent::UnaryOp(node) => node.emit(emitter),
+            NodeContent::BinaryOp(node) => node.emit(emitter),
+            NodeContent::TernaryOp(node) => node.emit(emitter),
+            NodeContent::Entrypoint(node) => node.emit(emitter),
+            NodeContent::GlobalScope(node) => node.emit(emitter),
+            NodeContent::VarConstDecl(node) => node.emit(emitter),
+            NodeContent::Parameter(node) => node.emit(emitter),
+            NodeContent::Data(node) => node.emit(emitter),
+            NodeContent::Specifications(node) => node.emit(emitter),
+            NodeContent::FunctionDecl(node) => node.emit(emitter),
+            NodeContent::VarConstCall(node) => node.emit(emitter),
+            NodeContent::PackageCall(node) => node.emit(emitter),
+            NodeContent::FunctionCall(node) => node.emit(emitter),
+            NodeContent::Typeof(node) => node.emit(emitter),
+            NodeContent::Compound(node) => node.emit(emitter),
+            NodeContent::Literal(node) => node.emit(emitter),
+            NodeContent::ListLiteral(node) => node.emit(emitter),
+            NodeContent::DictLiteral(node) => node.emit(emitter),
+        }
+    }
+
+    pub fn analyze(&mut self, analyzer: &mut Analyzer) -> Result<(), InternalError> {
+        let pos = self.position;
         match &mut self.content {
-            NodeContent::Bad(n) => n.analyze(analyzer, context, position),
-            NodeContent::BinaryOp(n) => n.analyze(analyzer, context, position),
-            NodeContent::Break(n) => n.analyze(analyzer, context, position),
-            NodeContent::Compound(n) => n.analyze(analyzer, context, position),
-            NodeContent::Continue(n) => n.analyze(analyzer, context, position),
-            NodeContent::Data(n) => n.analyze(analyzer, context, position),
-            NodeContent::Entrypoint(n) => n.analyze(analyzer, context, position),
-            NodeContent::EndOfFile(n) => n.analyze(analyzer, context, position),
-            NodeContent::For(n) => n.analyze(analyzer, context, position),
-            NodeContent::FunctionCall(n) => n.analyze(analyzer, context, position),
-            NodeContent::GlobalScope(n) => n.analyze(analyzer, context, position),
-            NodeContent::IfElse(n) => n.analyze(analyzer, context, position),
-            NodeContent::Literal(n) => n.analyze(analyzer, context, position),
-            NodeContent::NoOp(n) => n.analyze(analyzer, context, position),
-            NodeContent::PackageCall(n) => n.analyze(analyzer, context, position),
-            NodeContent::Parameter(n) => n.analyze(analyzer, context, position),
-            NodeContent::Return(n) => n.analyze(analyzer, context, position),
-            NodeContent::Specs(n) => n.analyze(analyzer, context, position),
-            NodeContent::TernaryOp(n) => n.analyze(analyzer, context, position),
-            NodeContent::Typeof(n) => n.analyze(analyzer, context, position),
-            NodeContent::UnaryOp(n) => n.analyze(analyzer, context, position),
-            NodeContent::VarConstCall(n) => n.analyze(analyzer, context, position),
-            NodeContent::VarConstDecl(n) => n.analyze(analyzer, context, position),
-            NodeContent::While(n) => n.analyze(analyzer, context, position),
+            NodeContent::EndOfFile
+            | NodeContent::Bad
+            | NodeContent::NoOp
+            | NodeContent::Continue
+            | NodeContent::Break => {
+                self.info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
+            }
+            NodeContent::Return(node) => node.analyze(pos, &mut self.info, analyzer)?,
+            NodeContent::IfElse(node) => node.analyze(pos, &mut self.info, analyzer)?,
+            NodeContent::While(node) => node.analyze(pos, &mut self.info, analyzer)?,
+            NodeContent::For(node) => node.analyze(&mut self.info, analyzer)?,
+            NodeContent::TryCatch(node) => node.analyze(pos, &mut self.info, analyzer)?,
+            NodeContent::Throw(node) => node.analyze(&mut self.info, analyzer)?,
+            NodeContent::UnaryOp(node) => node.analyze(pos, &mut self.info, analyzer)?,
+            NodeContent::BinaryOp(node) => node.analyze(pos, &mut self.info, analyzer)?,
+            NodeContent::TernaryOp(node) => node.analyze(&mut self.info, analyzer)?,
+            NodeContent::Entrypoint(node) => node.analyze(pos, &mut self.info, analyzer)?,
+            NodeContent::GlobalScope(node) => node.analyze(&mut self.info, analyzer)?,
+            NodeContent::VarConstDecl(node) => node.analyze(pos, &mut self.info, analyzer)?,
+            NodeContent::Parameter(node) => node.analyze(&mut self.info, analyzer)?,
+            NodeContent::Data(_) => {
+                self.info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
+            }
+            NodeContent::Specifications(node) => node.analyze(pos, &mut self.info, analyzer)?,
+            NodeContent::FunctionDecl(node) => node.analyze(pos, &mut self.info, analyzer)?,
+            NodeContent::VarConstCall(node) => node.analyze(pos, &mut self.info, analyzer)?,
+            NodeContent::PackageCall(node) => node.analyze(&mut self.info, analyzer)?,
+            NodeContent::FunctionCall(node) => node.analyze(pos, &mut self.info, analyzer)?,
+            NodeContent::Typeof(node) => node.analyze(pos, &mut self.info, analyzer)?,
+            NodeContent::Compound(node) => node.analyze(pos, &mut self.info, analyzer)?,
+            NodeContent::Literal(node) => node.analyze(&mut self.info),
+            NodeContent::ListLiteral(node) => node.analyze(&mut self.info, analyzer)?,
+            NodeContent::DictLiteral(node) => node.analyze(&mut self.info, analyzer)?,
         }
-    }
-
-    fn emit(&self, emitter: &mut Emitter, context: &mut CompilerContext, position: &Position) {
-        match &self.content {
-            NodeContent::Bad(n) => n.emit(emitter, context, position),
-            NodeContent::BinaryOp(n) => n.emit(emitter, context, position),
-            NodeContent::Break(n) => n.emit(emitter, context, position),
-            NodeContent::Compound(n) => n.emit(emitter, context, position),
-            NodeContent::Continue(n) => n.emit(emitter, context, position),
-            NodeContent::Data(n) => n.emit(emitter, context, position),
-            NodeContent::Entrypoint(n) => n.emit(emitter, context, position),
-            NodeContent::EndOfFile(n) => n.emit(emitter, context, position),
-            NodeContent::For(n) => n.emit(emitter, context, position),
-            NodeContent::FunctionCall(n) => n.emit(emitter, context, position),
-            NodeContent::GlobalScope(n) => n.emit(emitter, context, position),
-            NodeContent::IfElse(n) => n.emit(emitter, context, position),
-            NodeContent::Literal(n) => n.emit(emitter, context, position),
-            NodeContent::NoOp(n) => n.emit(emitter, context, position),
-            NodeContent::PackageCall(n) => n.emit(emitter, context, position),
-            NodeContent::Parameter(n) => n.emit(emitter, context, position),
-            NodeContent::Return(n) => n.emit(emitter, context, position),
-            NodeContent::Specs(n) => n.emit(emitter, context, position),
-            NodeContent::TernaryOp(n) => n.emit(emitter, context, position),
-            NodeContent::Typeof(n) => n.emit(emitter, context, position),
-            NodeContent::UnaryOp(n) => n.emit(emitter, context, position),
-            NodeContent::VarConstCall(n) => n.emit(emitter, context, position),
-            NodeContent::VarConstDecl(n) => n.emit(emitter, context, position),
-            NodeContent::While(n) => n.emit(emitter, context, position),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::nodes::node::NodeContent;
-
-    #[test]
-    fn test_node_size() {
-        assert!(size_of::<NodeContent>() <= 32, "Node size should not exceed 32 bytes (currently: {})", size_of::<NodeContent>());
+        Ok(())
     }
 }

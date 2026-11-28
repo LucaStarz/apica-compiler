@@ -1,109 +1,115 @@
-﻿use crate::utils::chars::char_length;
 use crate::utils::position::Position;
+use apica_common::utils::chars::count_utf8_codepoints;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceInformations {
-    pub line_start: usize, pub line_end: usize,
-    pub left_offset: usize, pub right_offset: usize,
+    pub line_start: u32,
+    pub line_end: u32,
+    pub left_offset: u32,
+    pub right_offset: u32,
 }
 
+#[derive(Debug, Clone)]
 pub struct SourceText {
-    source: String,
-    lines: Vec<Position>,
+    pub source: String,
+    pub line_starts: Vec<u32>,
 }
 
 impl SourceText {
-    pub fn new(source: String) -> SourceText {
-        let lines = SourceText::calculate_lines(&source);
-        SourceText { source, lines }
+    pub fn init(source: impl Into<String>) -> Self {
+        let source = source.into();
+        let line_starts = Self::calculate_lines(&source);
+        Self {
+            source,
+            line_starts,
+        }
     }
 
-    pub fn empty() -> SourceText {
-        SourceText { source: String::new(), lines: vec![] }
+    #[inline(always)]
+    pub fn byte_at(&self, index: u32) -> u8 {
+        let idx = index as usize;
+        let bytes = self.source.as_bytes();
+        if idx >= bytes.len() { 0 } else { bytes[idx] }
     }
 
-    pub fn byte_at(&self, index: usize) -> u8 {
-        if index >= self.source.len() {
-            b'\0'
+    pub fn line_position(&self, line_index: u32) -> Option<Position> {
+        let idx = line_index as usize;
+        if idx >= self.line_starts.len() {
+            return None;
+        }
+        let start = self.line_starts[idx];
+        let end = if idx + 1 < self.line_starts.len() {
+            self.line_starts[idx + 1] - 1
         } else {
-            self.source.as_bytes()[index]
-        }
+            self.source.len() as u32
+        };
+        Some(Position::init(start, end))
     }
 
-    pub fn line_length(&self, line_index: usize) -> Option<usize> {
-        if line_index >= self.lines.len() {
-            None
-        } else {
-            Some(self.lines[line_index].utf8_length())
-        }
+    pub fn line_text(&self, line_index: u32) -> Option<&str> {
+        let pos = self.line_position(line_index)?;
+        self.source.get(pos.start as usize..pos.end as usize)
     }
 
-    pub fn line_text(&self, line_index: usize) -> Option<&str> {
-        if line_index >= self.lines.len() {
-            None
-        } else {
-            let line = &self.lines[line_index];
-            Some(&self.source[line.ascii_start()..line.ascii_end()])
-        }
+    pub fn line_length(&self, line_index: u32) -> Option<u32> {
+        let text = self.line_text(line_index)?;
+        Some(count_utf8_codepoints(text) as u32)
     }
 
-    pub fn text_from(&self, position: &Position) -> Option<&str> {
-        if position.ascii_end() > self.source.len() {
-            None
-        } else {
-            Some(&self.source[position.ascii_start()..position.ascii_end()])
+    #[inline]
+    pub fn text_from(&self, position: Position) -> Option<&str> {
+        if position.start > position.end || (position.end as usize) > self.source.len() {
+            return None;
         }
+        self.source.get(position.start as usize..position.end as usize)
     }
 
-    pub fn infos_from(&self, position: &Position) -> Option<SourceInformations> {
-        let mut index: usize = 0;
-        let mut infos = SourceInformations{ line_start: 0, line_end: 0, left_offset: 0, right_offset: 0 };
-
-        for line in self.lines.iter() {
-            if position.utf8_start() >= line.utf8_start() && position.utf8_start() <= line.utf8_end() {
-                infos.line_start = index;
-                infos.left_offset = position.utf8_start() - line.utf8_start();
-            }
-
-            if position.utf8_end() >= line.utf8_start() && position.utf8_end() <= line.utf8_end() {
-                infos.line_end = index;
-                infos.right_offset = line.utf8_end() - position.utf8_end();
-                return Some(infos);
-            }
-
-            index += 1;
-        }
-
-        None
+    pub fn line_at_offset(&self, offset: u32) -> u32 {
+        let idx = self.line_starts.partition_point(|&start| start <= offset);
+        if idx == 0 { 0 } else { (idx - 1) as u32 }
     }
 
-    fn calculate_lines(source: &String) -> Vec<Position> {
-        let mut lines = Vec::new();
-        if source.is_empty() {
-            return lines;
+    pub fn infos_from(&self, position: Position) -> Option<SourceInformations> {
+        if position.start > position.end || (position.end as usize) > self.source.len() {
+            return None;
         }
 
-        let mut old_ascii_pos: usize = 0;
-        let mut old_utf8_pos: usize = 0;
-        let mut actual_ascii_pos: usize = 0;
-        let mut actual_utf8_pos: usize = 0;
-        let mut utf8_length = char_length(source.as_bytes()[0]);
+        let line_start = self.line_at_offset(position.start);
+        let line_end = self.line_at_offset(position.end);
 
-        for c in source.bytes() {
-            if c == b'\n' {
-                lines.push(Position::with_coords(old_ascii_pos, actual_ascii_pos - old_ascii_pos, old_utf8_pos, actual_utf8_pos - old_utf8_pos));
-                old_ascii_pos = actual_ascii_pos + 1;
-                old_utf8_pos = actual_utf8_pos + 1;
-            }
+        let start_line_pos = self.line_position(line_start)?;
+        let end_line_pos = self.line_position(line_end)?;
 
-            actual_ascii_pos += 1;
-            utf8_length -= 1;
-            if utf8_length == 0 {
-                utf8_length = char_length(c);
-                actual_utf8_pos += 1
+        let clamped_start = position.start.min(start_line_pos.end) as usize;
+        let clamped_end = position.end.min(end_line_pos.end) as usize;
+
+        let left_offset =
+            count_utf8_codepoints(self.source.get(start_line_pos.start as usize..clamped_start)?);
+        let col_end =
+            count_utf8_codepoints(self.source.get(end_line_pos.start as usize..clamped_end)?);
+        let end_line_len = count_utf8_codepoints(
+            self.source
+                .get(end_line_pos.start as usize..end_line_pos.end as usize)?,
+        );
+
+        Some(SourceInformations {
+            line_start,
+            line_end,
+            left_offset: left_offset as u32,
+            right_offset: end_line_len.saturating_sub(col_end) as u32,
+        })
+    }
+
+    fn calculate_lines(source: &str) -> Vec<u32> {
+        let bytes = source.as_bytes();
+        let line_count = 1 + bytes.iter().filter(|&&b| b == b'\n').count();
+        let mut lines = Vec::with_capacity(line_count);
+        lines.push(0);
+        for (i, &b) in bytes.iter().enumerate() {
+            if b == b'\n' {
+                lines.push((i + 1) as u32);
             }
         }
-
-        lines.push(Position::with_coords(old_ascii_pos, actual_ascii_pos - old_ascii_pos, old_utf8_pos, actual_utf8_pos - old_utf8_pos));
         lines
     }
 }

@@ -1,0 +1,42 @@
+specs {
+    id: "test_bitwise",
+    title: "Test Bitwise",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func id_int(x: int!): int! {
+    return x
+}
+
+entry init {
+    const a: int! = id_int(0b1100)
+    const b: int! = id_int(0b1010)
+
+    assert_true((a & b) == 0b1000, "bitwise and")
+    assert_true((a | b) == 0b1110, "bitwise or")
+    assert_true((a ^ b) == 0b0110, "bitwise xor")
+    assert_true(~id_int(0) == -1, "bitwise not on int")
+    assert_true((~0b1010 & 0b1111) == 0b0101, "bitwise not on uint literal")
+    assert_true(1 << 4 == 16, "left shift")
+    assert_true(256 >> 4 == 16, "right shift")
+
+    var flags: int! = 0
+    flags |= 0b0001
+    flags |= 0b0100
+    flags &= 0b0101
+    flags ^= 0b0001
+    flags <<= 1
+    flags >>= 2
+    assert_true(flags == 2, "compound bitwise assignments")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

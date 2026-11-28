@@ -1,3 +1,12 @@
-pub mod constants;
+pub mod builtin_functions;
+pub mod builtin_methods;
+pub mod cmd;
 pub mod errors;
-pub mod warnings;
+pub mod keywords;
+
+pub use builtin_functions::{
+    ALL_BUILTIN_NAMES, lookup_builtin_function,
+};
+pub use builtin_functions::ERROR_CONSTRUCTOR_NAME;
+pub use builtin_methods::{ALL_BUILTIN_METHOD_NAMES, lookup_builtin_method};
+pub use keywords::lookup_keyword;

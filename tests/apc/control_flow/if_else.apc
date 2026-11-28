@@ -1,0 +1,91 @@
+specs {
+    id: "test_if_else",
+    title: "Test If / Else-If / Else",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func classify_number(n: int!): string! {
+    if (n < 0) {
+        return "negative"
+    } else if (n == 0) {
+        return "zero"
+    } else if (n < 10) {
+        return "small"
+    } else {
+        return "large"
+    }
+}
+
+entry init {
+    assert_true(classify_number(-5) == "negative", "classify -5")
+    assert_true(classify_number(0) == "zero", "classify 0")
+    assert_true(classify_number(7) == "small", "classify 7")
+    assert_true(classify_number(42) == "large", "classify 42")
+
+    var branch_result: int! = 0
+    const flag: bool! = true
+    if (flag) {
+        const local_a: int! = 10
+        branch_result = local_a + 5
+    } else {
+        const local_b: int! = 99
+        branch_result = local_b
+    }
+    assert_true(branch_result == 15, "if true branch executed")
+
+    var single_line: string! = "init"
+    if (false) single_line = "wrong"
+    else single_line = "ok"
+    assert_true(single_line == "ok", "single-line if/else")
+
+    const zero: int! = 0
+    const non_zero: int! = 3
+    var truthy_checks: int! = 0
+    if (non_zero) truthy_checks++
+    if (!zero) truthy_checks++
+    
+    const empty_str: string! = ""
+    const filled_str: string! = "apica"
+    if (!empty_str && filled_str)
+        truthy_checks++
+
+    const null_val: int = null
+    if (null_val) {
+        APICA::LognError("null should evaluate to false")
+    } else {
+        truthy_checks++
+    }
+
+    const empty_list: list<int!>! = []
+    const non_empty_dict: dict<string!, int!>! = ["k": 1]
+    if (!empty_list && non_empty_dict)
+        truthy_checks++
+
+    assert_true(truthy_checks == 5, "all implicit truthiness checks passed")
+
+    // 5. Conditions imbriquées
+    const x: int! = 10
+    const y: int! = 20
+    var nested: string! = ""
+    if (x > 5) {
+        if (y < 15) {
+            nested = "first"
+        } else {
+            nested = "second"
+        }
+    } else {
+        nested = "third"
+    }
+    assert_true(nested == "second", "nested if/else")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}
