@@ -653,12 +653,15 @@ mod tests {
             false,
         );
         expect_lex(
-            "var const func lambda true false null entry specs global break continue return if else switch case default for foreach while do try catch finally throw as typeof",
+            "var const func lambda enum import export true false null entry specs global break continue return if else switch case default for foreach while do try catch finally throw as typeof",
             &[
                 TokenKind::Var,
                 TokenKind::Const,
                 TokenKind::Func,
                 TokenKind::Lambda,
+                TokenKind::Enum,
+                TokenKind::Import,
+                TokenKind::Export,
                 TokenKind::True,
                 TokenKind::False,
                 TokenKind::Null,

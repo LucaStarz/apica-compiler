@@ -139,6 +139,28 @@ pub struct DiagnosticBag {
 }
 
 impl DiagnosticBag {
+    /// Shows every diagnostic, without the final count.
+    pub fn show_diagnostics(&self, source: &SourceText, io: &mut dyn Write) -> Result<(), InternalError> {
+        for (i, diag) in self.diagnostics.iter().enumerate() {
+            diag.show(source, io)?;
+            if i + 1 < self.diagnostics.len() {
+                writeln!(io).map_err(|_| InternalError::WriteFailed)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Turns the warnings into errors (`--werror`).
+    pub fn promote_warnings(&mut self) {
+        for diag in &mut self.diagnostics {
+            if diag.severity == Severity::Warning {
+                diag.severity = Severity::Error;
+            }
+        }
+        self.error_count += self.warning_count;
+        self.warning_count = 0;
+    }
+
     pub fn init() -> Self {
         Self::default()
     }
@@ -158,23 +180,6 @@ impl DiagnosticBag {
         self.warning_count = 0;
     }
 
-    pub fn show_all(&self, source: &SourceText, io: &mut dyn Write) -> Result<(), InternalError> {
-        for (i, diag) in self.diagnostics.iter().enumerate() {
-            diag.show(source, io)?;
-            if i + 1 < self.diagnostics.len() {
-                writeln!(io).map_err(|_| InternalError::WriteFailed)?;
-            }
-        }
-        if !self.diagnostics.is_empty() {
-            writeln!(
-                io,
-                "\n\x1b[4m{} errors, {} warnings\x1b[0m",
-                self.error_count, self.warning_count
-            )
-                .map_err(|_| InternalError::WriteFailed)?;
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]

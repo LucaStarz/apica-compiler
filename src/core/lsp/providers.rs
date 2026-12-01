@@ -4,7 +4,7 @@ use super::DocumentState;
 use super::json::{escape_json, extract_json_string};
 use super::navigation::document_and_offset;
 use super::position::{byte_offset_to_utf16_pos, position_to_lsp_range_json};
-use crate::core::analyzer::{Analyzer, FunctionSymbol, Symbol};
+use crate::core::analyzer::{Analyzer, EnumSymbol, ExportKind, ExportedItem, FunctionSymbol, KEY_ENUM_NAME, Symbol};
 use crate::nodes::node::NodeContent;
 use crate::utils::constants::{
     ALL_BUILTIN_METHOD_NAMES, ALL_BUILTIN_NAMES, ERROR_CONSTRUCTOR_NAME, lookup_builtin_function,
@@ -17,7 +17,6 @@ use crate::utils::token::TokenKind;
 use apica_common::bytecodes::{EntrypointBytecode, SpecificationBytecode, TypeBytecode};
 use apica_common::constants::errors as err;
 use apica_common::constants::files::BUILTIN_PACKAGE_NAME;
-use apica_common::constants::keys::{ALL_KEY_CONSTANTS, lookup_key_constant};
 use apica_common::values::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -53,6 +52,10 @@ const KEYWORD_SNIPPETS: &[(&str, &str)] = &[
     ("const", "const ${1:name}: ${2:type} = ${0}"),
     ("global", "global "),
     ("func", "func ${1:name}(${2}) {\n\t${0}\n}"),
+    ("lambda", "lambda(${1}) {\n\t${0}\n}"),
+    ("enum", "enum ${1:Name} {\n\t${0}\n}"),
+    ("import", "import (\n\t\"${1:src/file.apc}\" as ${2:Name},\n)"),
+    ("export", "export "),
     ("entry", "entry ${1|init,update,quit|} {\n\t${0}\n}"),
     ("specs", "specs {\n\tid: \"${1}\",\n\ttitle: \"${2}\",\n\tversion: \"${3:1.0.0}\",\n}"),
     ("if", "if (${1}) {\n\t${0}\n}"),
@@ -82,6 +85,8 @@ const CK_PROPERTY: u8 = 10;
 const CK_KEYWORD: u8 = 14;
 const CK_SNIPPET: u8 = 15;
 const CK_CONSTANT: u8 = 21;
+const CK_ENUM: u8 = 13;
+const CK_ENUM_MEMBER: u8 = 20;
 const CK_TYPE: u8 = 25;
 
 fn is_ident_byte(c: u8) -> bool {
@@ -166,6 +171,31 @@ fn user_signature(func: &FunctionSymbol, source: &SourceText) -> Signature {
     }
 }
 
+/// Signature of a call through a variable of type `function<return, param…>`: the
+/// parameters have no names, only types.
+fn function_value_signature(name: &str, signature: &apica_common::values::TypeValue) -> Option<Signature> {
+    let (return_type, params) = signature.contained.split_first()?;
+    let mut label = format!("{name}(");
+    let mut spans = Vec::with_capacity(params.len());
+    for (i, p) in params.iter().enumerate() {
+        if i > 0 {
+            label.push_str(", ");
+        }
+        let start = label.len();
+        label.push_str(&p.to_string());
+        spans.push((start, label.len()));
+    }
+    label.push(')');
+    if return_type.kind != TypeBytecode::Null {
+        label.push_str(&format!(": {return_type}"));
+    }
+    Some(Signature {
+        label,
+        params: spans,
+        last_is_variadic: false,
+    })
+}
+
 const ERROR_CONSTRUCTOR_DOC: &str = "Creates an `error` value to `throw`. \
 `catch (e: Name)` catches it when `Name` equals `name`; `e.details()` returns `details`.";
 
@@ -234,9 +264,10 @@ pub fn compute_hover(documents: &HashMap<String, DocumentState>, payload: &str) 
             let func = doc.function_declared_at(reference.declaration)?;
             let sig = user_signature(func, &doc.source);
             with_doc(format!("func {}", sig.label), doc_comment(&doc.source, func.position))
-        } else {
-            let sym = doc.symbol_declared_at(reference.declaration)?;
+        } else if let Some(sym) = doc.symbol_declared_at(reference.declaration) {
             with_doc(symbol_label(sym), doc_comment(&doc.source, sym.position))
+        } else {
+            enum_hover_at(doc, reference.declaration)?
         };
         (markdown, reference.usage)
     } else {
@@ -252,10 +283,47 @@ pub fn compute_hover(documents: &HashMap<String, DocumentState>, payload: &str) 
     ))
 }
 
+/// `Key`, the name of the builtin enumeration inside the `APICA` package.
+fn key_enum_short_name() -> &'static str {
+    KEY_ENUM_NAME.rsplit("::").next().unwrap_or(KEY_ENUM_NAME)
+}
+
+/// `enum Color { Blue = 0, Red = 35 }`, members listed on one line each.
+fn enum_label(enumeration: &EnumSymbol) -> String {
+    let members: Vec<String> = enumeration
+        .members
+        .iter()
+        .map(|m| format!("    {} = {}", m.name, m.value))
+        .collect();
+    format!("enum {} {{\n{}\n}}", enumeration.name, members.join(",\n"))
+}
+
+/// Hover of a user enumeration or enumeration member declared at `declaration`.
+fn enum_hover_at(doc: &DocumentState, declaration: Position) -> Option<String> {
+    for enumeration in doc.enums.values() {
+        if enumeration.position == Some(declaration) {
+            return Some(with_doc(enum_label(enumeration), doc_comment(&doc.source, declaration)));
+        }
+        if let Some(member) = enumeration.members.iter().find(|m| m.position == Some(declaration)) {
+            return Some(with_doc(
+                format!("{}.{}: enum<{}>! = {}", enumeration.name, member.name, enumeration.name, member.value),
+                doc_comment(&doc.source, declaration),
+            ));
+        }
+    }
+    None
+}
+
 /// Hover documentation for tokens that are not user symbols (builtins, keywords, literals…).
 fn hover_markdown_for_token(doc: &DocumentState, kind: TokenKind, text: &str) -> Option<String> {
-    if let Some(key_id) = lookup_key_constant(text) {
-        return Some(code_block(&format!("const {BUILTIN_PACKAGE_NAME}::{text}: uint! = {key_id}")));
+    if let Some(path) = doc.import_paths.get(text) {
+        return Some(code_block(&format!("import \"{path}\" as {text}")));
+    }
+    if let Some(enumeration) = doc.enums.get(text).or_else(|| {
+        (text == key_enum_short_name()).then(|| doc.enums.get(KEY_ENUM_NAME)).flatten()
+    }) {
+        let doc_text = enumeration.position.and_then(|p| doc_comment(&doc.source, p));
+        return Some(with_doc(enum_label(enumeration), doc_text));
     }
     if let Some(info) = lookup_builtin_function(text) {
         return Some(code_block(&format!("func {}", builtin_signature(text, &info).label)));
@@ -381,8 +449,12 @@ impl Completion {
 enum CompletionContext {
     /// After `APICA::`.
     Package,
+    /// After `Alias::`, where `Alias` imports a file.
+    Import(String),
     /// After `value.`.
     Method,
+    /// After `Name.` where `Name` is an enumeration (`APICA::Key.` included).
+    EnumMember(String),
     /// After `:` in a declaration, `<` of a generic, or `as`.
     Type,
     /// A field name inside `specs { … }`.
@@ -400,10 +472,23 @@ fn trailing_word(text: &str) -> &str {
 
 fn detect_context(doc: &DocumentState, before: &str, offset: u32) -> CompletionContext {
     let head = &before[..before.len() - trailing_word(before).len()];
-    if head.ends_with("::") {
+    if let Some(owner) = head.strip_suffix("::") {
+        let alias = trailing_word(owner);
+        if doc.imported_items.contains_key(alias) {
+            return CompletionContext::Import(alias.to_string());
+        }
         return CompletionContext::Package;
     }
     if head.ends_with('.') && !head.ends_with("..") {
+        let owner_text = &head[..head.len() - 1];
+        let owner = trailing_word(owner_text);
+        let qualified = format!(
+            "{}{owner}",
+            if owner_text[..owner_text.len() - owner.len()].ends_with("APICA::") { "APICA::" } else { "" }
+        );
+        if doc.enums.contains_key(&qualified) {
+            return CompletionContext::EnumMember(qualified);
+        }
         let prev = head[..head.len() - 1].bytes().last();
         if !prev.is_some_and(|c| c.is_ascii_digit()) {
             return CompletionContext::Method;
@@ -419,7 +504,7 @@ fn detect_context(doc: &DocumentState, before: &str, offset: u32) -> CompletionC
     }
     if let Some(rest) = trimmed.strip_suffix('<') {
         let word = trailing_word(rest.trim_end());
-        if word == "typeof" || TypeBytecode::from_name(word).is_some() {
+        if word == "typeof" || word == "enum" || TypeBytecode::from_name(word).is_some() {
             return CompletionContext::Type;
         }
     }
@@ -463,8 +548,32 @@ fn package_items(items: &mut Vec<Completion>) {
             );
         }
     }
-    for &(key, id) in ALL_KEY_CONSTANTS {
-        items.push(Completion::new(key, CK_CONSTANT, format!("uint! = {}", id as u32)));
+    items.push(Completion::new(key_enum_short_name(), CK_ENUM, format!("enum {KEY_ENUM_NAME}")));
+}
+
+fn imported_item_completion(item: &ExportedItem) -> Completion {
+    let kind = match item.kind {
+        ExportKind::Variable => CK_VARIABLE,
+        ExportKind::Constant => CK_CONSTANT,
+        ExportKind::Function => CK_FUNCTION,
+        ExportKind::Enumeration => CK_ENUM,
+        ExportKind::Import => CK_MODULE,
+    };
+    let completion = Completion::new(&item.name, kind, &item.detail);
+    match item.kind {
+        ExportKind::Function => completion.snippet(format!("{}(${{0}})", item.name)),
+        ExportKind::Import => completion.snippet(format!("{}::", item.name)),
+        _ => completion,
+    }
+}
+
+fn enum_member_items(items: &mut Vec<Completion>, enumeration: &EnumSymbol) {
+    for member in &enumeration.members {
+        items.push(Completion::new(
+            &member.name,
+            CK_ENUM_MEMBER,
+            format!("enum<{}>! = {}", enumeration.name, member.value),
+        ));
     }
 }
 
@@ -480,7 +589,11 @@ fn method_items(items: &mut Vec<Completion>) {
     }
 }
 
-fn type_items(items: &mut Vec<Completion>) {
+fn type_items(items: &mut Vec<Completion>, doc: Option<&DocumentState>) {
+    items.push(Completion::new("enum", CK_TYPE, "type").snippet("enum<${1}>"));
+    for name in doc.iter().flat_map(|d| d.enums.keys()) {
+        items.push(Completion::new(name, CK_ENUM, "enum"));
+    }
     for ty in TypeBytecode::SOURCE_NAMEABLE {
         let name = ty.repr();
         let item = Completion::new(name, CK_TYPE, "type");
@@ -555,7 +668,7 @@ fn general_items(items: &mut Vec<Completion>, doc: Option<&DocumentState>, offse
         );
     }
     items.push(Completion::new(BUILTIN_PACKAGE_NAME, CK_MODULE, "package").snippet(format!("{BUILTIN_PACKAGE_NAME}::")));
-    type_items(items);
+    type_items(items, doc);
 
     // Builtins are listed too so they can be found without typing `APICA::` first.
     for &name in ALL_BUILTIN_NAMES {
@@ -598,8 +711,18 @@ pub fn compute_completion(documents: &HashMap<String, DocumentState>, payload: &
                 .unwrap_or("");
             match detect_context(doc, before, offset) {
                 CompletionContext::Package => package_items(&mut items),
+                CompletionContext::Import(alias) => {
+                    for item in doc.imported_items.get(&alias).into_iter().flatten() {
+                        items.push(imported_item_completion(item));
+                    }
+                }
                 CompletionContext::Method => method_items(&mut items),
-                CompletionContext::Type => type_items(&mut items),
+                CompletionContext::EnumMember(name) => {
+                    if let Some(enumeration) = doc.enums.get(&name) {
+                        enum_member_items(&mut items, enumeration);
+                    }
+                }
+                CompletionContext::Type => type_items(&mut items, Some(doc)),
                 CompletionContext::Specification => specification_items(&mut items),
                 CompletionContext::General => general_items(&mut items, Some(doc), Some(offset)),
             }
@@ -690,6 +813,18 @@ pub fn compute_signature_help(
         (
             error_constructor_signature(&doc.source),
             Some(ERROR_CONSTRUCTOR_DOC.to_string()),
+        )
+    } else if let Some(sym) = visible_symbols(doc, Some(offset))
+        .into_iter()
+        .find(|s| s.name == name)
+    {
+        // A variable shadows a function of the same name.
+        if sym.var_type.kind != TypeBytecode::Function {
+            return None;
+        }
+        (
+            function_value_signature(name, &sym.var_type)?,
+            doc_comment(&doc.source, sym.position),
         )
     } else {
         let func = doc.functions.get(name)?;
@@ -794,9 +929,19 @@ pub fn compute_semantic_tokens(
         let classified = if text == BUILTIN_PACKAGE_NAME && next_kind == Some(TokenKind::DoubleColon)
         {
             Some((ST_NAMESPACE, MOD_DEFAULT_LIBRARY))
-        } else if prev_kind == Some(TokenKind::DoubleColon) && lookup_key_constant(text).is_some()
+        } else if doc.import_paths.contains_key(text)
+            && (next_kind == Some(TokenKind::DoubleColon) || prev_kind == Some(TokenKind::As))
         {
-            Some((ST_VARIABLE, MOD_READONLY | MOD_DEFAULT_LIBRARY))
+            Some((ST_NAMESPACE, 0))
+        } else if prev_kind == Some(TokenKind::DoubleColon) && text == key_enum_short_name() {
+            Some((ST_TYPE, MOD_DEFAULT_LIBRARY))
+        } else if prev_kind == Some(TokenKind::Dot)
+            && idx >= 2
+            && doc.source.text_from(doc.tokens[idx - 2].position) == Some(key_enum_short_name())
+        {
+            Some((ST_PROPERTY, MOD_READONLY | MOD_DEFAULT_LIBRARY))
+        } else if doc.enums.get(text).is_some_and(|e| e.position.is_some()) {
+            Some((ST_TYPE, 0))
         } else if prev_kind == Some(TokenKind::DoubleColon) && lookup_builtin_function(text).is_some()
         {
             Some((ST_FUNCTION, MOD_DEFAULT_LIBRARY))

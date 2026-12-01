@@ -28,11 +28,11 @@ entry init {
     assert_true(false || true, "logical or")
     assert_true(!(a > b) || false, "combined logic")
 
-    const max: int! = ? a > b : a : b
+    const max: int! = ?(a > b) : a : b
     assert_true(max == 7, "ternary picks false branch")
-    const label: string! = ? a < b : "less" : "greater"
+    const label: string! = ?(a < b) : "less" : "greater"
     assert_true(label == "less", "ternary picks true branch")
-    const sign: string! = ? a > 0 : (? a > 5 : "big" : "small") : "negative"
+    const sign: string! = ?(a > 0) : (?(a > 5) : "big" : "small") : "negative"
     assert_true(sign == "small", "nested ternary")
 }
 

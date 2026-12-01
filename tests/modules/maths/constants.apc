@@ -1,0 +1,6 @@
+// Imported by `utils.apc` (and re-exported there) and by `imports.apc` directly: it is
+// still loaded and initialized only once.
+
+export const PI: float! = 3.0
+
+export enum Unit { Meter, Foot }

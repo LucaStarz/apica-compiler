@@ -4,9 +4,10 @@ pub mod position;
 pub mod providers;
 pub mod transport;
 
-use crate::core::analyzer::{Analyzer, FunctionSymbol, Symbol, SymbolReference};
+use crate::core::analyzer::{EnumSymbol, ExportedItem, FunctionSymbol, Symbol, SymbolReference};
+use crate::core::program::{Program, ProgramAnalysis};
+use std::path::{Path, PathBuf};
 use crate::core::lexer::Lexer;
-use crate::core::parser::Parser;
 use crate::nodes::compound::NodeCompound;
 use crate::nodes::node::NodeContent;
 use crate::utils::context::Context;
@@ -33,6 +34,8 @@ pub mod symbol_kind {
     pub const FUNCTION: u8 = 12;
     pub const VARIABLE: u8 = 13;
     pub const CONSTANT: u8 = 14;
+    pub const ENUM: u8 = 10;
+    pub const ENUM_MEMBER: u8 = 22;
     pub const EVENT: u8 = 24;
 }
 
@@ -58,6 +61,12 @@ pub struct DocumentState {
     /// Every resolved occurrence of a user symbol, declarations included.
     pub references: Vec<SymbolReference>,
     pub functions: HashMap<String, FunctionSymbol>,
+    /// Enumerations by name, builtin ones (`APICA::Key`) included.
+    pub enums: HashMap<String, EnumSymbol>,
+    /// Items exported by each import of the document, by alias.
+    pub imported_items: HashMap<String, Vec<ExportedItem>>,
+    /// Path of the file of each import, by alias.
+    pub import_paths: HashMap<String, String>,
     pub outline: Vec<OutlineItem>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -123,6 +132,38 @@ impl DocumentState {
 pub struct LspServer {
     pub documents: HashMap<String, DocumentState>,
     pub shutdown_requested: bool,
+    /// Root of the workspace, sent by the client in `initialize`: import paths are
+    /// relative to it.
+    pub project_root: Option<PathBuf>,
+}
+
+/// Local path of a `file://` URI.
+pub fn uri_to_path(uri: &str) -> PathBuf {
+    let raw = uri.strip_prefix("file://").unwrap_or(uri);
+    let bytes = raw.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |offset: usize| bytes.get(i + offset).and_then(|&b| (b as char).to_digit(16));
+        if let (b'%', Some(h), Some(l)) = (bytes[i], hex(1), hex(2)) {
+            decoded.push((h * 16 + l) as u8);
+            i += 3;
+            continue;
+        }
+        decoded.push(bytes[i]);
+        i += 1;
+    }
+    PathBuf::from(String::from_utf8_lossy(&decoded).into_owned())
+}
+
+/// Project root of a file when the client gave none: the nearest directory holding a
+/// `src` directory (where `apic init` creates the workspace), or the file's directory.
+fn guess_project_root(file: &Path) -> PathBuf {
+    let dir = file.parent().unwrap_or(Path::new("."));
+    dir.ancestors()
+        .find(|d| d.join("src").is_dir())
+        .unwrap_or(dir)
+        .to_path_buf()
 }
 
 const SERVER_CAPABILITIES: &str = r#"{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1,"save":{"includeText":true}},"hoverProvider":true,"completionProvider":{"triggerCharacters":[":",".","<"]},"signatureHelpProvider":{"triggerCharacters":["(",","],"retriggerCharacters":[")"]},"definitionProvider":true,"referencesProvider":true,"documentHighlightProvider":true,"documentSymbolProvider":true,"renameProvider":{"prepareProvider":true},"semanticTokensProvider":{"legend":{"tokenTypes":["type","function","variable","parameter","keyword","namespace","property"],"tokenModifiers":["readonly","declaration","defaultLibrary"]},"full":true}}"#;
@@ -161,6 +202,9 @@ impl LspServer {
 
         match method.as_str() {
             "initialize" => {
+                self.project_root = extract_json_string(payload, "rootUri")
+                    .map(|uri| uri_to_path(&uri))
+                    .or_else(|| extract_json_string(payload, "rootPath").map(PathBuf::from));
                 let result = format!(
                     r#"{{"capabilities":{SERVER_CAPABILITIES},"serverInfo":{{"name":"apic-lsp","version":"{}"}}}}"#,
                     env!("CARGO_PKG_VERSION")
@@ -276,26 +320,70 @@ impl LspServer {
         // Clear initial lexer diagnostics because `Parser::init` runs its own lexing pass.
         context.diagnostic_bag.clear();
 
-        let mut root = {
-            let mut parser = Parser::init(&mut context);
-            parser.parse()
-        };
+        let path = uri_to_path(uri);
+        let project_root = self
+            .project_root
+            .clone()
+            .unwrap_or_else(|| guess_project_root(&path));
+        // Imported files open in the editor are read with their unsaved content.
+        let open_files: HashMap<PathBuf, String> = self
+            .documents
+            .iter()
+            .map(|(u, d)| (std::fs::canonicalize(uri_to_path(u)).unwrap_or_else(|_| uri_to_path(u)), d.source.source.clone()))
+            .collect();
+        let read = |p: &Path| open_files.get(p).cloned().or_else(|| std::fs::read_to_string(p).ok());
+        let mut program = Program::load(&path, context.source.source.clone(), &project_root, &read);
+        let analysis = program.analyze().ok();
 
-        let (declarations, references, functions) = {
-            let mut analyzer = Analyzer::init(&mut context);
-            let _ = analyzer.analyze_root(&mut root);
-            (analyzer.declarations, analyzer.references, analyzer.functions)
+        // Problems of an imported file are shown on its import.
+        let failing_imports: Vec<(Position, String)> = {
+            let main = program.main();
+            main.imports
+                .iter()
+                .filter_map(|(alias, (module, _))| {
+                    let module = (*module)?;
+                    program.has_errors_within(module).then(|| {
+                        (
+                            main.import_positions.get(alias).copied().unwrap_or_else(Position::empty),
+                            program.modules[module].display_path.clone(),
+                        )
+                    })
+                })
+                .collect()
         };
+        let main = program.main_mut();
+        for (position, display) in failing_imports {
+            main.context.diagnostic_bag.add_diagnostic(crate::utils::diagnostic::Diagnostic {
+                severity: crate::utils::diagnostic::Severity::Error,
+                message: format!("`{display}` contains errors"),
+                position: Some(position),
+            });
+        }
+        let main = program.modules.pop().expect("a program has a main file");
+        let analysis = analysis.unwrap_or_else(|| ProgramAnalysis {
+            declarations: Vec::new(),
+            references: Vec::new(),
+            functions: HashMap::new(),
+            enums: HashMap::new(),
+            imported_items: HashMap::new(),
+        });
 
-        let outline = build_outline(&root, &context.source, &tokens);
+        let outline = build_outline(&main.root, &main.context.source, &tokens);
         let state = DocumentState {
-            source: context.source,
+            source: main.context.source,
             tokens,
-            declarations,
-            references,
-            functions,
+            declarations: analysis.declarations,
+            references: analysis.references,
+            functions: analysis.functions,
+            enums: analysis.enums,
+            imported_items: analysis.imported_items,
+            import_paths: main
+                .imports
+                .iter()
+                .filter_map(|(alias, (m, _))| Some((alias.clone(), program.modules.get((*m)?)?.display_path.clone())))
+                .collect(),
             outline,
-            diagnostics: context.diagnostic_bag.diagnostics,
+            diagnostics: main.context.diagnostic_bag.diagnostics,
         };
         self.documents.insert(uri.to_string(), state);
     }
@@ -398,6 +486,29 @@ fn build_outline(root: &NodeCompound, source: &SourceText, tokens: &[Token]) -> 
                     range: Position::init(pos.start, end),
                     selection: pos,
                     children: Vec::new(),
+                });
+            }
+            NodeContent::EnumDecl(decl) => {
+                let end = block_end(tokens, pos.start).unwrap_or(pos.end);
+                let children = decl
+                    .members
+                    .iter()
+                    .map(|member| OutlineItem {
+                        name: member.name.clone(),
+                        detail: String::new(),
+                        kind: symbol_kind::ENUM_MEMBER,
+                        range: member.position,
+                        selection: member.position,
+                        children: Vec::new(),
+                    })
+                    .collect();
+                items.push(OutlineItem {
+                    name: decl.name.clone(),
+                    detail: "enum".to_string(),
+                    kind: symbol_kind::ENUM,
+                    range: Position::init(pos.start, end),
+                    selection: pos,
+                    children,
                 });
             }
             NodeContent::Entrypoint(entry) => {
@@ -568,6 +679,69 @@ entry quit {}
     }
 
     #[test]
+    fn lsp_signature_help_for_function_values() {
+        let mut server = LspServer::new();
+        let code = "func square(x: int!): int! { return x * x }\nentry init {\n    const f: function<int!, int!, bool> = lambda(a: int!, b: bool): int! { return a }\n    f(1, \n}\n";
+        server.analyze_document("file:///f.apc", code.to_string());
+        let at = r#"{"textDocument":{"uri":"file:///f.apc"},"position":{"line":3,"character":9}}"#;
+        let sig = compute_signature_help(&server.documents, at).unwrap();
+        assert!(sig.contains("f(int!, bool): int!"), "{sig}");
+        assert!(sig.contains("\"activeParameter\":1"), "{sig}");
+    }
+
+    #[test]
+    fn lsp_enumerations() {
+        let mut server = LspServer::new();
+        let code = "enum Color { Blue, Red = 3 }\nentry init {\n    const c = Color.\n    APICA::Key.\n}\n";
+        server.analyze_document("file:///n.apc", code.to_string());
+        let at = |line: u32, character: u32| {
+            format!(
+                r#"{{"textDocument":{{"uri":"file:///n.apc"}},"position":{{"line":{line},"character":{character}}}}}"#
+            )
+        };
+        let members = server.handle_completion(&at(2, 20));
+        assert!(members.contains(r#""label":"Red""#) && !members.contains(r#""label":"length""#), "{members}");
+        let keys = server.handle_completion(&at(3, 15));
+        assert!(keys.contains(r#""label":"Space""#), "{keys}");
+        let hover = server.handle_hover(&at(0, 6)).unwrap();
+        assert!(hover.contains("Red = 3"), "{hover}");
+        let symbols = compute_document_symbols(&server.documents, &at(0, 0)).unwrap();
+        assert!(symbols.contains(r#""name":"Color""#), "{symbols}");
+    }
+
+    #[test]
+    fn lsp_imports_completion_and_diagnostics() {
+        let root = crate::core::program::tests::temp_project(
+            "lsp",
+            &[
+                ("src/lib.apc", "export func cos(x: float!): float! { return x }\nexport const PI: float! = 3.0\nfunc hidden() {}\n"),
+                ("src/broken.apc", "export const X: int! = \"no\"\n"),
+            ],
+        );
+        let mut server = LspServer::new();
+        server.project_root = Some(root.clone());
+        let uri = format!("file://{}", root.join("src/main.apc").display());
+        let code = "import (\n    \"src/lib.apc\" as MathUtils,\n    \"src/broken.apc\" as Broken,\n)\nentry init {\n    const c = MathUtils::\n}\n";
+        server.analyze_document(&uri, code.to_string());
+        let at = |line: u32, character: u32| {
+            format!(
+                r#"{{"textDocument":{{"uri":"{uri}"}},"position":{{"line":{line},"character":{character}}}}}"#
+            )
+        };
+        let items = server.handle_completion(&at(5, 25));
+        assert!(items.contains(r#""label":"cos""#) && items.contains(r#""label":"PI""#), "{items}");
+        assert!(!items.contains(r#""label":"hidden""#) && !items.contains(r#""label":"LogInfo""#), "{items}");
+
+        let diagnostics: Vec<&str> = server.documents[&uri].diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert!(diagnostics.contains(&"`src/broken.apc` contains errors"), "{diagnostics:?}");
+        assert!(!diagnostics.iter().any(|d| d.contains("lib.apc")), "{diagnostics:?}");
+
+        let hover = server.handle_hover(&at(1, 26)).unwrap();
+        assert!(hover.contains("import \\\"src/lib.apc\\\" as MathUtils"), "{hover}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn lsp_error_constructor_support() {
         let mut server = LspServer::new();
         let code = "entry init {\n    throw error(\"Oops\", \"x\")\n}\n";
@@ -599,7 +773,7 @@ entry quit {}
         };
 
         let pkg = server.handle_completion(&at(1, 11));
-        assert!(pkg.contains(r#""label":"LogInfo""#) && pkg.contains(r#""label":"KEY_SPACE""#));
+        assert!(pkg.contains(r#""label":"LogInfo""#) && pkg.contains(r#""label":"Key""#));
         assert!(!pkg.contains(r#""label":"while""#));
 
         let method = server.handle_completion(&at(3, 6));

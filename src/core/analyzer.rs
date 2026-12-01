@@ -1,5 +1,5 @@
 use crate::utils::context::Context;
-use crate::utils::diagnostic::{Diagnostic, Severity};
+use crate::utils::diagnostic::{Diagnostic, DiagnosticBag, Severity};
 use crate::utils::position::Position;
 use crate::utils::token::TokenKind;
 use apica_common::bytecodes::TypeBytecode;
@@ -9,7 +9,9 @@ use apica_common::utils::InternalError;
 use apica_common::values::{TypeValue, Value};
 use std::collections::{HashMap, HashSet};
 use crate::nodes::compound::NodeCompound;
+use crate::nodes::declarations::enumeration::{NodeEnumChecker, NodeEnumDeclaration};
 use crate::nodes::declarations::func_decl::NodeFunctionDeclaration;
+use crate::utils::type_spec::TypeSpec;
 use crate::nodes::node::{Node, NodeContent};
 use crate::utils::constants::errors::analyzer as anl_errors;
 
@@ -43,6 +45,60 @@ pub struct Scope {
     pub parent: Option<usize>,
 }
 
+/// Name of the builtin enumeration of keyboard keys, `enum<APICA::Key>`.
+pub const KEY_ENUM_NAME: &str = "APICA::Key";
+
+#[derive(Debug, Clone)]
+pub struct EnumMemberSymbol {
+    pub name: String,
+    pub value: u64,
+    /// Position of the member name; `None` for builtin enumerations.
+    pub position: Option<Position>,
+}
+
+/// An enumeration: named `uint` constants, only known at compile time.
+#[derive(Debug, Clone)]
+pub struct EnumSymbol {
+    pub name: String,
+    /// Position of the enumeration name; `None` for builtin enumerations.
+    pub position: Option<Position>,
+    pub members: Vec<EnumMemberSymbol>,
+}
+
+impl EnumSymbol {
+    pub fn member(&self, name: &str) -> Option<&EnumMemberSymbol> {
+        self.members.iter().find(|m| m.name == name)
+    }
+
+    pub fn has_value(&self, value: u64) -> bool {
+        self.members.iter().any(|m| m.value == value)
+    }
+
+    /// `APICA::Key`: one member per key, named after `ApicaKey` (`Space`, `Digit0`…).
+    pub fn builtin_keys() -> Self {
+        Self {
+            name: KEY_ENUM_NAME.to_string(),
+            position: None,
+            members: apica_common::constants::keys::ALL_KEY_CONSTANTS
+                .iter()
+                .map(|&(_, key)| EnumMemberSymbol {
+                    name: format!("{key:?}"),
+                    value: key as u64,
+                    position: None,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// State of the code enclosing a lambda, restored when its body is analyzed.
+#[derive(Debug, Clone)]
+pub struct LambdaContext {
+    scope: usize,
+    return_type: Option<TypeValue>,
+    in_function: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct ResolvedFunctionParam {
     pub name: String,
@@ -62,12 +118,72 @@ pub struct FunctionSymbol {
     pub callees: HashSet<String>,
 }
 
+/// What the analyzer knows about one file of the program.
+#[derive(Debug, Clone, Default)]
+pub struct ModuleInfo {
+    /// Prefix of the top-level names of the file: empty for the main file,
+    /// `src/maths/utils::` for `src/maths/utils.apc`.
+    pub prefix: String,
+    /// Path of the file relative to the project root, as shown in messages.
+    pub display_path: String,
+    /// Imports of the file by alias: the imported module (`None` when the file could
+    /// not be loaded) and whether the import is re-exported (`export "…" as Name`).
+    pub imports: HashMap<String, (Option<usize>, bool)>,
+    pub is_main: bool,
+}
+
+/// One file to analyze: its AST and, when it is not the analyzer's own context, the
+/// diagnostics bag its messages go to.
+pub struct ModuleUnit<'m> {
+    pub root: &'m mut NodeCompound,
+    pub diagnostics: Option<&'m mut DiagnosticBag>,
+    pub info: ModuleInfo,
+}
+
+/// Kind of an item exported by a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportKind {
+    Variable,
+    Constant,
+    Function,
+    Enumeration,
+    Import,
+}
+
+/// An exported item of a file, for the language server.
+#[derive(Debug, Clone)]
+pub struct ExportedItem {
+    pub name: String,
+    pub kind: ExportKind,
+    /// Type, signature or path of the item.
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Default)]
+struct ModuleState {
+    global_scope: usize,
+    /// Scopes created while analyzing the module: `scope_start..scope_end`.
+    scope_start: usize,
+    scope_end: usize,
+    /// Names of the exported variables, constants, functions and enumerations.
+    exports: HashSet<String>,
+}
+
 pub struct Analyzer<'a> {
     pub context: &'a mut Context,
+    /// Files of the program, dependencies first and the main file last.
+    pub modules: Vec<ModuleInfo>,
+    module_states: Vec<ModuleState>,
+    pub current_module: usize,
     pub scopes: Vec<Scope>,
     pub current_scope: usize,
     pub global_scope: usize,
     pub functions: HashMap<String, FunctionSymbol>,
+    /// Enumerations by name, builtin ones (`APICA::Key`) included.
+    pub enums: HashMap<String, EnumSymbol>,
+    /// Enumerations whose values are checked at runtime by a `… as enum<Name>`, in
+    /// order of first use: each one gets a generated checker function.
+    pub enum_checkers: Vec<String>,
     /// Every symbol declared in the program, in declaration order (all scopes).
     pub declarations: Vec<Symbol>,
     /// Every resolved occurrence of a user symbol, declarations included.
@@ -76,6 +192,10 @@ pub struct Analyzer<'a> {
     pub current_return_type: Option<TypeValue>,
     pub current_function_name: Option<String>,
     pub in_function: bool,
+    /// Scope active where each enclosing lambda was written, innermost last. Lambdas do
+    /// not capture: their scope hangs off the globals, and these scopes only serve to
+    /// explain why a local of the enclosing code is not visible.
+    pub lambda_outer_scopes: Vec<usize>,
 
     pub has_init_entry: bool,
     pub has_update_entry: bool,
@@ -91,16 +211,22 @@ impl<'a> Analyzer<'a> {
     pub fn init(context: &'a mut Context) -> Self {
         Self {
             context,
+            modules: Vec::new(),
+            module_states: Vec::new(),
+            current_module: 0,
             scopes: vec![Scope::default()],
             current_scope: 0,
             global_scope: 0,
             functions: HashMap::new(),
+            enums: HashMap::from([(KEY_ENUM_NAME.to_string(), EnumSymbol::builtin_keys())]),
+            enum_checkers: Vec::new(),
             declarations: Vec::new(),
             references: Vec::new(),
             next_func_index: 0,
             current_return_type: None,
             current_function_name: None,
             in_function: false,
+            lambda_outer_scopes: Vec::new(),
             has_init_entry: false,
             has_update_entry: false,
             has_quit_entry: false,
@@ -111,7 +237,102 @@ impl<'a> Analyzer<'a> {
         }
     }
 
+    /// Analyzes a program made of a single file.
+    #[cfg(test)]
     pub fn analyze_root(&mut self, root: &mut NodeCompound) -> Result<(), InternalError> {
+        self.analyze_modules(vec![ModuleUnit {
+            root,
+            diagnostics: None,
+            info: ModuleInfo {
+                is_main: true,
+                ..Default::default()
+            },
+        }])
+    }
+
+    /// Analyzes the files of a program, dependencies first and the main file last.
+    /// Only the declarations and references of the main file are kept (for the
+    /// language server).
+    pub fn analyze_modules(&mut self, mut units: Vec<ModuleUnit>) -> Result<(), InternalError> {
+        self.modules = units.iter().map(|u| u.info.clone()).collect();
+        self.module_states = vec![ModuleState::default(); units.len()];
+        let mut main_marks = (0, 0);
+
+        for (k, unit) in units.iter_mut().enumerate() {
+            let global_scope = if k == 0 {
+                0
+            } else {
+                self.scopes.push(Scope::default());
+                self.scopes.len() - 1
+            };
+            self.module_states[k].global_scope = global_scope;
+            self.module_states[k].scope_start = global_scope;
+            if self.modules[k].is_main {
+                main_marks = (self.declarations.len(), self.references.len());
+            }
+            self.enter_module(k, unit);
+            self.analyze_module_nodes(unit.root)?;
+            self.module_states[k].scope_end = self.scopes.len();
+            self.exit_module(unit);
+        }
+
+        // 1. Propagate transitive function usage starting from root/entrypoint calls.
+        self.propagate_function_usage();
+
+        for (k, unit) in units.iter_mut().enumerate() {
+            self.enter_module(k, unit);
+            // 2. Emit warnings for unused global variables/constants and unused functions.
+            self.report_unused_globals_and_functions();
+            // 3. Synchronize AST declaration nodes so dead code is skipped during emission.
+            self.mark_unused_declarations(unit.root);
+            if self.modules[k].is_main {
+                let root_pos = unit
+                    .root
+                    .nodes
+                    .first()
+                    .map(|n| n.position)
+                    .unwrap_or_else(Position::empty);
+                self.validate_program_structure(root_pos);
+            }
+            self.exit_module(unit);
+        }
+
+        // 4. Checker functions of `as enum<…>` casts, emitted before every function.
+        let checkers: Vec<Node> = self
+            .enum_checkers
+            .iter()
+            .filter_map(|name| self.enums.get(name))
+            .map(|e| {
+                let mut values: Vec<u64> = e.members.iter().map(|m| m.value).collect();
+                values.sort_unstable();
+                values.dedup();
+                Node::create(
+                    NodeContent::EnumChecker(NodeEnumChecker {
+                        enum_name: e.name.clone(),
+                        values,
+                    }),
+                    Position::empty(),
+                )
+            })
+            .collect();
+        if let Some(first) = units.first_mut() {
+            first.root.nodes.splice(0..0, checkers);
+        }
+
+        // Positions of the other files mean nothing in the main one.
+        self.declarations.drain(..main_marks.0);
+        self.references.drain(..main_marks.1);
+        Ok(())
+    }
+
+    fn analyze_module_nodes(&mut self, root: &mut NodeCompound) -> Result<(), InternalError> {
+        // Enumerations first: function signatures can use their types.
+        for node in &mut root.nodes {
+            let pos = node.position;
+            if let NodeContent::EnumDecl(decl) = &mut node.content {
+                self.register_enum(pos, decl)?;
+            }
+        }
         for node in &mut root.nodes {
             let pos = node.position;
             if let NodeContent::FunctionDecl(decl) = &mut node.content {
@@ -119,27 +340,175 @@ impl<'a> Analyzer<'a> {
             }
         }
 
+        let is_main = self.modules[self.current_module].is_main;
         for node in &mut root.nodes {
+            if !is_main
+                && matches!(
+                    node.content,
+                    NodeContent::Specifications(_) | NodeContent::Entrypoint(_)
+                )
+            {
+                self.report_error(
+                    node.position,
+                    "Only the main file can declare `specs` and entrypoints",
+                );
+                continue;
+            }
             node.analyze(self)?;
         }
-
-        let root_pos = root
-            .nodes
-            .first()
-            .map(|n| n.position)
-            .unwrap_or_else(Position::empty);
-        self.validate_program_structure(root_pos);
-
-        // 1. Propagate transitive function usage starting from root/entrypoint calls.
-        self.propagate_function_usage();
-
-        // 2. Emit warnings for unused global variables/constants and unused functions.
-        self.report_unused_globals_and_functions();
-
-        // 3. Synchronize AST declaration nodes so dead code is skipped during emission.
-        self.mark_unused_declarations(root);
-
         Ok(())
+    }
+
+    /// Makes module `k` the current one: its global scope and its diagnostics.
+    fn enter_module(&mut self, k: usize, unit: &mut ModuleUnit) {
+        self.current_module = k;
+        self.global_scope = self.module_states[k].global_scope;
+        self.current_scope = self.global_scope;
+        if let Some(bag) = unit.diagnostics.as_deref_mut() {
+            std::mem::swap(&mut self.context.diagnostic_bag, bag);
+        }
+    }
+
+    fn exit_module(&mut self, unit: &mut ModuleUnit) {
+        if let Some(bag) = unit.diagnostics.as_deref_mut() {
+            std::mem::swap(&mut self.context.diagnostic_bag, bag);
+        }
+    }
+
+    /// Internal name of a top-level name of the current module (`cos` becomes
+    /// `src/maths/utils::cos`). Names already qualified are returned as they are.
+    pub fn qualify(&self, name: &str) -> String {
+        if name.contains("::") {
+            return name.to_string();
+        }
+        let prefix = self
+            .modules
+            .get(self.current_module)
+            .map_or("", |m| m.prefix.as_str());
+        format!("{prefix}{name}")
+    }
+
+    /// Plain name of a qualified internal name, for messages.
+    pub fn plain_name(name: &str) -> &str {
+        name.rsplit("::").next().unwrap_or(name)
+    }
+
+    /// Module whose prefix is `prefix` (`src/maths/utils::`).
+    fn module_by_prefix(&self, prefix: &str) -> Option<usize> {
+        self.modules.iter().position(|m| !m.is_main && m.prefix == prefix)
+    }
+
+    /// Global scope and plain name of a qualified global (`src/maths/utils::PI`).
+    fn qualified_global<'n>(&self, name: &'n str) -> Option<(usize, &'n str)> {
+        let (prefix, plain) = name.rsplit_once("::")?;
+        let module = self.module_by_prefix(&format!("{prefix}::"))?;
+        Some((self.module_states[module].global_scope, plain))
+    }
+
+    /// Records that the current module exports `name`.
+    pub fn export_name(&mut self, name: &str) {
+        if let Some(state) = self.module_states.get_mut(self.current_module) {
+            state.exports.insert(name.to_string());
+        }
+    }
+
+    /// Items exported by `module`, sorted by name.
+    pub fn exported_items(&self, module: usize) -> Vec<ExportedItem> {
+        let info = &self.modules[module];
+        let mut items: Vec<ExportedItem> = self.module_states[module]
+            .exports
+            .iter()
+            .filter_map(|name| {
+                let key = format!("{}{name}", info.prefix);
+                let (kind, detail) = if let Some(func) = self.functions.get(&key) {
+                    (ExportKind::Function, Self::function_symbol_type(func).to_string())
+                } else if self.enums.contains_key(&key) {
+                    (ExportKind::Enumeration, "enum".to_string())
+                } else {
+                    let sym = self.scopes[self.module_states[module].global_scope].symbols.get(name)?;
+                    let kind = if sym.is_const { ExportKind::Constant } else { ExportKind::Variable };
+                    (kind, sym.var_type.to_string())
+                };
+                Some(ExportedItem { name: name.clone(), kind, detail })
+            })
+            .chain(info.imports.iter().filter(|(_, (m, exported))| *exported && m.is_some()).map(
+                |(alias, (target, _))| ExportedItem {
+                    name: alias.clone(),
+                    kind: ExportKind::Import,
+                    detail: target.map(|t| self.modules[t].display_path.clone()).unwrap_or_default(),
+                },
+            ))
+            .collect();
+        items.sort_by(|a, b| a.name.cmp(&b.name));
+        items
+    }
+
+    fn is_exported(&self, module: usize, name: &str) -> bool {
+        self.module_states[module].exports.contains(name)
+            || self.modules[module].imports.get(name).is_some_and(|(_, exported)| *exported)
+    }
+
+    /// Whether `module` declares `name` at top level (exported or not).
+    fn module_declares(&self, module: usize, name: &str) -> bool {
+        let key = format!("{}{name}", self.modules[module].prefix);
+        self.scopes[self.module_states[module].global_scope].symbols.contains_key(name)
+            || self.functions.contains_key(&key)
+            || self.enums.contains_key(&key)
+            || self.modules[module].imports.contains_key(name)
+    }
+
+    /// Module reached through the import aliases `path` (`["MathUtils", "Inner"]`)
+    /// from the current module. `Err(None)` when the error was already reported (a
+    /// file that could not be loaded).
+    pub fn resolve_import_path(&self, path: &[String]) -> Result<usize, Option<String>> {
+        let mut module = self.current_module;
+        for (i, alias) in path.iter().enumerate() {
+            let Some(&(target, exported)) = self.modules[module].imports.get(alias) else {
+                return Err(Some(if i == 0 {
+                    format!("Unknown import `{alias}`")
+                } else {
+                    format!("`{}` has no import `{alias}`", self.modules[module].display_path)
+                }));
+            };
+            if i > 0 && !exported {
+                return Err(Some(format!(
+                    "Import `{alias}` is not exported by `{}`",
+                    self.modules[module].display_path
+                )));
+            }
+            module = target.ok_or(None)?;
+        }
+        Ok(module)
+    }
+
+    /// Internal name of `name` reached through `path` from the current module, after
+    /// checking that it exists and is exported.
+    pub fn resolve_imported_name(&self, path: &[String], name: &str) -> Result<String, Option<String>> {
+        let module = self.resolve_import_path(path)?;
+        let display = &self.modules[module].display_path;
+        if !self.module_declares(module, name) {
+            return Err(Some(format!("`{display}` has no `{name}`")));
+        }
+        if !self.is_exported(module, name) {
+            return Err(Some(format!("`{name}` is not exported by `{display}`")));
+        }
+        Ok(format!("{}{name}", self.modules[module].prefix))
+    }
+
+    /// Internal name of the enumeration written `written` (`Color`, `Utils::Color`,
+    /// `APICA::Key`), if it is visible from the current module.
+    pub fn resolve_enum_name(&self, written: &str) -> Option<String> {
+        if self.enums.get(written).is_some_and(|e| e.position.is_none()) {
+            return Some(written.to_string());
+        }
+        let segments: Vec<String> = written.split("::").map(str::to_string).collect();
+        let (name, path) = segments.split_last()?;
+        let key = if path.is_empty() {
+            self.qualify(name)
+        } else {
+            self.resolve_imported_name(path, name).ok()?
+        };
+        self.enums.contains_key(&key).then_some(key)
     }
 
     fn propagate_function_usage(&mut self) {
@@ -168,11 +537,14 @@ impl<'a> Analyzer<'a> {
         }
     }
 
+    /// Reports the unused top-level declarations of the current module. Exported ones
+    /// are the module's interface and are never reported.
     fn report_unused_globals_and_functions(&mut self) {
+        let exports = self.module_states[self.current_module].exports.clone();
         let mut unused_globals: Vec<(Position, String, bool)> = self.scopes[self.global_scope]
             .symbols
             .values()
-            .filter(|s| !s.used && !s.name.starts_with('_'))
+            .filter(|s| !s.used && !s.name.starts_with('_') && !exports.contains(&s.name))
             .map(|s| (s.position, s.name.clone(), s.is_const))
             .collect();
         unused_globals.sort_by_key(|(pos, _, _)| pos.start);
@@ -197,11 +569,17 @@ impl<'a> Analyzer<'a> {
             );
         }
 
+        let prefix = self.modules[self.current_module].prefix.clone();
         let mut unused_funcs: Vec<(Position, String)> = self
             .functions
             .values()
-            .filter(|f| !f.used && !f.name.starts_with('_'))
-            .map(|f| (f.position, f.name.clone()))
+            .filter(|f| {
+                let Some(plain) = f.name.strip_prefix(prefix.as_str()) else {
+                    return false;
+                };
+                !f.used && !plain.contains("::") && !plain.starts_with('_') && !exports.contains(plain)
+            })
+            .map(|f| (f.position, Self::plain_name(&f.name).to_string()))
             .collect();
         unused_funcs.sort_by_key(|(pos, _)| pos.start);
 
@@ -224,7 +602,7 @@ impl<'a> Analyzer<'a> {
                 }
             }
             NodeContent::FunctionDecl(decl) => {
-                if let Some(fn_sym) = self.functions.get(&decl.name) {
+                if let Some(fn_sym) = self.functions.get(&self.qualify(&decl.name)) {
                     decl.is_used = fn_sym.used;
                 }
                 if decl.is_used {
@@ -260,18 +638,19 @@ impl<'a> Analyzer<'a> {
         }
     }
 
+    /// Symbol `name` declared at `pos` in the current module: positions of different
+    /// files are unrelated, so only the module's own scopes are searched.
     fn find_symbol_by_position(&self, name: &str, pos: Position) -> Option<&Symbol> {
-        for scope in &self.scopes {
+        let state = &self.module_states[self.current_module];
+        let scopes = &self.scopes[state.scope_start..state.scope_end.max(state.scope_start)];
+        for scope in scopes {
             if let Some(sym) = scope.symbols.get(name) {
                 if sym.position == pos {
                     return Some(sym);
                 }
             }
         }
-        self.scopes
-            .iter()
-            .rev()
-            .find_map(|s| s.symbols.get(name))
+        scopes.iter().rev().find_map(|s| s.symbols.get(name))
     }
 
     fn validate_program_structure(&mut self, fallback_pos: Position) {
@@ -300,6 +679,127 @@ impl<'a> Analyzer<'a> {
         }
     }
 
+    fn register_enum(
+        &mut self,
+        pos: Position,
+        decl: &mut NodeEnumDeclaration,
+    ) -> Result<(), InternalError> {
+        if TypeBytecode::from_name(&decl.name).is_some()
+            || decl.name == crate::utils::type_spec::ENUM_TYPE_NAME
+        {
+            self.report_error(
+                pos,
+                format!("`{}` is a builtin type name and cannot be used as an enumeration name", decl.name),
+            );
+            return Ok(());
+        }
+        let key = self.qualify(&decl.name);
+        if self.enums.contains_key(&key) {
+            self.report_error(pos, format!("Enumeration `{}` is already declared", decl.name));
+            return Ok(());
+        }
+        if decl.is_exported {
+            self.export_name(&decl.name);
+        }
+        if decl.members.is_empty() {
+            self.report_error(pos, format!("Enumeration `{}` has no member", decl.name));
+        }
+        self.add_reference(pos, pos, false);
+
+        let mut members: Vec<EnumMemberSymbol> = Vec::with_capacity(decl.members.len());
+        let mut next = Some(0u64);
+        for member in &mut decl.members {
+            if members.iter().any(|m| m.name == member.name) {
+                self.report_error(
+                    member.position,
+                    format!("Member `{}` is already declared in `{}`", member.name, decl.name),
+                );
+                continue;
+            }
+            let value = if let Some(expr) = &mut member.value {
+                expr.analyze(self)?;
+                let constant = match &expr.effective().content {
+                    NodeContent::Literal(lit) => match lit.value {
+                        Value::UnsignedInteger(Some(v)) => Some(v),
+                        Value::Integer(Some(v)) => u64::try_from(v).ok(),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if constant.is_none() {
+                    self.report_error(
+                        expr.position,
+                        format!(
+                            "Value of `{}.{}` must be a constant unsigned integer",
+                            decl.name, member.name
+                        ),
+                    );
+                }
+                constant
+            } else {
+                if next.is_none() {
+                    self.report_error(
+                        member.position,
+                        format!("Value of `{}.{}` overflows a <uint>", decl.name, member.name),
+                    );
+                }
+                next
+            };
+            let value = value.unwrap_or(0);
+            next = value.checked_add(1);
+            self.add_reference(member.position, member.position, false);
+            members.push(EnumMemberSymbol {
+                name: member.name.clone(),
+                value,
+                position: Some(member.position),
+            });
+        }
+
+        self.enums.insert(
+            key.clone(),
+            EnumSymbol {
+                name: key,
+                position: Some(pos),
+                members,
+            },
+        );
+        Ok(())
+    }
+
+    /// Resolves a written type, `enum<Name>` included.
+    pub fn resolve_type(&self, spec: &TypeSpec) -> Option<TypeValue> {
+        spec.resolve(&|name| self.resolve_enum_name(name))
+    }
+
+    /// Enumeration named by `node` when it is the left side of `Name.Member`: a user
+    /// enumeration not shadowed by a variable, or the builtin `APICA::Key`.
+    pub fn enum_access_target(&self, node: &Node) -> Option<String> {
+        match &node.content {
+            NodeContent::VarConstCall(vc) => {
+                if self.lookup_symbol(&vc.name).is_some() {
+                    return None;
+                }
+                let key = self.qualify(&vc.name);
+                self.enums.contains_key(&key).then_some(key)
+            }
+            NodeContent::PackageCall(pkg) => {
+                let (path, inner) = pkg.flatten();
+                let NodeContent::VarConstCall(vc) = &inner.content else {
+                    return None;
+                };
+                self.resolve_enum_name(&format!("{}::{}", path.join("::"), vc.name))
+            }
+            _ => None,
+        }
+    }
+
+    /// Asks for the checker function of `enum_name` (see [`NodeEnumChecker`]).
+    pub fn require_enum_checker(&mut self, enum_name: &str) {
+        if !self.enum_checkers.iter().any(|n| n == enum_name) {
+            self.enum_checkers.push(enum_name.to_string());
+        }
+    }
+
     pub fn register_function_signature(
         &mut self,
         pos: Position,
@@ -312,9 +812,13 @@ impl<'a> Analyzer<'a> {
             );
             return Ok(());
         }
-        if self.functions.contains_key(&decl.name) {
+        let key = self.qualify(&decl.name);
+        if self.functions.contains_key(&key) {
             self.report_error(pos, format!("Function `{}` is already declared", decl.name));
             return Ok(());
+        }
+        if decl.is_exported {
+            self.export_name(&decl.name);
         }
 
         let mut resolved_params = Vec::with_capacity(decl.params.len());
@@ -334,7 +838,7 @@ impl<'a> Analyzer<'a> {
                 has_variadic = true;
             }
 
-            let p_type = p.param_type.resolve().unwrap_or_else(|| {
+            let p_type = self.resolve_type(&p.param_type).unwrap_or_else(|| {
                 self.report_error(
                     pos,
                     format!(
@@ -376,7 +880,7 @@ impl<'a> Analyzer<'a> {
         }
 
         let resolved_ret = decl.return_type.as_ref().map(|rt| {
-            rt.resolve().unwrap_or_else(|| {
+            self.resolve_type(rt).unwrap_or_else(|| {
                 self.report_error(
                     pos,
                     format!(
@@ -394,9 +898,9 @@ impl<'a> Analyzer<'a> {
         self.add_reference(pos, pos, true);
 
         self.functions.insert(
-            decl.name.clone(),
+            key.clone(),
             FunctionSymbol {
-                name: decl.name.clone(),
+                name: key,
                 func_index: idx,
                 params: resolved_params,
                 return_type: resolved_ret,
@@ -406,6 +910,81 @@ impl<'a> Analyzer<'a> {
             },
         );
         Ok(())
+    }
+
+    /// `function<return, param…>!` type. A missing return type is `null`.
+    pub fn function_type(
+        return_type: Option<&TypeValue>,
+        params: impl IntoIterator<Item = TypeValue>,
+    ) -> TypeValue {
+        let mut contained = vec![
+            return_type
+                .cloned()
+                .unwrap_or_else(|| Self::make_simple_type(TypeBytecode::Null, true)),
+        ];
+        contained.extend(params);
+        TypeValue::with_contained(TypeBytecode::Function, false, contained)
+    }
+
+    /// Type of the user function `func` used as a value. A variadic parameter is a
+    /// `list<…>!`, which is what the body receives.
+    pub fn function_symbol_type(func: &FunctionSymbol) -> TypeValue {
+        Self::function_type(
+            func.return_type.as_ref(),
+            func.params.iter().map(|p| {
+                if p.is_variadic {
+                    TypeValue::with_contained(TypeBytecode::List, false, vec![p.param_type.clone()])
+                } else {
+                    p.param_type.clone()
+                }
+            }),
+        )
+    }
+
+    /// Enters the body of a lambda returning `return_type`: a scope that only sees the
+    /// globals. Returns what [`Self::exit_lambda`] needs to restore the enclosing code.
+    pub fn enter_lambda(&mut self, return_type: Option<TypeValue>) -> LambdaContext {
+        let outer = LambdaContext {
+            scope: self.current_scope,
+            return_type: self.current_return_type.take(),
+            in_function: self.in_function,
+        };
+        self.lambda_outer_scopes.push(self.current_scope);
+        let new_idx = self.scopes.len();
+        self.scopes.push(Scope {
+            symbols: HashMap::new(),
+            parent: Some(self.global_scope),
+        });
+        self.current_scope = new_idx;
+        self.current_return_type = return_type;
+        self.in_function = true;
+        outer
+    }
+
+    pub fn exit_lambda(&mut self, outer: LambdaContext) {
+        self.pop_scope();
+        self.lambda_outer_scopes.pop();
+        self.current_scope = outer.scope;
+        self.current_return_type = outer.return_type;
+        self.in_function = outer.in_function;
+    }
+
+    /// Whether `name` is a local of the code enclosing the current lambda, which the
+    /// lambda cannot capture.
+    pub fn is_uncaptured_local(&self, name: &str) -> bool {
+        self.lambda_outer_scopes.iter().any(|&start| {
+            let mut idx = Some(start);
+            while let Some(i) = idx {
+                if i == self.global_scope {
+                    return false;
+                }
+                if self.scopes[i].symbols.contains_key(name) {
+                    return true;
+                }
+                idx = self.scopes[i].parent;
+            }
+            false
+        })
     }
 
     /// Signature of the builtin `error(name: string!, details: string = null): error!`.
@@ -468,22 +1047,29 @@ impl<'a> Analyzer<'a> {
 
     #[inline]
     pub fn lookup_function(&self, name: &str) -> Option<&FunctionSymbol> {
-        self.functions.get(name)
+        self.functions.get(&self.qualify(name))
     }
 
     pub fn mark_function_used(&mut self, name: &str) {
-        if let Some(caller) = &self.current_function_name {
-            if caller != name {
-                if let Some(caller_sym) = self.functions.get_mut(caller) {
-                    caller_sym.callees.insert(name.to_string());
+        let callee = self.qualify(name);
+        if let Some(caller) = self.current_function_name.as_deref().map(|c| self.qualify(c)) {
+            if caller != callee {
+                if let Some(caller_sym) = self.functions.get_mut(&caller) {
+                    caller_sym.callees.insert(callee);
                 }
             }
-        } else if let Some(fn_sym) = self.functions.get_mut(name) {
+        } else if let Some(fn_sym) = self.functions.get_mut(&callee) {
             fn_sym.used = true;
         }
     }
 
     pub fn mark_symbol_mutated(&mut self, name: &str) {
+        if let Some((scope, plain)) = self.qualified_global(name) {
+            if let Some(sym) = self.scopes[scope].symbols.get_mut(plain) {
+                sym.mutated = true;
+            }
+            return;
+        }
         let mut idx = Some(self.current_scope);
         while let Some(i) = idx {
             if let Some(sym) = self.scopes[i].symbols.get_mut(name) {
@@ -569,6 +1155,9 @@ impl<'a> Analyzer<'a> {
     }
 
     pub fn lookup_symbol(&self, name: &str) -> Option<&Symbol> {
+        if let Some((scope, plain)) = self.qualified_global(name) {
+            return self.scopes[scope].symbols.get(plain);
+        }
         let mut idx = Some(self.current_scope);
         while let Some(i) = idx {
             if let Some(sym) = self.scopes[i].symbols.get(name) {
@@ -580,6 +1169,12 @@ impl<'a> Analyzer<'a> {
     }
 
     pub fn mark_symbol_used(&mut self, name: &str) {
+        if let Some((scope, plain)) = self.qualified_global(name) {
+            if let Some(sym) = self.scopes[scope].symbols.get_mut(plain) {
+                sym.used = true;
+            }
+            return;
+        }
         let mut idx = Some(self.current_scope);
         while let Some(i) = idx {
             if let Some(sym) = self.scopes[i].symbols.get_mut(name) {
@@ -691,6 +1286,11 @@ impl<'a> Analyzer<'a> {
                 v.entries.is_none(),
                 vec![v.key_type.clone(), v.value_type.clone()],
             ),
+            Value::Function(v) => {
+                let mut signature = v.r#type.clone();
+                signature.is_nullable = v.address.is_none();
+                signature
+            }
         }
     }
 
@@ -698,7 +1298,8 @@ impl<'a> Analyzer<'a> {
         if target.can_collect(source) {
             return true;
         }
-        if !target.is_nullable && source.is_nullable {
+        // Only a value of the same enumeration (or `as enum<…>`) fits an enumeration.
+        if !target.is_nullable && source.is_nullable || target.enum_name.is_some() {
             return false;
         }
         match target.kind {
@@ -749,7 +1350,14 @@ impl<'a> Analyzer<'a> {
         )
     }
 
+    /// Type of `left op right`. Arithmetic on enumeration values gives plain numbers.
     pub fn infer_binary_type(op: TokenKind, left: TypeValue, right: TypeValue) -> TypeValue {
+        let mut result = Self::infer_binary_kind(op, left, right);
+        result.enum_name = None;
+        result
+    }
+
+    fn infer_binary_kind(op: TokenKind, left: TypeValue, right: TypeValue) -> TypeValue {
         match op {
             TokenKind::EqualsEquals
             | TokenKind::BangEquals

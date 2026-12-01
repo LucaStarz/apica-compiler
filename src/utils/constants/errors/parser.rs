@@ -60,3 +60,18 @@ pub const PAR_UNTERMINATED_INTERPOLATION: &str =
 pub const PAR_UNMATCHED_INTERPOLATION_BRACE: &str =
     "Unmatched '}' in formatted string (use '}}' for a literal brace)";
 pub const PAR_EMPTY_INTERPOLATION: &str = "Empty interpolation in formatted string";
+pub const PAR_LAMBDA_WITHOUT_LEFT_PARENTHESIS: &str = "Expected `(` after `lambda`";
+pub const PAR_LAMBDA_WITHOUT_COMPOUND: &str = "Expected '{' before the body of the lambda";
+pub const PAR_ENUM_OUT_OF_MAIN_SCOPE: &str = "Enumeration declaration must be in global scope";
+pub const PAR_ENUM_WITHOUT_ID: &str = "Expected enumeration name after `enum`";
+pub const PAR_ENUM_WITHOUT_COMPOUND: &str = "Expected '{' after the enumeration name";
+pub const PAR_ENUM_MEMBER_WITHOUT_ID: &str = "Expected enumeration member name";
+pub const PAR_ENUM_UNTERMINATED: &str = "Expected '}' to close the enumeration";
+pub const PAR_EXPORT_OUT_OF_MAIN_SCOPE: &str = "`export` can only be used at top level";
+pub const PAR_EXPORT_WITHOUT_DECLARATION: &str =
+    "`export` must be followed by `var`, `const`, `func` or `enum`";
+pub const PAR_IMPORT_OUT_OF_MAIN_SCOPE: &str = "`import` can only be used at top level";
+pub const PAR_IMPORT_WITHOUT_PATH: &str = "Expected the path of the imported file, as a string";
+pub const PAR_IMPORT_WITHOUT_AS: &str = "Expected `as` after the path of the imported file";
+pub const PAR_IMPORT_WITHOUT_ALIAS: &str = "Expected the name of the import after `as`";
+pub const PAR_UNTERMINATED_IMPORT: &str = "Expected ')' to close the import list";

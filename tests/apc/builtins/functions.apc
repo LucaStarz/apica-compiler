@@ -9,9 +9,9 @@ specs {
     logger: true,
 }
 
-global var frames: uint! = 0
-
 entry init {
+    global var frames: uint! = 0
+
     APICA::LogInfo("info ")
     APICA::LognInfo("info line")
     APICA::LogSuccess("success ")
@@ -50,10 +50,10 @@ entry init {
 entry update {
     frames++
     APICA::LognInfo("dt: ", APICA::GetDeltaTime())
-    if (APICA::IsKeyJustPressed(APICA::KEY_SPACE)) APICA::LognInfo("space pressed")
-    if (APICA::IsKeyPressed(APICA::KEY_A) || APICA::IsKeyReleased(APICA::KEY_LSHIFT))
+    if (APICA::IsKeyJustPressed(APICA::Key.Space)) APICA::LognInfo("space pressed")
+    if (APICA::IsKeyPressed(APICA::Key.A) || APICA::IsKeyReleased(APICA::Key.LeftShift))
         APICA::LognInfo("a / shift")
-    if (APICA::IsKeyJustReleased(APICA::KEY_F1) || frames > 2) APICA::QuitApp()
+    if (APICA::IsKeyJustReleased(APICA::Key.F1) || frames > 2) APICA::QuitApp()
 }
 
 entry quit {

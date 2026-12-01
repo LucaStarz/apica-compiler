@@ -1,0 +1,29 @@
+import (
+    export "tests/modules/maths/constants.apc" as Constants,
+)
+
+export enum Shape { Circle, Square = 4 }
+
+export const TWO: int! = 2
+export var calls: uint! = 0
+export const twice: function<int!, int!>! = lambda(x: int!): int! { return x * TWO }
+
+// Not exported: only visible in this file, and its name does not clash with `helper`
+// in the files importing this one.
+func helper(x: int!): int! {
+    return x * TWO
+}
+
+export func double(x: int!): int! {
+    calls++
+    return helper(x)
+}
+
+export func area(shape: enum<Shape>!, size: float!): float! {
+    if (shape == Shape.Circle) return Constants::PI * size * size
+    return size * size
+}
+
+export func calls_count(): uint! {
+    return calls
+}

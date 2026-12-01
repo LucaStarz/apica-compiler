@@ -18,7 +18,10 @@ use crate::nodes::control_flow::try_catch::NodeTryCatch;
 use crate::nodes::declarations::data::NodeData;
 use crate::nodes::declarations::entrypoint::NodeEntrypoint;
 use crate::nodes::declarations::func_decl::NodeFunctionDeclaration;
+use crate::nodes::declarations::enumeration::{NodeEnumChecker, NodeEnumDeclaration};
 use crate::nodes::declarations::global::NodeGlobalScope;
+use crate::nodes::declarations::import::NodeImport;
+use crate::nodes::declarations::lambda::NodeLambda;
 use crate::nodes::declarations::parameter::NodeParameter;
 use crate::nodes::declarations::specs::NodeDataSpecifications;
 use crate::nodes::declarations::var_const_decl::NodeVarConstDeclaration;
@@ -87,6 +90,10 @@ pub enum NodeContent {
     Data(NodeData),
     Specifications(NodeDataSpecifications),
     FunctionDecl(NodeFunctionDeclaration),
+    Lambda(NodeLambda),
+    EnumDecl(NodeEnumDeclaration),
+    EnumChecker(NodeEnumChecker),
+    Import(NodeImport),
 
     VarConstCall(NodeVarConstCall),
     PackageCall(NodePackageCall),
@@ -153,6 +160,10 @@ impl Node {
             NodeContent::Data(node) => node.show(indent, io),
             NodeContent::Specifications(node) => node.show(indent, io),
             NodeContent::FunctionDecl(node) => node.show(indent, io),
+            NodeContent::Lambda(node) => node.show(indent, io),
+            NodeContent::EnumDecl(node) => node.show(indent, io),
+            NodeContent::EnumChecker(node) => node.show(indent, io),
+            NodeContent::Import(node) => node.show(indent, io),
             NodeContent::VarConstCall(node) => node.show(indent, io),
             NodeContent::PackageCall(node) => node.show(indent, io),
             NodeContent::FunctionCall(node) => node.show(indent, io),
@@ -197,6 +208,9 @@ impl Node {
             NodeContent::Data(node) => node.emit(emitter),
             NodeContent::Specifications(node) => node.emit(emitter),
             NodeContent::FunctionDecl(node) => node.emit(emitter),
+            NodeContent::Lambda(node) => node.emit(emitter),
+            NodeContent::EnumDecl(_) | NodeContent::Import(_) => Ok(()),
+            NodeContent::EnumChecker(node) => node.emit(emitter),
             NodeContent::VarConstCall(node) => node.emit(emitter),
             NodeContent::PackageCall(node) => node.emit(emitter),
             NodeContent::FunctionCall(node) => node.emit(emitter),
@@ -236,6 +250,11 @@ impl Node {
             }
             NodeContent::Specifications(node) => node.analyze(pos, &mut self.info, analyzer)?,
             NodeContent::FunctionDecl(node) => node.analyze(pos, &mut self.info, analyzer)?,
+            NodeContent::Lambda(node) => node.analyze(pos, &mut self.info, analyzer)?,
+            // Registered (and checked) before the rest of the program.
+            NodeContent::EnumDecl(_) | NodeContent::EnumChecker(_) | NodeContent::Import(_) => {
+                self.info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
+            }
             NodeContent::VarConstCall(node) => node.analyze(pos, &mut self.info, analyzer)?,
             NodeContent::PackageCall(node) => node.analyze(&mut self.info, analyzer)?,
             NodeContent::FunctionCall(node) => node.analyze(pos, &mut self.info, analyzer)?,

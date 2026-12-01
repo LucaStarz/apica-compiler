@@ -1,0 +1,377 @@
+//! Programs made of several files: `import ( "src/maths/utils.apc" as MathUtils )`.
+//!
+//! Import paths are relative to the project root (the directory the compiler runs
+//! from). Every file is parsed once, even when several files import it, and the files
+//! are ordered dependencies first, the main file last: that is the order in which they
+//! are analyzed and emitted, so the globals of an imported file are initialized before
+//! the code importing it.
+
+use crate::core::analyzer::{Analyzer, EnumSymbol, ExportedItem, FunctionSymbol, ModuleInfo, ModuleUnit, Symbol, SymbolReference};
+use crate::core::emitter::Emitter;
+use crate::core::parser::Parser;
+use crate::nodes::compound::NodeCompound;
+use crate::nodes::node::NodeContent;
+use crate::utils::context::Context;
+use crate::utils::diagnostic::{Diagnostic, Severity};
+use crate::utils::position::Position;
+use apica_common::constants::files::BUILTIN_PACKAGE_NAME;
+use apica_common::utils::InternalError;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// One file of a program.
+pub struct Module {
+    /// Path relative to the project root, as shown in messages.
+    pub display_path: String,
+    /// Prefix of the internal names of its top-level declarations (empty for the main
+    /// file), see [`Analyzer::qualify`].
+    pub prefix: String,
+    pub context: Context,
+    pub root: NodeCompound,
+    /// Imports by alias: the imported module (`None` when it could not be loaded) and
+    /// whether the import is re-exported.
+    pub imports: HashMap<String, (Option<usize>, bool)>,
+    /// Position of each import alias, to report problems of the imported file there.
+    pub import_positions: HashMap<String, Position>,
+    pub is_main: bool,
+}
+
+impl Module {
+    fn info(&self) -> ModuleInfo {
+        ModuleInfo {
+            prefix: self.prefix.clone(),
+            display_path: self.display_path.clone(),
+            imports: self.imports.clone(),
+            is_main: self.is_main,
+        }
+    }
+}
+
+/// What the analysis of a program tells about its main file.
+pub struct ProgramAnalysis {
+    pub declarations: Vec<Symbol>,
+    pub references: Vec<SymbolReference>,
+    pub functions: HashMap<String, FunctionSymbol>,
+    pub enums: HashMap<String, EnumSymbol>,
+    /// Items exported by each import of the main file, by alias.
+    pub imported_items: HashMap<String, Vec<ExportedItem>>,
+}
+
+/// The files of a program, dependencies first and the main file last.
+pub struct Program {
+    pub modules: Vec<Module>,
+}
+
+impl Program {
+    /// Loads `main_code` (the file `main_path`) and, recursively, the files it imports.
+    /// `read` returns the content of a file (the language server gives the unsaved
+    /// content of open files). Loading problems are reported on the import entries.
+    pub fn load(
+        main_path: &Path,
+        main_code: String,
+        project_root: &Path,
+        read: &dyn Fn(&Path) -> Option<String>,
+    ) -> Self {
+        let root = std::fs::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
+        let mut loader = Loader {
+            root,
+            read,
+            modules: Vec::new(),
+            by_path: HashMap::new(),
+            in_progress: Vec::new(),
+        };
+        let main_canonical = std::fs::canonicalize(main_path).unwrap_or_else(|_| main_path.to_path_buf());
+        let display = loader.display_path(&main_canonical);
+        loader.load(main_canonical, display, main_code, true);
+        Self {
+            modules: loader.modules,
+        }
+    }
+
+    pub fn main(&self) -> &Module {
+        self.modules.last().expect("a program has a main file")
+    }
+
+    pub fn main_mut(&mut self) -> &mut Module {
+        self.modules.last_mut().expect("a program has a main file")
+    }
+
+    /// Analyzes every file; diagnostics go to the context of their file.
+    pub fn analyze(&mut self) -> Result<ProgramAnalysis, InternalError> {
+        let mut scratch = Context::init("");
+        let mut analyzer = Analyzer::init(&mut scratch);
+        let units = self
+            .modules
+            .iter_mut()
+            .map(|m| {
+                let info = m.info();
+                ModuleUnit {
+                    root: &mut m.root,
+                    diagnostics: Some(&mut m.context.diagnostic_bag),
+                    info,
+                }
+            })
+            .collect();
+        analyzer.analyze_modules(units)?;
+
+        let main = self.main();
+        let imported_items = main
+            .imports
+            .iter()
+            .filter_map(|(alias, (module, _))| Some((alias.clone(), analyzer.exported_items((*module)?))))
+            .collect();
+        Ok(ProgramAnalysis {
+            declarations: std::mem::take(&mut analyzer.declarations),
+            references: std::mem::take(&mut analyzer.references),
+            functions: std::mem::take(&mut analyzer.functions),
+            enums: std::mem::take(&mut analyzer.enums),
+            imported_items,
+        })
+    }
+
+    /// Bytecode of the whole program.
+    pub fn emit(&self) -> Result<Vec<u8>, InternalError> {
+        let modules: Vec<(&str, &NodeCompound)> = self
+            .modules
+            .iter()
+            .map(|m| (m.prefix.as_str(), &m.root))
+            .collect();
+        let mut emitter = Emitter::init();
+        emitter.emit_program(&modules)?;
+        Ok(emitter.buffer)
+    }
+
+    pub fn error_count(&self) -> u32 {
+        self.modules.iter().map(|m| m.context.diagnostic_bag.error_count).sum()
+    }
+
+    pub fn warning_count(&self) -> u32 {
+        self.modules.iter().map(|m| m.context.diagnostic_bag.warning_count).sum()
+    }
+
+    /// Whether module `index` or a file it imports (directly or not) has errors.
+    pub fn has_errors_within(&self, index: usize) -> bool {
+        let mut stack = vec![index];
+        let mut seen = vec![false; self.modules.len()];
+        while let Some(i) = stack.pop() {
+            if std::mem::replace(&mut seen[i], true) {
+                continue;
+            }
+            if self.modules[i].context.diagnostic_bag.error_count > 0 {
+                return true;
+            }
+            stack.extend(self.modules[i].imports.values().filter_map(|(m, _)| *m));
+        }
+        false
+    }
+}
+
+struct Loader<'r> {
+    root: PathBuf,
+    read: &'r dyn Fn(&Path) -> Option<String>,
+    modules: Vec<Module>,
+    by_path: HashMap<PathBuf, usize>,
+    /// Files being loaded, outermost first: importing one of them again is a cycle.
+    in_progress: Vec<(PathBuf, String)>,
+}
+
+impl Loader<'_> {
+    /// Path of `canonical` relative to the project root, with `/` separators.
+    fn display_path(&self, canonical: &Path) -> String {
+        canonical
+            .strip_prefix(&self.root)
+            .unwrap_or(canonical)
+            .to_string_lossy()
+            .replace('\\', "/")
+    }
+
+    fn load(&mut self, canonical: PathBuf, display_path: String, code: String, is_main: bool) -> usize {
+        let mut context = Context::init(code);
+        let root = Parser::init(&mut context).parse();
+        self.in_progress.push((canonical.clone(), display_path.clone()));
+
+        let mut imports = HashMap::new();
+        let mut import_positions = HashMap::new();
+        let entries: Vec<_> = root
+            .nodes
+            .iter()
+            .filter_map(|n| match &n.content {
+                NodeContent::Import(import) => Some(import.entries.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+
+        for entry in entries {
+            let mut report = |position: Position, message: String| {
+                context.diagnostic_bag.add_diagnostic(Diagnostic {
+                    severity: Severity::Error,
+                    message,
+                    position: Some(position),
+                });
+            };
+            if entry.alias == BUILTIN_PACKAGE_NAME {
+                report(entry.alias_position, format!("`{BUILTIN_PACKAGE_NAME}` is reserved for the builtins"));
+                continue;
+            }
+            if imports.contains_key(&entry.alias) {
+                report(entry.alias_position, format!("Import `{}` is already declared", entry.alias));
+                continue;
+            }
+            import_positions.insert(entry.alias.clone(), entry.alias_position);
+
+            let module = match std::fs::canonicalize(self.root.join(&entry.path)) {
+                Err(_) => {
+                    report(
+                        entry.path_position,
+                        format!(
+                            "Cannot find `{}` (import paths are relative to the project root `{}`)",
+                            entry.path,
+                            self.root.display()
+                        ),
+                    );
+                    None
+                }
+                Ok(path) => {
+                    if let Some(start) = self.in_progress.iter().position(|(p, _)| *p == path) {
+                        let cycle: Vec<&str> = self.in_progress[start..]
+                            .iter()
+                            .map(|(_, d)| d.as_str())
+                            .chain(std::iter::once(self.in_progress[start].1.as_str()))
+                            .collect();
+                        report(entry.path_position, format!("Import cycle: {}", cycle.join(" -> ")));
+                        None
+                    } else if let Some(&index) = self.by_path.get(&path) {
+                        Some(index)
+                    } else if let Some(code) = (self.read)(&path) {
+                        let display = self.display_path(&path);
+                        Some(self.load(path, display, code, false))
+                    } else {
+                        report(entry.path_position, format!("Cannot read `{}`", entry.path));
+                        None
+                    }
+                }
+            };
+            imports.insert(entry.alias.clone(), (module, entry.is_exported));
+        }
+
+        self.in_progress.pop();
+        let prefix = if is_main {
+            String::new()
+        } else {
+            format!("{}::", display_path.strip_suffix(".apc").unwrap_or(&display_path))
+        };
+        self.modules.push(Module {
+            display_path,
+            prefix,
+            context,
+            root,
+            imports,
+            import_positions,
+            is_main,
+        });
+        let index = self.modules.len() - 1;
+        self.by_path.insert(canonical, index);
+        index
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// Writes `files` (path relative to the project, content) into a new temporary
+    /// project directory and returns it.
+    pub(crate) fn temp_project(name: &str, files: &[(&str, &str)]) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("apic-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (path, content) in files {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, content).unwrap();
+        }
+        root
+    }
+
+    fn load(root: &Path) -> Program {
+        let main = root.join("src/main.apc");
+        let code = std::fs::read_to_string(&main).unwrap();
+        let mut program = Program::load(&main, code, root, &|p| std::fs::read_to_string(p).ok());
+        program.analyze().unwrap();
+        program
+    }
+
+    fn errors(program: &Program) -> Vec<String> {
+        program
+            .modules
+            .iter()
+            .flat_map(|m| m.context.diagnostic_bag.diagnostics.iter())
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.message.clone())
+            .collect()
+    }
+
+    const MAIN_HEAD: &str = "specs { id: \"a\", title: \"a\", version: \"1\" }\nentry update {}\nentry quit {}\n";
+
+    #[test]
+    fn imports_are_loaded_once_dependencies_first() {
+        let root = temp_project(
+            "once",
+            &[
+                ("src/main.apc", &format!("{MAIN_HEAD}import (\n    \"src/a.apc\" as A,\n    \"src/b.apc\" as B,\n)\nentry init {{ APICA::LognInfo(A::f() + B::X) }}\n")),
+                ("src/a.apc", "import \"src/b.apc\" as B\nexport func f(): int! { return B::X }\n"),
+                ("src/b.apc", "export const X: int! = 1\n"),
+            ],
+        );
+        let program = load(&root);
+        assert!(errors(&program).is_empty(), "{:?}", errors(&program));
+        let order: Vec<&str> = program.modules.iter().map(|m| m.display_path.as_str()).collect();
+        assert_eq!(order, ["src/b.apc", "src/a.apc", "src/main.apc"]);
+        assert_eq!(program.modules[0].prefix, "src/b::");
+        assert!(program.main().prefix.is_empty());
+        assert!(program.emit().unwrap().len() > 8);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn only_exported_items_are_visible() {
+        let root = temp_project(
+            "exports",
+            &[
+                ("src/main.apc", &format!("{MAIN_HEAD}import \"src/lib.apc\" as Lib\nentry init {{\n    APICA::LognInfo(Lib::shown(), Lib::hidden(), Lib::Inner::Y, Lib::Open::Y, Lib::Color.Red)\n    const c: enum<Lib::Color> = null\n    APICA::LognInfo(c)\n}}\n")),
+                ("src/lib.apc", "import (\n    \"src/inner.apc\" as Inner,\n    export \"src/inner.apc\" as Open,\n)\nexport enum Color { Red }\nexport func shown(): int! { return hidden() }\nfunc hidden(): int! { return 1 }\n"),
+                ("src/inner.apc", "export const Y: int! = 2\n"),
+            ],
+        );
+        let errors = errors(&load(&root));
+        assert_eq!(
+            errors,
+            [
+                "`hidden` is not exported by `src/lib.apc`",
+                "Import `Inner` is not exported by `src/lib.apc`",
+            ],
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn loading_problems_are_reported_on_the_imports() {
+        let root = temp_project(
+            "problems",
+            &[
+                ("src/main.apc", &format!("{MAIN_HEAD}import (\n    \"src/a.apc\" as A,\n    \"src/none.apc\" as N,\n    \"src/a.apc\" as A,\n)\nentry init {{ APICA::LognInfo(N::x) }}\n")),
+                ("src/a.apc", "import \"src/b.apc\" as B\nspecs { id: \"b\", title: \"b\", version: \"1\" }\n"),
+                ("src/b.apc", "import \"src/a.apc\" as A\n"),
+            ],
+        );
+        let errors = errors(&load(&root));
+        let has = |text: &str| errors.iter().any(|e| e.contains(text));
+        assert!(has("Import cycle: src/a.apc -> src/b.apc -> src/a.apc"), "{errors:?}");
+        assert!(has("Cannot find `src/none.apc`"), "{errors:?}");
+        assert!(has("Import `A` is already declared"), "{errors:?}");
+        assert!(has("Only the main file can declare `specs` and entrypoints"), "{errors:?}");
+        // `N::x` is not reported again: its file could not be loaded.
+        assert_eq!(errors.len(), 4, "{errors:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}

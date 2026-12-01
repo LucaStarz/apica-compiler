@@ -21,6 +21,14 @@ pub struct VariableEntry {
     pub is_global: bool,
 }
 
+/// State of the code enclosing a lambda body, see [`Emitter::enter_function_body`].
+pub struct FunctionBodyContext {
+    scopes: Vec<HashMap<String, VariableEntry>>,
+    next_local_slot: u16,
+    is_global_scope: bool,
+    loop_stack: Vec<LoopContext>,
+}
+
 pub struct Emitter {
     pub buffer: Vec<u8>,
     /// Lexical scopes, innermost last. `scopes[0]` holds the globals.
@@ -28,6 +36,11 @@ pub struct Emitter {
     /// Emitted index of each used function, by analyzer `func_index`. Unused functions
     /// are not emitted and the VM numbers functions in emission order.
     function_slots: HashMap<u16, u16>,
+    /// Emitted index of the checker function of each enumeration used in `as enum<…>`.
+    enum_checker_slots: HashMap<String, u16>,
+    /// Prefix of the top-level names of the module being emitted (see
+    /// `Analyzer::qualify`): globals are keyed by their internal name in `scopes[0]`.
+    module_prefix: String,
     pub next_local_slot: u16,
     pub next_global_slot: u16,
     pub is_global_scope: bool,
@@ -47,6 +60,8 @@ impl Emitter {
             buffer: Vec::with_capacity(4096),
             scopes: vec![HashMap::new()],
             function_slots: HashMap::new(),
+            enum_checker_slots: HashMap::new(),
+            module_prefix: String::new(),
             next_local_slot: 0,
             next_global_slot: 0,
             is_global_scope: true,
@@ -60,24 +75,91 @@ impl Emitter {
         self.buffer.len() as u64
     }
 
+    #[cfg(test)]
     pub fn emit_root(&mut self, root: &NodeCompound) -> Result<(), InternalError> {
+        self.emit_program(&[("", root)])
+    }
+
+    /// Emits the modules of a program, given as `(name prefix, root)`, dependencies first
+    /// and the main file last: the globals of an imported file are initialized before
+    /// the code that imports it.
+    pub fn emit_program(&mut self, modules: &[(&str, &NodeCompound)]) -> Result<(), InternalError> {
+        // The VM numbers functions in emission order, across every module.
         let mut next_slot = 0u16;
-        for node in &root.nodes {
-            if let NodeContent::FunctionDecl(decl) = &node.content {
-                if decl.is_used {
-                    self.function_slots.insert(decl.func_index, next_slot);
-                    next_slot += 1;
+        for (_, root) in modules {
+            for node in &root.nodes {
+                match &node.content {
+                    NodeContent::FunctionDecl(decl) if decl.is_used => {
+                        self.function_slots.insert(decl.func_index, next_slot);
+                        next_slot += 1;
+                    }
+                    NodeContent::EnumChecker(checker) => {
+                        self.enum_checker_slots.insert(checker.enum_name.clone(), next_slot);
+                        next_slot += 1;
+                    }
+                    _ => {}
                 }
             }
         }
+
         self.write_u64(BYTECODE_VERSION)?;
-        root.emit(self)
+        for (i, (prefix, root)) in modules.iter().enumerate() {
+            let is_last = i + 1 == modules.len();
+            self.module_prefix = prefix.to_string();
+            for node in &root.nodes {
+                // Only the end of the last module stops the program.
+                if !is_last && matches!(node.content, NodeContent::EndOfFile) {
+                    continue;
+                }
+                node.emit(self)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Key of the global `name` in `scopes[0]`: its internal name (`src/x::name`).
+    fn global_key(&self, name: &str) -> String {
+        if name.contains("::") {
+            name.to_string()
+        } else {
+            format!("{}{name}", self.module_prefix)
+        }
     }
 
     /// Index under which the VM knows the function the analyzer numbered `func_index`.
     #[inline]
     pub fn function_slot(&self, func_index: u16) -> u16 {
         self.function_slots.get(&func_index).copied().unwrap_or(func_index)
+    }
+
+    /// Starts emitting the body of a lambda: a new frame whose only visible names are
+    /// the globals (lambdas do not capture). Returns the enclosing state for
+    /// [`Self::exit_function_body`].
+    pub fn enter_function_body(&mut self) -> FunctionBodyContext {
+        let outer = FunctionBodyContext {
+            scopes: self.scopes.split_off(1),
+            next_local_slot: self.next_local_slot,
+            is_global_scope: self.is_global_scope,
+            loop_stack: std::mem::take(&mut self.loop_stack),
+        };
+        self.next_local_slot = 0;
+        self.is_global_scope = false;
+        self.enter_scope();
+        outer
+    }
+
+    pub fn exit_function_body(&mut self, outer: FunctionBodyContext) {
+        self.scopes.truncate(1);
+        self.scopes.extend(outer.scopes);
+        self.next_local_slot = outer.next_local_slot;
+        self.is_global_scope = outer.is_global_scope;
+        self.loop_stack = outer.loop_stack;
+    }
+
+    /// Index under which the VM knows the checker function of `enum_name`.
+    #[inline]
+    pub fn enum_checker_slot(&self, enum_name: &str) -> u16 {
+        self.enum_checker_slots.get(enum_name).copied().unwrap_or_default()
     }
 
     /// Opens a lexical scope: names declared until [`Self::exit_scope`] shadow outer ones.
@@ -274,7 +356,14 @@ impl Emitter {
     }
 
     pub fn declare_variable(&mut self, name: &str) -> VariableEntry {
-        if let Some(&existing) = self.scopes.last().and_then(|s| s.get(name)) {
+        // A global (also one declared with `global` inside a block) lives in
+        // `scopes[0]`, so that every function and entrypoint finds it.
+        let (key, scope_index) = if self.is_global_scope {
+            (self.global_key(name), 0)
+        } else {
+            (name.to_string(), self.scopes.len() - 1)
+        };
+        if let Some(&existing) = self.scopes[scope_index].get(&key) {
             return existing;
         }
         let entry = if self.is_global_scope {
@@ -292,19 +381,18 @@ impl Emitter {
                 is_global: false,
             }
         };
-        if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name.to_string(), entry);
-        }
+        self.scopes[scope_index].insert(key, entry);
         entry
     }
 
-    /// Resolves `name` from the innermost scope outwards.
-    #[inline]
+    /// Resolves `name` from the innermost scope outwards; the globals of the current
+    /// module are found by their internal name.
     pub fn get_variable(&self, name: &str) -> VariableEntry {
-        self.scopes
+        self.scopes[1..]
             .iter()
             .rev()
             .find_map(|scope| scope.get(name).copied())
+            .or_else(|| self.scopes[0].get(&self.global_key(name)).copied())
             .unwrap_or_default()
     }
 

@@ -59,11 +59,8 @@ impl NodeListLiteral {
             self.element_type = common;
         }
 
-        info.associated_type = TypeValue {
-            kind: TypeBytecode::List,
-            is_nullable: false,
-            contained: vec![self.element_type.clone()],
-        };
+        info.associated_type =
+            TypeValue::with_contained(TypeBytecode::List, false, vec![self.element_type.clone()]);
         Ok(())
     }
 

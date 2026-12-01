@@ -21,7 +21,7 @@ entry init {
     assert_true($"{n}" == "9", "interpolation only")
     assert_true($"{n + 1} / {square(2)}" == "10 / 4", "expressions and calls")
     assert_true($"{name.length()} letters" == "5 letters", "method call")
-    assert_true($"{? n > 5 : "big" : "small"}" == "big", "ternary inside interpolation")
+    assert_true($"{?(n > 5) : "big" : "small"}" == "big", "ternary inside interpolation")
     assert_true($"{"quoted"}" == "quoted", "string literal inside interpolation")
     assert_true($"<{$"[{name}]"}>" == "<[Apica]>", "nested formatted string")
     assert_true($"{{literal}}" == "{literal}", "escaped braces")

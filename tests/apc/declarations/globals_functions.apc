@@ -9,8 +9,8 @@ func assert_true(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
-global var counter: int! = 0
-global const STEP: int! = 3
+var counter: int! = 0
+const STEP: int! = 3
 
 func bump() {
     counter += STEP

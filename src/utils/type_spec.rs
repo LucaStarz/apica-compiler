@@ -3,6 +3,11 @@ use apica_common::utils::InternalError;
 use apica_common::values::TypeValue;
 use std::io::Write;
 
+/// Written as the return type of `function<…>` for a function that returns nothing.
+pub const NULL_TYPE_NAME: &str = "null";
+/// `enum<Name>`: a value of the enumeration `Name`, a `uint` at runtime.
+pub const ENUM_TYPE_NAME: &str = "enum";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeSpec {
     pub name: String,
@@ -11,7 +16,31 @@ pub struct TypeSpec {
 }
 
 impl TypeSpec {
-    pub fn resolve(&self) -> Option<TypeValue> {
+    /// Resolves the type; `enum_key` gives the internal name of the enumeration a
+    /// written name designates, if any.
+    pub fn resolve(&self, enum_key: &dyn Fn(&str) -> Option<String>) -> Option<TypeValue> {
+        self.resolve_inner(false, enum_key)
+    }
+
+    /// `null` names the return type of a function that returns nothing, so it is only
+    /// accepted as the first type of `function<…>` (`allow_null`).
+    fn resolve_inner(&self, allow_null: bool, enum_key: &dyn Fn(&str) -> Option<String>) -> Option<TypeValue> {
+        if self.name == NULL_TYPE_NAME {
+            if !allow_null || !self.contained.is_empty() {
+                return None;
+            }
+            return Some(TypeValue::new(TypeBytecode::Null, true));
+        }
+        if self.name == ENUM_TYPE_NAME {
+            let [inner] = self.contained.as_slice() else {
+                return None;
+            };
+            if !inner.contained.is_empty() {
+                return None;
+            }
+            return Some(TypeValue::enumeration(enum_key(&inner.name)?, self.is_nullable));
+        }
+
         let kind = TypeBytecode::from_name(&self.name)?;
         match kind {
             TypeBytecode::List | TypeBytecode::Reference => {
@@ -24,6 +53,11 @@ impl TypeSpec {
                     return None;
                 }
             }
+            TypeBytecode::Function => {
+                if self.contained.is_empty() {
+                    return None;
+                }
+            }
             _ => {
                 if !self.contained.is_empty() {
                     return None;
@@ -32,15 +66,13 @@ impl TypeSpec {
         }
 
         let mut children = Vec::with_capacity(self.contained.len());
-        for child_spec in &self.contained {
-            children.push(child_spec.resolve()?);
+        for (i, child_spec) in self.contained.iter().enumerate() {
+            children.push(
+                child_spec.resolve_inner(kind == TypeBytecode::Function && i == 0, enum_key)?,
+            );
         }
 
-        Some(TypeValue {
-            kind,
-            is_nullable: self.is_nullable,
-            contained: children,
-        })
+        Some(TypeValue::with_contained(kind, self.is_nullable, children))
     }
 
     /// Representation in messages, like [`apica_common::operations::repr_type`]:
@@ -63,7 +95,7 @@ impl TypeSpec {
             }
             write!(io, ">").map_err(|_| InternalError::WriteFailed)?;
         }
-        if !self.is_nullable {
+        if !self.is_nullable && self.name != NULL_TYPE_NAME {
             write!(io, "!").map_err(|_| InternalError::WriteFailed)?;
         }
         Ok(())

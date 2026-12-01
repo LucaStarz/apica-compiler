@@ -15,6 +15,8 @@ pub struct NodeVarConstDeclaration {
     pub value_type: Option<TypeSpec>,
     pub expression: Option<Box<Node>>,
     pub is_used: bool,
+    /// `export var` / `export const`: visible from the files importing this one.
+    pub is_exported: bool,
 }
 
 impl NodeVarConstDeclaration {
@@ -67,7 +69,7 @@ impl NodeVarConstDeclaration {
         analyzer: &mut Analyzer,
     ) -> Result<(), InternalError> {
         let declared_type = if let Some(vt) = &self.value_type {
-            match vt.resolve() {
+            match analyzer.resolve_type(vt) {
                 Some(t) => Some(t),
                 None => {
                     analyzer.report_error(pos, format!("Invalid or unknown type {}", vt.repr()));
@@ -137,6 +139,9 @@ impl NodeVarConstDeclaration {
             }
         }
 
+        if self.is_exported && analyzer.current_scope == analyzer.global_scope {
+            analyzer.export_name(&self.name);
+        }
         analyzer.declare_symbol(
             pos,
             crate::core::analyzer::Symbol {

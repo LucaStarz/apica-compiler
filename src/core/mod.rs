@@ -3,4 +3,5 @@ pub mod commands;
 pub mod emitter;
 pub mod lexer;
 pub mod parser;
+pub mod program;
 pub mod lsp;

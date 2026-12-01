@@ -16,6 +16,65 @@ pub struct NodePackageCall {
 }
 
 impl NodePackageCall {
+    /// Splits `A::B::name` into the aliases `["A", "B"]` and the node of `name`.
+    pub fn flatten(&self) -> (Vec<String>, &Node) {
+        let mut path = vec![self.package_name.clone()];
+        let mut next = &*self.next;
+        while let NodeContent::PackageCall(inner) = &next.content {
+            path.push(inner.package_name.clone());
+            next = &inner.next;
+        }
+        (path, next)
+    }
+
+    /// `Alias::name`: `name` exported by an imported file. The node is replaced by the
+    /// same call or variable under its internal name (`src/maths/utils::cos`).
+    fn analyze_imported(
+        &mut self,
+        info: &mut NodeInfo,
+        analyzer: &mut Analyzer,
+    ) -> Result<(), InternalError> {
+        info.associated_type = Analyzer::make_simple_type(TypeBytecode::Any, true);
+        let (path, inner) = self.flatten();
+        let mut resolved = inner.clone();
+        let name = match &mut resolved.content {
+            NodeContent::FunctionCall(call) if call.callee.is_none() => &mut call.name,
+            NodeContent::VarConstCall(var) => &mut var.name,
+            _ => {
+                analyzer.report_error(resolved.position, "Expected a name after `::`");
+                return Ok(());
+            }
+        };
+        match analyzer.resolve_imported_name(&path, name) {
+            Ok(key) => *name = key,
+            Err(message) => {
+                if let Some(message) = message {
+                    analyzer.report_error(resolved.position, message);
+                }
+                for param in self.parameters_mut() {
+                    param.analyze(analyzer)?;
+                }
+                return Ok(());
+            }
+        }
+
+        resolved.analyze(analyzer)?;
+        info.associated_type = resolved.effective().info.associated_type.clone();
+        info.is_void = resolved.effective().info.is_void;
+        info.optimized_result = Some(Box::new(resolved));
+        Ok(())
+    }
+
+    /// Arguments of the innermost call, analyzed even when the name cannot be resolved
+    /// so that their own errors are still reported.
+    fn parameters_mut(&mut self) -> &mut [Node] {
+        match &mut self.next.content {
+            NodeContent::PackageCall(inner) => inner.parameters_mut(),
+            NodeContent::FunctionCall(call) => &mut call.parameters,
+            _ => &mut [],
+        }
+    }
+
     pub fn show(&self, indent: &str, io: &mut dyn Write) -> Result<(), InternalError> {
         writeln!(io, "{indent}NodePackageCall<package: {}>", self.package_name)
             .map_err(|_| InternalError::WriteFailed)?;
@@ -98,10 +157,7 @@ impl NodePackageCall {
                         }
 
                         let expected_param = &b_info.params[target_idx];
-                        let expected_type = Analyzer::make_simple_type(
-                            expected_param.param_type,
-                            expected_param.is_nullable,
-                        );
+                        let expected_type = expected_param.type_value();
                         let actual_type = &param.expression.effective().info.associated_type;
 
                         if !Analyzer::is_type_compatible(&expected_type, actual_type) {
@@ -132,34 +188,19 @@ impl NodePackageCall {
             }
 
             if let NodeContent::VarConstCall(vc) = &self.next.content {
-                if let Some(key_val) = apica_common::constants::keys::lookup_key_constant(&vc.name) {
-                    let uint_ty = Analyzer::make_simple_type(TypeBytecode::UnsignedInt, false);
-                    let mut lit = Node::create(
-                        NodeContent::Literal(crate::nodes::literals::literal::NodeLiteral {
-                            value: apica_common::values::Value::UnsignedInteger(Some(key_val)),
-                        }),
-                        next_pos,
-                    );
-                    lit.info.associated_type = uint_ty.clone();
-                    lit.info.optimized_modifier =
-                        crate::utils::optimized::OptimizedResultModifier::LITERAL;
-                    info.associated_type = uint_ty;
-                    info.optimized_result = Some(Box::new(lit));
-                    return Ok(());
+                let full_name = format!("{BUILTIN_PACKAGE_NAME}::{}", vc.name);
+                let message = if analyzer.enums.contains_key(&full_name) {
+                    format!("Enumeration `{full_name}` is not a value: use one of its members, such as `{full_name}.Space`")
                 } else {
-                    analyzer.report_error(
-                        next_pos,
-                        format!("Unknown builtin constant `APICA::{}`", vc.name),
-                    );
-                    info.associated_type = Analyzer::make_simple_type(TypeBytecode::Any, true);
-                    return Ok(());
-                }
+                    format!("Unknown builtin constant `{full_name}`")
+                };
+                analyzer.report_error(next_pos, message);
+                info.associated_type = Analyzer::make_simple_type(TypeBytecode::Any, true);
+                return Ok(());
             }
         }
 
-        self.next.analyze(analyzer)?;
-        info.associated_type = self.next.info.associated_type.clone();
-        Ok(())
+        self.analyze_imported(info, analyzer)
     }
 
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {

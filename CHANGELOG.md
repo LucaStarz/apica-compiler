@@ -7,6 +7,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0]
+
+Requires `apica-common` 0.5.0.
+
+### Added
+
+- Function types `function<return, param…>`: the first type is the return type
+  (`null` for a function that returns nothing), the others are the parameter types. A
+  variadic parameter `args<T>` appears as `list<T>!`.
+- `lambda(params): type { body }` expressions. A lambda does not capture: its body only
+  sees its parameters, the globals and the functions; using a local of the enclosing
+  code is a compile error. Lambda parameters cannot have default values.
+- User functions can be used as values (`const f = square`) and passed, returned or
+  stored like any value. A `function<null, …>` accepts any function with the same
+  parameters and ignores its result.
+- Calls through function values: `f(x)` when `f` is a variable (a variable shadows a
+  function of the same name), and on any call, index or lambda expression
+  (`fns[0](1)`, `make()(2)`, `lambda(): int! { return 1 }()`). Arguments are positional
+  and all required. Calling an `any` value requires a cast to a `function<…>` type.
+- Language server: `lambda` snippet, and signature help for calls through function
+  variables.
+- Enumerations: `enum Color { Blue, Red = 0x23, Green }` at top level. Members are
+  `uint` constants (0 first, then the previous value plus one; explicit values are
+  constant expressions) read with `Color.Red`, of type `enum<Color>`. Enumerations only
+  exist at compile time: their values compile to `uint` literals.
+- `enum<Name>` only accepts values of that enumeration; its values are plain `uint`
+  for every other numeric type, and arithmetic on them gives numbers.
+- `value as enum<Name>`: a literal is checked at compile time; any other value is
+  checked at runtime by a function generated for the enumeration, which throws a
+  `CastError` when no member has that value (`null` stays `null`).
+- Language server: completion of enumeration members after `Name.`, hover, outline and
+  `enum` snippet.
+
+- Imports: `import ( "src/maths/utils.apc" as MathUtils, export "…" as Other )` (or
+  `import "…" as Name`) at top level. Paths are relative to the project root, the
+  directory the compiler runs from. Exported items are reached as `MathUtils::cos(12)`,
+  `MathUtils::PI`, `MathUtils::Color.Red`, `enum<MathUtils::Color>`, and re-exported
+  imports as `MathUtils::Other::name`.
+- `export` before a top-level `var`, `const`, `func` or `enum` (and before an import
+  entry) makes it visible from the files importing the file. Everything else stays
+  private to its file, so names of different files never clash.
+- Imported files are compiled into the same bytecode, dependencies first: their globals
+  are initialized before the code importing them. A file imported several times is
+  loaded once. Import cycles, missing files, duplicate aliases, `specs` or entrypoints
+  in an imported file, unexported or unknown names are compile errors, and an imported
+  variable cannot be assigned from another file.
+- Diagnostics of each file are shown under its path. The language server resolves
+  imports from the workspace root (unsaved open files included), reports the errors of
+  an imported file on its import, completes exported names after `Alias::` and shows
+  the imported path on hover.
+
+### Changed
+
+- **Breaking:** `import` and `export` are keywords.
+- **Breaking:** the `APICA::KEY_*` constants are replaced by the builtin enumeration
+  `APICA::Key` (`APICA::KEY_SPACE` becomes `APICA::Key.Space`, `KEY_LSHIFT` becomes
+  `Key.LeftShift`, `KEY_0` becomes `Key.Digit0`…). `IsKeyPressed`, `IsKeyJustPressed`,
+  `IsKeyReleased` and `IsKeyJustReleased` take an `enum<APICA::Key>!` instead of a
+  `uint`. The key values are unchanged.
+
+### Fixed
+
+- `return` with no value followed by `}` on the same line (`{ return }`) no longer
+  reports a syntax error.
+- A `global` variable declared inside an entrypoint or a function is found by the other
+  entrypoints and functions (they used to read another slot, and got `null`).
+
 ## [0.4.0]
 
 First tracked release. Complete rewrite of the compiler on top of `apica-common` 0.4.0:

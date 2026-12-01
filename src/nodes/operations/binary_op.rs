@@ -1,7 +1,7 @@
 use std::io::Write;
 use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
 use apica_common::utils::InternalError;
-use apica_common::values::Value;
+use apica_common::values::{TypeValue, Value};
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
 use crate::nodes::literals::literal::NodeLiteral;
@@ -250,6 +250,13 @@ impl NodeBinaryOperation {
 
         self.left.emit(emitter)?;
         right.emit(emitter)?;
+        if let (TokenKind::As, Some(enum_name)) = (self.operator, Self::enum_cast_target(right)) {
+            // Converts to `uint`, then the checker returns the value or throws.
+            emitter.write_op(ApicaBytecode::Cast)?;
+            emitter.write_op(ApicaBytecode::Call)?;
+            emitter.write_u16(emitter.enum_checker_slot(enum_name))?;
+            return emitter.write_u8(1);
+        }
         let op = match self.operator {
             TokenKind::As => ApicaBytecode::Cast,
             TokenKind::Plus => ApicaBytecode::Add,
@@ -283,20 +290,174 @@ impl NodeBinaryOperation {
         emitter.write_op(op)
     }
 
+    /// `Name.Member`: folded into the `uint` value of the member, typed `enum<Name>!`.
+    fn analyze_enum_member(
+        &mut self,
+        enum_name: &str,
+        pos: Position,
+        info: &mut NodeInfo,
+        analyzer: &mut Analyzer,
+    ) -> Result<(), InternalError> {
+        info.associated_type = Analyzer::make_simple_type(TypeBytecode::Any, true);
+        let Some(enumeration) = analyzer.enums.get(enum_name).cloned() else {
+            return Ok(());
+        };
+        let is_local = !enum_name.contains("::");
+        if let (NodeContent::VarConstCall(_), Some(decl), true) =
+            (&self.left.content, enumeration.position, is_local)
+        {
+            analyzer.add_reference(self.left.position, decl, false);
+        }
+        let Some(right) = &self.right else {
+            return Ok(());
+        };
+        let NodeContent::VarConstCall(member_call) = &right.content else {
+            analyzer.report_error(
+                right.position,
+                format!("Expected a member of enumeration `{enum_name}` after `.`"),
+            );
+            return Ok(());
+        };
+        let Some(member) = enumeration.member(&member_call.name) else {
+            analyzer.report_error(
+                right.position,
+                format!("Enumeration `{enum_name}` has no member `{}`", member_call.name),
+            );
+            return Ok(());
+        };
+        if let (Some(decl), true) = (member.position, is_local) {
+            analyzer.add_reference(right.position, decl, false);
+        }
+
+        let enum_type = TypeValue::enumeration(enum_name, false);
+        let mut lit_node = Node::create(
+            NodeContent::Literal(NodeLiteral {
+                value: Value::UnsignedInteger(Some(member.value)),
+            }),
+            pos,
+        );
+        lit_node.info.associated_type = enum_type.clone();
+        lit_node.info.optimized_modifier = OptimizedResultModifier::LITERAL;
+        info.associated_type = enum_type;
+        info.optimized_result = Some(Box::new(lit_node));
+        Ok(())
+    }
+
+    /// `value as enum<Name>`: a literal is checked now; any other value is checked at
+    /// runtime by the generated checker function of `Name`.
+    fn analyze_enum_cast(
+        enum_name: &str,
+        target: &TypeValue,
+        eff_left: &Node,
+        pos: Position,
+        info: &mut NodeInfo,
+        analyzer: &mut Analyzer,
+    ) {
+        let source = &eff_left.info.associated_type;
+        if !matches!(
+            source.kind,
+            TypeBytecode::Int
+                | TypeBytecode::UnsignedInt
+                | TypeBytecode::Char
+                | TypeBytecode::Any
+                | TypeBytecode::Null
+        ) {
+            analyzer.report_error(
+                pos,
+                format!(
+                    "Cannot cast {} to {}: only integers convert to an enumeration",
+                    apica_common::operations::repr_type(source),
+                    apica_common::operations::repr_type(target)
+                ),
+            );
+            return;
+        }
+
+        let NodeContent::Literal(lit) = &eff_left.content else {
+            analyzer.require_enum_checker(enum_name);
+            return;
+        };
+        let converted = apica_common::operations::convert(
+            &apica_common::results::Element::init(lit.value.clone()),
+            target,
+            false,
+        );
+        let is_member = |value: &Value| match value {
+            Value::UnsignedInteger(Some(v)) => analyzer
+                .enums
+                .get(enum_name)
+                .is_some_and(|e| e.has_value(*v)),
+            _ => true,
+        };
+        match converted {
+            Ok(converted) if is_member(&converted.value) => {
+                let mut lit_node = Node::create(
+                    NodeContent::Literal(NodeLiteral { value: converted.value }),
+                    pos,
+                );
+                lit_node.info.associated_type = target.clone();
+                lit_node.info.optimized_modifier = OptimizedResultModifier::LITERAL;
+                info.optimized_result = Some(Box::new(lit_node));
+            }
+            _ => analyzer.report_error(
+                pos,
+                format!(
+                    "No member of {} has the value `{}`",
+                    apica_common::operations::repr_type(&TypeValue::enumeration(enum_name, true)),
+                    apica_common::operations::repr_value(&lit.value)
+                ),
+            ),
+        }
+    }
+
+    /// Whether `node` is `Alias::name`, a name exported by an imported file.
+    pub(crate) fn is_imported_name(node: &Node) -> bool {
+        matches!(&node.content, NodeContent::PackageCall(pkg)
+            if pkg.package_name != apica_common::constants::files::BUILTIN_PACKAGE_NAME)
+    }
+
+    fn contains_enum(ty: &TypeValue) -> bool {
+        ty.enum_name.is_some() || ty.contained.iter().any(Self::contains_enum)
+    }
+
+    /// Enumeration targeted by `as` when `right` is an `enum<Name>` type.
+    fn enum_cast_target(right: &Node) -> Option<&str> {
+        match &right.effective().content {
+            NodeContent::Literal(NodeLiteral { value: Value::Type(tv) }) => tv.enum_name.as_deref(),
+            _ => None,
+        }
+    }
+
     pub fn analyze(
         &mut self,
         pos: Position,
         info: &mut NodeInfo,
         analyzer: &mut Analyzer,
     ) -> Result<(), InternalError> {
+        if matches!(self.operator, TokenKind::Dot | TokenKind::QuestionDot) {
+            if let Some(enum_name) = analyzer.enum_access_target(&self.left) {
+                return self.analyze_enum_member(&enum_name, pos, info, analyzer);
+            }
+        }
+
         self.left.analyze(analyzer)?;
         let eff_left = self.left.effective().clone();
+        let mutates = self.right.is_none() || Analyzer::is_assignment_operator(self.operator);
+        if mutates && Self::is_imported_name(&self.left) {
+            analyzer.report_error(
+                pos,
+                "Cannot modify a variable of another file: export a function that changes it",
+            );
+            info.associated_type = eff_left.info.associated_type;
+            return Ok(());
+        }
 
         let Some(right_node) = &mut self.right else {
             if let Some(root) = Self::extract_root_var_name(&eff_left) {
                 analyzer.mark_symbol_mutated(root);
             }
             if let NodeContent::VarConstCall(vc) = &eff_left.content {
+                vc.reject_function_target(pos, analyzer);
                 analyzer.mark_symbol_mutated(&vc.name);
                 if let Some(sym) = analyzer.lookup_symbol(&vc.name) {
                     if sym.is_const {
@@ -429,9 +590,8 @@ impl NodeBinaryOperation {
             {
                 info.associated_type = (**tv).clone();
             } else if let NodeContent::Typeof(t) = &eff_right.content {
-                info.associated_type = t
-                    .target_type
-                    .resolve()
+                info.associated_type = analyzer
+                    .resolve_type(&t.target_type)
                     .unwrap_or_else(|| Analyzer::make_simple_type(TypeBytecode::Any, true));
             } else if eff_right.info.associated_type.kind != TypeBytecode::Type
                 && eff_right.info.associated_type.kind != TypeBytecode::Any
@@ -448,9 +608,24 @@ impl NodeBinaryOperation {
                 info.associated_type = Analyzer::make_simple_type(TypeBytecode::Any, true);
             }
 
+            let target = info.associated_type.clone();
+            if let Some(enum_name) = &target.enum_name {
+                Self::analyze_enum_cast(enum_name, &target, &eff_left, pos, info, analyzer);
+                return Ok(());
+            }
+            if target.contained.iter().any(Self::contains_enum) {
+                analyzer.report_error(
+                    pos,
+                    format!(
+                        "Cannot cast to {}: only a direct `as enum<…>` checks enumeration values",
+                        apica_common::operations::repr_type(&target)
+                    ),
+                );
+                return Ok(());
+            }
+
             // A cast applied to a literal is evaluated now, with the runtime's own
             // conversion rules: impossible casts become compile errors.
-            let target = info.associated_type.clone();
             if target.kind != TypeBytecode::Any {
                 if let NodeContent::Literal(lit) = &eff_left.content {
                     match apica_common::operations::convert(
@@ -523,6 +698,7 @@ impl NodeBinaryOperation {
             }
 
             if let NodeContent::VarConstCall(vc) = &self.left.content {
+                vc.reject_function_target(pos, analyzer);
                 if let Some(sym) = analyzer.lookup_symbol(&vc.name) {
                     if sym.is_const {
                         analyzer.report_error(

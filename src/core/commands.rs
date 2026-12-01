@@ -1,9 +1,5 @@
-use crate::core::analyzer::Analyzer;
-use crate::core::emitter::Emitter;
-use crate::core::parser::Parser;
+use crate::core::program::Program;
 use crate::utils::constants::cmd;
-use crate::utils::context::Context;
-use crate::utils::diagnostic::Severity;
 use crate::utils::options::{ApicOptionKind, ApicOptions};
 use apica_common::utils::InternalError;
 use std::fs::{self, OpenOptions};
@@ -100,35 +96,35 @@ pub fn build_bytecode_file(
         }
     };
 
-    let mut context = Context::init(code);
-    let mut root = {
-        let mut parser = Parser::init(&mut context);
-        parser.parse()
-    };
-
-    {
-        let mut analyzer = Analyzer::init(&mut context);
-        analyzer.analyze_root(&mut root)?;
-    }
+    // Import paths are relative to the project root: the directory the compiler runs from.
+    let project_root = std::env::current_dir().unwrap_or_else(|_| Path::new(".").to_path_buf());
+    let mut program = Program::load(
+        Path::new(&source_path),
+        code,
+        &project_root,
+        &|path| fs::read_to_string(path).ok(),
+    );
+    program.analyze()?;
 
     if options.has(ApicOptionKind::ShowNodes) {
-        root.show("", stdout)?;
-        writeln!(stdout).map_err(|_| InternalError::WriteFailed)?;
+        for module in &program.modules {
+            if program.modules.len() > 1 {
+                writeln!(stdout, "MODULE {}", module.display_path)
+                    .map_err(|_| InternalError::WriteFailed)?;
+            }
+            module.root.show("", stdout)?;
+            writeln!(stdout).map_err(|_| InternalError::WriteFailed)?;
+        }
         stdout.flush().map_err(|_| InternalError::WriteFailed)?;
     }
 
-    if options.has(ApicOptionKind::WarningsAsErrors) && context.diagnostic_bag.warning_count > 0 {
-        for diag in &mut context.diagnostic_bag.diagnostics {
-            if diag.severity == Severity::Warning {
-                diag.severity = Severity::Error;
-            }
+    if options.has(ApicOptionKind::WarningsAsErrors) {
+        for module in &mut program.modules {
+            module.context.diagnostic_bag.promote_warnings();
         }
-        
-        context.diagnostic_bag.error_count += context.diagnostic_bag.warning_count;
-        context.diagnostic_bag.warning_count = 0;
     }
 
-    let has_errors = context.diagnostic_bag.error_count > 0;
+    let has_errors = program.error_count() > 0;
 
     if !has_errors {
         let output_path_str = options
@@ -142,10 +138,8 @@ pub fn build_bytecode_file(
             }
         }
 
-        let mut emitter = Emitter::init();
-        emitter.emit_root(&root)?;
-
-        if let Err(err) = fs::write(output_path, &emitter.buffer) {
+        let bytecode = program.emit()?;
+        if let Err(err) = fs::write(output_path, &bytecode) {
             writeln!(
                 stderr,
                 "\x1b[31merror: Failed to write output file `{output_path_str}`: {err}\x1b[0m"
@@ -155,10 +149,30 @@ pub fn build_bytecode_file(
         }
     }
 
-    if !context.diagnostic_bag.diagnostics.is_empty() {
-        context
-            .diagnostic_bag
-            .show_all(&context.source, stderr)?;
+    let mut shown_any = false;
+    for module in &program.modules {
+        let bag = &module.context.diagnostic_bag;
+        if bag.diagnostics.is_empty() {
+            continue;
+        }
+        if shown_any {
+            writeln!(stderr).map_err(|_| InternalError::WriteFailed)?;
+        }
+        if program.modules.len() > 1 {
+            writeln!(stderr, "\x1b[1m--> {}\x1b[0m", module.display_path)
+                .map_err(|_| InternalError::WriteFailed)?;
+        }
+        bag.show_diagnostics(&module.context.source, stderr)?;
+        shown_any = true;
+    }
+    if shown_any {
+        writeln!(
+            stderr,
+            "\n\x1b[4m{} errors, {} warnings\x1b[0m",
+            program.error_count(),
+            program.warning_count()
+        )
+            .map_err(|_| InternalError::WriteFailed)?;
     }
 
     Ok(!has_errors)
@@ -172,6 +186,11 @@ pub fn lsp_entrypoint() -> Result<(), InternalError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::analyzer::Analyzer;
+    use crate::core::emitter::Emitter;
+    use crate::core::parser::Parser;
+    use crate::utils::context::Context;
+    use crate::utils::diagnostic::Severity;
 
     fn analyzer_errors(body: &str) -> Vec<String> {
         let code = format!(
@@ -225,6 +244,102 @@ mod tests {
         assert!(analyzer_errors("entry init { APICA::LognInfo(3.9 as int, 'A' as uint!, 1 as string) }").is_empty());
         let errors = analyzer_errors("entry init { APICA::LognInfo(\"12\" as int) }");
         assert!(errors.iter().any(|e| e == "Cannot convert `12` to <int>"), "{errors:?}");
+    }
+
+    #[test]
+    fn function_values_are_type_checked() {
+        let funcs = "func square(x: int!): int! { return x * x }\n";
+        let ok = |body: &str| {
+            let errors = analyzer_errors(&format!("{funcs}entry init {{\n{body}\n}}"));
+            assert!(errors.is_empty(), "{body}: {errors:?}");
+        };
+        ok("const l: function<null, uint> = lambda(a: uint) { APICA::LognInfo(a) }\nl(1)");
+        ok("const f2 = square\nAPICA::LognInfo(f2(2))");
+        ok("const f5: function<any, any> = lambda(args<bool>): bool { return args.length() > 0 }\nAPICA::LognInfo(f5([true]))");
+        ok("const ignore: function<null, int!>! = square\nignore(1)");
+        ok("const ops: list<function<int!, int!>!>! = [square]\nAPICA::LognInfo(ops[0](3))");
+        ok("APICA::LognInfo(lambda(): int! { return 1 }())");
+
+        let err = |body: &str, expected: &str| {
+            let errors = analyzer_errors(&format!("{funcs}entry init {{\n{body}\n}}"));
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("const c: function<int!, string!>! = square\nc(\"a\")", "Cannot assign expression of type <function<int!, int!>!>");
+        err("const local: int! = 1\nconst f = lambda(): int! { return local }\nf()", "A lambda cannot use the local `local`");
+        err("const n: int! = 1\nn(2)", "Cannot call `n` of type <int!>");
+        err("const k: any = square\nk(1)", "cast it to a `function<…>` type first");
+        err("const h = square\nh(x: 1)", "arguments of a function value are positional");
+        err("const h = square\nh()", "Missing arguments in call to `h`");
+        err("const h = square\nh(1, 2)", "Too many arguments in call to `h`");
+        err("const h = square\nh(\"a\")", "Argument 1 of `h` expects <int!>");
+        err("const f = lambda(x: int! = 1) {}\nf(1)", "cannot have a default value");
+        err("square = square", "`square` is a function, not a variable");
+        err("const d: function = square\nd(1)", "Invalid or unknown type <function>");
+        err("var e: null = null\ne = null", "Invalid or unknown type <null>");
+    }
+
+    #[test]
+    fn function_values_emit_load_lambda_and_call_value() {
+        use apica_common::bytecodes::ApicaBytecode as A;
+        let code = "specs { id: \"a\", title: \"a\", version: \"1\" }\nfunc unused(): int! { return 1 }\nfunc square(x: int!): int! { return x * x }\nentry init {\nconst f = square\nconst g = lambda(x: int!) { APICA::LognInfo(x) }\ng(f(2))\n}\nentry update {}\nentry quit {}\n";
+        let bytecode = compile(code);
+
+        // `unused` is not emitted, so `square` is function 0.
+        let load = bytecode.iter().position(|&b| b == A::LoadFunction as u8).expect("LoadFunction");
+        assert_eq!(&bytecode[load + 1..load + 3], &[0, 0]);
+        assert!(bytecode.contains(&(A::Lambda as u8)));
+        // `g` returns nothing: its call leaves no value; `f(2)` is used as a value.
+        assert!(bytecode.windows(3).any(|w| w == [A::CallValue as u8, 1, 1]));
+        assert!(bytecode.windows(3).any(|w| w == [A::CallValue as u8, 1, 0]));
+    }
+
+    #[test]
+    fn enumerations_are_type_checked() {
+        let decls = "enum Color { Blue, Red = 0x23, Green }\nenum Other { A }\n";
+        let ok = |body: &str| {
+            let errors = analyzer_errors(&format!("{decls}entry init {{\n{body}\n}}"));
+            assert!(errors.is_empty(), "{body}: {errors:?}");
+        };
+        ok("const c: enum<Color> = Color.Red\nAPICA::LognInfo(c)");
+        ok("const c2 = 0x24 as enum<Color>\nconst u: uint! = c2\nAPICA::LognInfo(u)");
+        ok("const k: enum<APICA::Key>! = APICA::Key.Space\nAPICA::LognInfo(APICA::IsKeyPressed(k))");
+        ok("var raw: uint! = 1\nraw = 2\nAPICA::LognInfo(raw as enum<Color>)");
+
+        let err = |body: &str, expected: &str| {
+            let errors = analyzer_errors(&format!("{decls}entry init {{\n{body}\n}}"));
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("const c: enum<Color> = 3\nAPICA::LognInfo(c)", "Cannot assign expression of type <uint!> to <enum<Color>>");
+        err("const c: enum<Color> = Other.A\nAPICA::LognInfo(c)", "Cannot assign expression of type <enum<Other>!>");
+        err("APICA::LognInfo(APICA::IsKeyPressed(3))", "expects <enum<APICA::Key>!>, got <uint!>");
+        err("APICA::LognInfo(5 as enum<Color>)", "No member of <enum<Color>> has the value `5`");
+        err("APICA::LognInfo(Color.Purple)", "Enumeration `Color` has no member `Purple`");
+        err("APICA::LognInfo(\"a\" as enum<Color>)", "only integers convert to an enumeration");
+        err("const l: list<uint!>! = [1]\nAPICA::LognInfo(l as list<enum<Color>!>)", "only a direct `as enum<…>`");
+        err("const c: enum<Unknown> = null\nAPICA::LognInfo(c)", "Invalid or unknown type <enum<Unknown>>");
+        err("APICA::LognInfo(APICA::Key)", "Enumeration `APICA::Key` is not a value");
+
+        let declaration_errors = |decl: &str, expected: &str| {
+            let errors = analyzer_errors(&format!("{decl}\nentry init {{}}"));
+            assert!(errors.iter().any(|e| e.contains(expected)), "{decl}: {errors:?}");
+        };
+        declaration_errors("enum E { A, A }", "Member `A` is already declared in `E`");
+        declaration_errors("enum E { A }\nenum E { B }", "Enumeration `E` is already declared");
+        declaration_errors("enum E { A = \"x\" }", "must be a constant unsigned integer");
+        declaration_errors("enum E { A = -1 }", "must be a constant unsigned integer");
+        declaration_errors("enum list { A }", "builtin type name");
+    }
+
+    #[test]
+    fn enumeration_casts_call_a_checker_emitted_first() {
+        use apica_common::bytecodes::ApicaBytecode as A;
+        let code = "specs { id: \"a\", title: \"a\", version: \"1\" }\nenum Color { Blue, Red }\nfunc f(x: uint!): enum<Color>! { return x as enum<Color> }\nentry init { APICA::LognInfo(f(1)) }\nentry update {}\nentry quit {}\n";
+        let bytecode = compile(code);
+        // The checker is the first function: right after the version, a `Jump`.
+        assert_eq!(bytecode[8], A::Jump as u8);
+        // `f` is function 1 and calls the checker (function 0) with one argument.
+        assert!(bytecode.windows(4).any(|w| w == [A::Call as u8, 0, 0, 1]));
+        assert!(bytecode.windows(4).any(|w| w == [A::Call as u8, 1, 0, 1]));
     }
 
     fn compile(code: &str) -> Vec<u8> {

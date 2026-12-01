@@ -1,0 +1,58 @@
+specs {
+    id: "test_imports",
+    title: "Test Imports",
+    version: "1.0.0",
+    logger: true,
+}
+
+// Paths are relative to the project root, where the compiler runs.
+import (
+    "tests/modules/maths/utils.apc" as MathUtils,
+    "tests/modules/maths/constants.apc" as Consts,
+)
+
+// Same names as private or exported items of `utils.apc`: no clash.
+var calls: int! = -1
+func helper(): int! {
+    return 7
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+// Imported files are initialized first, so their functions work in initializers.
+const c = MathUtils::double(12)
+var init_done: bool! = false
+
+func run_init_checks() {
+    assert_true(c == 24, "imported function in a global initializer")
+    assert_true(MathUtils::TWO == 2, "imported constant")
+    assert_true(Consts::PI == 3.0 && MathUtils::Constants::PI == 3.0, "direct and re-exported imports")
+    assert_true(MathUtils::area(MathUtils::Shape.Circle, 1.0) == 3.0, "imported enumeration as argument")
+
+    const square: enum<MathUtils::Shape>! = MathUtils::Shape.Square
+    assert_true(square == 4 && MathUtils::area(square, 3.0) == 9.0, "imported enumeration type")
+    const unit: enum<Consts::Unit>! = MathUtils::Constants::Unit.Foot
+    assert_true(unit == Consts::Unit.Foot, "same enumeration through two import paths")
+
+    const f = MathUtils::double
+    assert_true(f(1) == 2, "imported function as a value")
+    assert_true(MathUtils::twice(5) == 10, "imported function constant called")
+    assert_true(MathUtils::calls_count() == 2 && MathUtils::calls == 2, "imported variable read")
+
+    assert_true(calls == -1 && helper() == 7, "local names do not clash with imported ones")
+    calls = 0
+    init_done = true
+}
+
+entry init {
+    run_init_checks()
+}
+
+entry update {
+    assert_true(init_done, "init ran to completion")
+    APICA::QuitApp()
+}
+
+entry quit {}

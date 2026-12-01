@@ -22,7 +22,10 @@ use crate::nodes::control_flow::try_catch::{CatchClause, NodeTryCatch};
 use crate::nodes::declarations::data::{NodeData, NodeDataContent};
 use crate::nodes::declarations::entrypoint::NodeEntrypoint;
 use crate::nodes::declarations::func_decl::{FunctionParam, NodeFunctionDeclaration};
+use crate::nodes::declarations::enumeration::{EnumMember, NodeEnumDeclaration};
 use crate::nodes::declarations::global::NodeGlobalScope;
+use crate::nodes::declarations::import::{ImportEntry, NodeImport};
+use crate::nodes::declarations::lambda::NodeLambda;
 use crate::nodes::declarations::parameter::NodeParameter;
 use crate::nodes::declarations::specs::NodeDataSpecifications;
 use crate::nodes::declarations::var_const_decl::NodeVarConstDeclaration;
@@ -105,6 +108,9 @@ impl<'a> Parser<'a> {
             TokenKind::Var => self.parse_var_const_declaration(false),
             TokenKind::Const => self.parse_var_const_declaration(true),
             TokenKind::Func => return self.parse_function_declaration(modifier),
+            TokenKind::Enum => return self.parse_enum_declaration(modifier),
+            TokenKind::Export => return self.parse_export(modifier),
+            TokenKind::Import => return self.parse_import(modifier),
             TokenKind::Try => return self.parse_try_catch(modifier),
             TokenKind::Throw => return self.parse_throw(modifier),
             _ => self
@@ -142,6 +148,7 @@ impl<'a> Parser<'a> {
             let expr = if next_kind != TokenKind::NewLine
                 && next_kind != TokenKind::SemiColon
                 && next_kind != TokenKind::EndOfFile
+                && next_kind != TokenKind::RightBrace
             {
                 Some(Box::new(self.parse_statement(ParserModifier {
                     inner_scope: true,
@@ -194,6 +201,15 @@ impl<'a> Parser<'a> {
         };
 
         loop {
+            // `expression(args)`: call of a function value (`fns[0](1)`, `make()(2)`).
+            if self.get().kind == TokenKind::LeftParenthesis
+                && precedence < TokenKind::LeftBracket.binary_precedence()
+                && Self::can_be_called(&left)
+            {
+                left = self.parse_value_call(left, start_pos);
+                continue;
+            }
+
             let op_kind = self.get().kind;
             let binary_precedence = op_kind.binary_precedence();
             if binary_precedence == 0 || binary_precedence <= precedence {
@@ -319,6 +335,7 @@ impl<'a> Parser<'a> {
 
             TokenKind::Question => self.parse_ternary_expression(current.position),
             TokenKind::Typeof => self.parse_typeof(current.position),
+            TokenKind::Lambda => self.parse_lambda(current.position),
 
             _ => {
                 self.report_error(
@@ -586,7 +603,15 @@ impl<'a> Parser<'a> {
     fn parse_type(&mut self, invalid_type_err: &str) -> TypeSpec {
         let name_tok = self.get();
         self.advance();
-        if name_tok.kind != TokenKind::Identifier {
+        // `null` is a keyword; as a type it is the return type of `function<null, …>`.
+        if name_tok.kind == TokenKind::Null {
+            return TypeSpec {
+                name: crate::utils::type_spec::NULL_TYPE_NAME.to_string(),
+                is_nullable: true,
+                contained: Vec::new(),
+            };
+        }
+        if name_tok.kind != TokenKind::Identifier && name_tok.kind != TokenKind::Enum {
             self.report_error(name_tok.position, invalid_type_err);
             return TypeSpec {
                 name: String::new(),
@@ -594,12 +619,23 @@ impl<'a> Parser<'a> {
                 contained: Vec::new(),
             };
         }
-        let name = self
+        let mut name = self
             .context
             .source
             .text_from(name_tok.position)
             .unwrap_or("")
             .to_string();
+        // Qualified names, such as the builtin enumeration in `enum<APICA::Key>`.
+        while name_tok.kind == TokenKind::Identifier
+            && self.get().kind == TokenKind::DoubleColon
+            && self.get_at(1).kind == TokenKind::Identifier
+        {
+            self.advance();
+            let part = self.get();
+            self.advance();
+            name.push_str("::");
+            name.push_str(self.context.source.text_from(part.position).unwrap_or(""));
+        }
 
         let mut contained = Vec::new();
         if self.get().kind == TokenKind::Less {
@@ -673,6 +709,7 @@ impl<'a> Parser<'a> {
                 value_type,
                 expression,
                 is_used: true,
+                is_exported: false,
             }),
             id_tok.position,
         )
@@ -704,7 +741,30 @@ impl<'a> Parser<'a> {
             TokenKind::LeftParenthesis,
             par_err::PAR_FUNC_WITHOUT_LEFT_PARENTHESIS,
         );
+        let params = self.parse_function_params();
+        let return_type = self.parse_return_type();
 
+        self.skip_new_lines();
+        let mut body_modifier = modifier;
+        body_modifier.function_scope = true;
+        let body = self.parse_compound(body_modifier);
+
+        Node::create(
+            NodeContent::FunctionDecl(NodeFunctionDeclaration {
+                name,
+                params,
+                return_type,
+                body: Box::new(body),
+                func_index: 0,
+                is_used: true,
+                is_exported: false,
+            }),
+            func_pos,
+        )
+    }
+
+    /// Parses the parameters of a `func` or a `lambda`, after `(` and up to `)` included.
+    fn parse_function_params(&mut self) -> Vec<FunctionParam> {
         let mut params = Vec::new();
         while self.get().kind != TokenKind::RightParenthesis
             && self.get().kind != TokenKind::EndOfFile
@@ -765,29 +825,242 @@ impl<'a> Parser<'a> {
 
         self.match_token(TokenKind::RightParenthesis, par_err::PAR_PARENTHESIS_AWAITED);
         self.skip_new_lines();
+        params
+    }
 
-        let return_type = if self.get().kind == TokenKind::Colon {
-            self.advance();
-            Some(self.parse_type(par_err::PAR_VAR_CONST_INCORRECT_TYPE))
-        } else {
-            None
-        };
+    /// Parses the optional `: type` after the parameters of a `func` or a `lambda`.
+    fn parse_return_type(&mut self) -> Option<TypeSpec> {
+        if self.get().kind != TokenKind::Colon {
+            return None;
+        }
+        self.advance();
+        Some(self.parse_type(par_err::PAR_VAR_CONST_INCORRECT_TYPE))
+    }
 
+    /// Parses `lambda(params): type { body }`; `lambda` is already consumed.
+    fn parse_lambda(&mut self, position: Position) -> Node {
+        self.match_token(
+            TokenKind::LeftParenthesis,
+            par_err::PAR_LAMBDA_WITHOUT_LEFT_PARENTHESIS,
+        );
+        let params = self.parse_function_params();
+        let return_type = self.parse_return_type();
         self.skip_new_lines();
-        let mut body_modifier = modifier;
-        body_modifier.function_scope = true;
-        let body = self.parse_compound(body_modifier);
 
+        if self.get().kind != TokenKind::LeftBrace {
+            self.report_error(self.get().position, par_err::PAR_LAMBDA_WITHOUT_COMPOUND);
+            return Node::create(NodeContent::Bad, position);
+        }
+        let body = self.parse_compound(ParserModifier {
+            function_scope: true,
+            inner_scope: true,
+            ..Default::default()
+        });
+        let pos = Position::from(position, body.position);
         Node::create(
-            NodeContent::FunctionDecl(NodeFunctionDeclaration {
-                name,
+            NodeContent::Lambda(NodeLambda {
                 params,
                 return_type,
                 body: Box::new(body),
-                func_index: 0,
-                is_used: true,
+                signature: None,
             }),
-            func_pos,
+            pos,
+        )
+    }
+
+    /// Parses `export` followed by a top-level `var`, `const`, `func` or `enum`.
+    fn parse_export(&mut self, modifier: ParserModifier) -> Node {
+        let export_pos = self.get().position;
+        self.advance();
+        self.skip_new_lines();
+        if modifier.inner_scope {
+            self.report_error(export_pos, par_err::PAR_EXPORT_OUT_OF_MAIN_SCOPE);
+        }
+        if !matches!(
+            self.get().kind,
+            TokenKind::Var | TokenKind::Const | TokenKind::Func | TokenKind::Enum
+        ) {
+            self.report_error(export_pos, par_err::PAR_EXPORT_WITHOUT_DECLARATION);
+            return Node::create(NodeContent::Bad, export_pos);
+        }
+
+        let mut node = self.parse_statement(modifier);
+        match &mut node.content {
+            NodeContent::VarConstDecl(decl) => decl.is_exported = true,
+            NodeContent::FunctionDecl(decl) => decl.is_exported = true,
+            NodeContent::EnumDecl(decl) => decl.is_exported = true,
+            _ => {}
+        }
+        node
+    }
+
+    /// Parses `import "path" as Name` or `import ( [export] "path" as Name, … )`.
+    fn parse_import(&mut self, modifier: ParserModifier) -> Node {
+        let import_pos = self.get().position;
+        self.advance();
+        if modifier.inner_scope {
+            self.report_error(import_pos, par_err::PAR_IMPORT_OUT_OF_MAIN_SCOPE);
+        }
+
+        let mut entries = Vec::new();
+        if self.get().kind != TokenKind::LeftParenthesis {
+            if let Some(entry) = self.parse_import_entry() {
+                entries.push(entry);
+            }
+        } else {
+            self.advance();
+            loop {
+                self.skip_new_lines();
+                let kind = self.get().kind;
+                if kind == TokenKind::RightParenthesis || kind == TokenKind::EndOfFile {
+                    break;
+                }
+                if !entries.is_empty() {
+                    self.match_token(TokenKind::Comma, par_err::PAR_COMMA_BETWEEN_PARAMS);
+                    self.skip_new_lines();
+                    if self.get().kind == TokenKind::RightParenthesis {
+                        break;
+                    }
+                }
+                match self.parse_import_entry() {
+                    Some(entry) => entries.push(entry),
+                    // Skips to the next entry after a malformed one.
+                    None => {
+                        while !matches!(
+                            self.get().kind,
+                            TokenKind::Comma
+                                | TokenKind::RightParenthesis
+                                | TokenKind::EndOfFile
+                        ) {
+                            self.advance();
+                        }
+                    }
+                }
+            }
+            self.match_token(TokenKind::RightParenthesis, par_err::PAR_UNTERMINATED_IMPORT);
+        }
+
+        Node::create(NodeContent::Import(NodeImport { entries }), import_pos)
+    }
+
+    /// Parses `[export] "path" as Name`.
+    fn parse_import_entry(&mut self) -> Option<ImportEntry> {
+        let is_exported = self.get().kind == TokenKind::Export;
+        if is_exported {
+            self.advance();
+        }
+        let path_tok = self.get();
+        if path_tok.kind != TokenKind::String {
+            self.report_error(path_tok.position, par_err::PAR_IMPORT_WITHOUT_PATH);
+            return None;
+        }
+        self.advance();
+        let text = self.context.source.text_from(path_tok.position).unwrap_or("");
+        let Some(path) = decoder::decode_string(text) else {
+            self.report_error(path_tok.position, par_err::PAR_INVALID_LITERAL);
+            return None;
+        };
+
+        if self.get().kind != TokenKind::As {
+            self.report_error(self.get().position, par_err::PAR_IMPORT_WITHOUT_AS);
+            return None;
+        }
+        self.advance();
+        let alias_tok = self.get();
+        if alias_tok.kind != TokenKind::Identifier {
+            self.report_error(alias_tok.position, par_err::PAR_IMPORT_WITHOUT_ALIAS);
+            return None;
+        }
+        self.advance();
+        Some(ImportEntry {
+            path,
+            path_position: path_tok.position,
+            alias: self
+                .context
+                .source
+                .text_from(alias_tok.position)
+                .unwrap_or("")
+                .to_string(),
+            alias_position: alias_tok.position,
+            is_exported,
+        })
+    }
+
+    /// Parses `enum Name { A, B = value, C }`.
+    fn parse_enum_declaration(&mut self, modifier: ParserModifier) -> Node {
+        let keyword_pos = self.get().position;
+        self.advance();
+        self.skip_new_lines();
+        if modifier.inner_scope {
+            self.report_error(keyword_pos, par_err::PAR_ENUM_OUT_OF_MAIN_SCOPE);
+        }
+
+        let name_tok = self.get();
+        if name_tok.kind != TokenKind::Identifier {
+            self.report_error(name_tok.position, par_err::PAR_ENUM_WITHOUT_ID);
+            return Node::create(NodeContent::Bad, keyword_pos);
+        }
+        self.advance();
+        let name = self
+            .context
+            .source
+            .text_from(name_tok.position)
+            .unwrap_or("")
+            .to_string();
+        self.skip_new_lines();
+        self.match_token(TokenKind::LeftBrace, par_err::PAR_ENUM_WITHOUT_COMPOUND);
+
+        let mut members = Vec::new();
+        loop {
+            self.skip_new_lines();
+            let kind = self.get().kind;
+            if kind == TokenKind::RightBrace || kind == TokenKind::EndOfFile {
+                break;
+            }
+            if !members.is_empty() {
+                self.match_token(TokenKind::Comma, par_err::PAR_COMMA_BETWEEN_PARAMS);
+                self.skip_new_lines();
+                if self.get().kind == TokenKind::RightBrace {
+                    break;
+                }
+            }
+
+            let member_tok = self.get();
+            self.advance();
+            if member_tok.kind != TokenKind::Identifier {
+                self.report_error(member_tok.position, par_err::PAR_ENUM_MEMBER_WITHOUT_ID);
+                continue;
+            }
+            let member_name = self
+                .context
+                .source
+                .text_from(member_tok.position)
+                .unwrap_or("")
+                .to_string();
+            let value = if self.get().kind == TokenKind::Equals {
+                self.advance();
+                Some(Box::new(self.parse_statement(ParserModifier {
+                    inner_scope: true,
+                    ..Default::default()
+                })))
+            } else {
+                None
+            };
+            members.push(EnumMember {
+                name: member_name,
+                position: member_tok.position,
+                value,
+            });
+        }
+        self.match_token(TokenKind::RightBrace, par_err::PAR_ENUM_UNTERMINATED);
+
+        Node::create(
+            NodeContent::EnumDecl(NodeEnumDeclaration {
+                name,
+                members,
+                is_exported: false,
+            }),
+            name_tok.position,
         )
     }
 
@@ -1146,7 +1419,42 @@ impl<'a> Parser<'a> {
         )
     }
 
-    fn parse_function_call(&mut self, position: Position) -> Node {
+    /// Whether `(` right after `node` calls it: only expressions that can hold a
+    /// function value, so that a literal followed by `(` stays an error.
+    fn can_be_called(node: &Node) -> bool {
+        match &node.content {
+            NodeContent::VarConstCall(_)
+            | NodeContent::FunctionCall(_)
+            | NodeContent::Lambda(_) => true,
+            NodeContent::BinaryOp(op) => op.operator == TokenKind::LeftBracket,
+            _ => false,
+        }
+    }
+
+    /// Parses `(args)` after `callee`, the current token being `(`.
+    fn parse_value_call(&mut self, callee: Node, start_pos: Position) -> Node {
+        let parameters = self.parse_call_arguments();
+        let call_pos = Position::from(start_pos, self.get().position);
+        self.match_token(
+            TokenKind::RightParenthesis,
+            par_err::PAR_UNTERMINATED_FUNCTION_CALL,
+        );
+        Node::create(
+            NodeContent::FunctionCall(NodeFunctionCall {
+                name: String::new(),
+                callee: Some(Box::new(callee)),
+                parameters,
+                func_index: None,
+                compiled_args: None,
+                is_error_constructor: false,
+                wants_value: true,
+            }),
+            call_pos,
+        )
+    }
+
+    /// Parses call arguments after `(`, up to but excluding `)`.
+    fn parse_call_arguments(&mut self) -> Vec<Node> {
         self.advance();
         let mut parameters = Vec::new();
 
@@ -1166,7 +1474,11 @@ impl<'a> Parser<'a> {
             let param = self.parse_parameter();
             parameters.push(param);
         }
+        parameters
+    }
 
+    fn parse_function_call(&mut self, position: Position) -> Node {
+        let parameters = self.parse_call_arguments();
         let call_pos = Position::from(position, self.get().position);
         self.match_token(
             TokenKind::RightParenthesis,
@@ -1182,10 +1494,12 @@ impl<'a> Parser<'a> {
         Node::create(
             NodeContent::FunctionCall(NodeFunctionCall {
                 name: func_name,
+                callee: None,
                 parameters,
                 func_index: None,
                 compiled_args: None,
                 is_error_constructor: false,
+                wants_value: true,
             }),
             call_pos,
         )
@@ -1229,7 +1543,7 @@ impl<'a> Parser<'a> {
             .unwrap_or("")
             .to_string();
         Node::create(
-            NodeContent::VarConstCall(NodeVarConstCall { name }),
+            NodeContent::VarConstCall(NodeVarConstCall::new(name)),
             position,
         )
     }
@@ -1440,9 +1754,11 @@ impl<'a> Parser<'a> {
         self.tokens[(self.index - 1).min(self.tokens.len() - 1)].position.end
     }
 
-    /// Whether `token` names a builtin type (`int`, `list`, …), so it can follow `as` directly.
+    /// Whether `token` names a builtin type (`int`, `list`, `enum`…), so it can follow
+    /// `as` directly.
     fn is_builtin_type_name(&self, token: Token) -> bool {
-        token.kind == TokenKind::Identifier
+        token.kind == TokenKind::Enum
+            || token.kind == TokenKind::Identifier
             && self
                 .context
                 .source
@@ -1677,6 +1993,66 @@ mod tests {
         "  NodeEndOfFile\n"
         );
         assert_eq!(String::from_utf8(buf).unwrap(), expected);
+    }
+
+    #[test]
+    fn parser_lambdas_function_types_and_value_calls() {
+        let (ctx, root) = parse_helper(
+            "const l: function<null, uint> = lambda(a: uint) { return }\nfns[0](1)(2)\n",
+        );
+        assert_eq!(ctx.diagnostic_bag.error_count, 0);
+        let text = show(&root);
+        assert!(
+            text.contains("NodeVarConstDeclaration<const: true, name: \"l\", type: function<null, uint>>"),
+            "{text}"
+        );
+        assert!(text.contains("NodeLambda<params: (a: uint), return: void>"), "{text}");
+        // `fns[0](1)(2)`: a call whose callee is the call `fns[0](1)`.
+        assert_eq!(text.matches("NodeFunctionCall<callee>").count(), 2, "{text}");
+
+        // A literal followed by `(` is still an error.
+        let (ctx, _) = parse_helper("const x = 1(2)\n");
+        assert!(ctx.diagnostic_bag.error_count > 0);
+    }
+
+    #[test]
+    fn parser_enumerations() {
+        let (ctx, root) = parse_helper(
+            "enum Color {\n    Blue,\n    Red = 0x23,\n    Green,\n}\nconst c: enum<APICA::Key>! = 3 as enum<Color>\n",
+        );
+        assert_eq!(ctx.diagnostic_bag.error_count, 0);
+        let text = show(&root);
+        assert!(text.contains("NodeEnumDeclaration<name: \"Color\">"), "{text}");
+        assert_eq!(text.matches("EnumMember<").count(), 3, "{text}");
+        assert!(text.contains("type: enum<APICA::Key>!>"), "{text}");
+        assert!(text.contains("NodeTypeof<type: enum<Color>>"), "{text}");
+
+        let (ctx, _) = parse_helper("entry init {\n    enum Inner { A }\n}\n");
+        assert!(ctx.diagnostic_bag.error_count > 0, "enumerations are top-level only");
+    }
+
+    #[test]
+    fn parser_imports_and_exports() {
+        let (ctx, root) = parse_helper(
+            "import (\n    \"src/a.apc\" as A,\n    export \"src/b.apc\" as B,\n)\nimport \"src/c.apc\" as C\nexport const X: int! = 1\nexport func f() {}\nexport enum E { V }\n",
+        );
+        assert_eq!(ctx.diagnostic_bag.error_count, 0);
+        let text = show(&root);
+        assert!(text.contains("ImportEntry<path: \"src/a.apc\", alias: A, export: false>"), "{text}");
+        assert!(text.contains("ImportEntry<path: \"src/b.apc\", alias: B, export: true>"), "{text}");
+        assert!(text.contains("ImportEntry<path: \"src/c.apc\", alias: C, export: false>"), "{text}");
+        let exported = root.nodes.iter().filter(|n| match &n.content {
+            NodeContent::VarConstDecl(d) => d.is_exported,
+            NodeContent::FunctionDecl(d) => d.is_exported,
+            NodeContent::EnumDecl(d) => d.is_exported,
+            _ => false,
+        });
+        assert_eq!(exported.count(), 3);
+
+        for bad in ["export 1\n", "entry init {\n    export const x = 1\n}\n", "import \"a.apc\"\n", "import (A)\n"] {
+            let (ctx, _) = parse_helper(bad);
+            assert!(ctx.diagnostic_bag.error_count > 0, "{bad}");
+        }
     }
 
     #[test]

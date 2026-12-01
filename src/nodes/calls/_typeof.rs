@@ -28,7 +28,7 @@ impl NodeTypeof {
         info: &mut NodeInfo,
         analyzer: &mut Analyzer,
     ) -> Result<(), InternalError> {
-        if let Some(resolved) = self.target_type.resolve() {
+        if let Some(resolved) = analyzer.resolve_type(&self.target_type) {
             let mut lit = Node::create(
                 NodeContent::Literal(NodeLiteral {
                     value: Value::Type(Box::new(resolved)),
@@ -52,10 +52,7 @@ impl NodeTypeof {
     }
 
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
-        if let Some(resolved) = self.target_type.resolve() {
-            emitter.write_type_value(&resolved)
-        } else {
-            emitter.write_op(ApicaBytecode::LoadNull)
-        }
+        // A resolved type is folded into a literal by the analyzer.
+        emitter.write_op(ApicaBytecode::LoadNull)
     }
 }

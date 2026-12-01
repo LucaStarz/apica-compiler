@@ -27,6 +27,8 @@ pub struct NodeFunctionDeclaration {
     pub body: Box<Node>,
     pub func_index: u16,
     pub is_used: bool,
+    /// `export func`: callable from the files importing this one.
+    pub is_exported: bool,
 }
 
 impl NodeFunctionDeclaration {

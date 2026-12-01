@@ -1,0 +1,84 @@
+specs {
+    id: "test_enums",
+    title: "Test Enums",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+enum Color { Blue, Red = 0x23, Green }
+
+// Values can be constant expressions, and members can span several lines.
+enum Flag {
+    Read = 1 << 0,
+    Write = 1 << 1,
+    Exec = 1 << 2,
+}
+
+const FAVORITE: enum<Color>! = Color.Green
+var init_done: bool! = false
+
+func next_color(c: enum<Color>!): enum<Color>! {
+    if (c == Color.Blue) return Color.Red
+    if (c == Color.Red) return Color.Green
+    return Color.Blue
+}
+
+func to_color(raw: uint): enum<Color> {
+    return raw as enum<Color>
+}
+
+func run_init_checks() {
+    // Values: 0 by default, then the previous value plus one.
+    assert_true(Color.Blue == 0 && Color.Red == 0x23 && Color.Green == 0x24, "member values")
+    assert_true(Flag.Read == 1 && Flag.Write == 2 && Flag.Exec == 4, "constant expression values")
+
+    const c: enum<Color> = Color.Red
+    const c2 = 0x23 as enum<Color>
+    assert_true(c == c2, "literal cast checked at compile time")
+    assert_true(next_color(c2) == FAVORITE, "enumeration parameters and returns")
+
+    // A value of an enumeration is a `uint` for any other numeric type.
+    const raw: uint! = Color.Green
+    assert_true(raw == 0x24, "enumeration to uint")
+    assert_true(Color.Red + 1 == 0x24, "arithmetic gives a uint")
+    assert_true((Flag.Read | Flag.Exec) == 5, "bitwise flags")
+
+    // Casts of runtime values are checked by the generated function.
+    var input: uint! = 0x24
+    assert_true(input as enum<Color> == Color.Green, "runtime cast to an existing member")
+    assert_true(to_color(null) == null, "null stays null")
+    input = 5
+    try {
+        const bad = input as enum<Color>
+        assert_true(false, $"cast of 5 must throw, got {bad}")
+    } catch (e: CastError) {
+        assert_true(e.details() == "No member of enum<Color> has the value 5", "CastError details")
+    }
+
+    const colors: list<enum<Color>!>! = [Color.Blue, Color.Red]
+    assert_true(colors[1] == Color.Red, "list of enumeration values")
+    const names: dict<enum<Color>!, string!>! = [Color.Blue: "blue", Color.Green: "green"]
+    assert_true(names[Color.Green] == "green", "enumeration values as dictionary keys")
+
+    // The builtin keyboard enumeration.
+    const key: enum<APICA::Key>! = APICA::Key.Space
+    assert_true(!APICA::IsKeyPressed(key), "key enumeration accepted by IsKeyPressed")
+    assert_true(APICA::Key.A == 1, "key values")
+
+    init_done = true
+}
+
+entry init {
+    run_init_checks()
+}
+
+entry update {
+    assert_true(init_done, "init ran to completion")
+    APICA::QuitApp()
+}
+
+entry quit {}

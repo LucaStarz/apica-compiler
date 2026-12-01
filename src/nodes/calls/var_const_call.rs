@@ -1,6 +1,7 @@
 use std::io::Write;
 use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
 use apica_common::utils::InternalError;
+use apica_common::values::TypeValue;
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
 use crate::nodes::literals::literal::NodeLiteral;
@@ -11,15 +12,47 @@ use crate::utils::position::Position;
 #[derive(Debug, Clone)]
 pub struct NodeVarConstCall {
     pub name: String,
+    /// Set by the analyzer when `name` is a user function used as a value: its
+    /// analyzer index and its `function<…>` type.
+    pub function: Option<(u16, TypeValue)>,
 }
 
 impl NodeVarConstCall {
+    #[inline]
+    pub fn new(name: String) -> Self {
+        Self {
+            name,
+            function: None,
+        }
+    }
+
+    /// Reports an error when this names a function that an operator tries to modify
+    /// (assignment, `++`, `--`) or to reference (`&`): functions are not variables.
+    pub fn reject_function_target(&self, pos: Position, analyzer: &mut Analyzer) {
+        if self.function.is_some() {
+            analyzer.report_error(
+                pos,
+                format!(
+                    "`{}` is a function, not a variable: it cannot be assigned, incremented \
+                     or referenced",
+                    self.name
+                ),
+            );
+        }
+    }
+
     pub fn show(&self, indent: &str, io: &mut dyn Write) -> Result<(), InternalError> {
         writeln!(io, "{indent}NodeVarConstCall<name: {}>", self.name)
             .map_err(|_| InternalError::WriteFailed)
     }
 
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
+        if let Some((func_index, signature)) = &self.function {
+            emitter.write_op(ApicaBytecode::LoadFunction)?;
+            emitter.write_u16(emitter.function_slot(*func_index))?;
+            return emitter.write_type_value(signature);
+        }
+
         let entry = emitter.get_variable(&self.name);
         emitter.write_op(if entry.is_global {
             ApicaBytecode::LoadGlobal
@@ -36,13 +69,38 @@ impl NodeVarConstCall {
         analyzer: &mut Analyzer,
     ) -> Result<(), InternalError> {
         let Some(sym) = analyzer.lookup_symbol(&self.name).cloned() else {
-            analyzer.report_error(pos, format!("Undefined identifier `{}`", self.name));
+            if let Some(func) = analyzer.lookup_function(&self.name).cloned() {
+                analyzer.mark_function_used(&self.name);
+                if !self.name.contains("::") {
+                    analyzer.add_reference(pos, func.position, true);
+                }
+                let signature = Analyzer::function_symbol_type(&func);
+                info.associated_type = signature.clone();
+                self.function = Some((func.func_index, signature));
+                return Ok(());
+            }
+
+            if analyzer.is_uncaptured_local(&self.name) {
+                analyzer.report_error(
+                    pos,
+                    format!(
+                        "A lambda cannot use the local `{}` of the enclosing code: lambdas \
+                         only see their parameters and the globals",
+                        self.name
+                    ),
+                );
+            } else {
+                analyzer.report_error(pos, format!("Undefined identifier `{}`", self.name));
+            }
             info.associated_type = Analyzer::make_simple_type(TypeBytecode::Any, true);
             return Ok(());
         };
 
         analyzer.mark_symbol_used(&self.name);
-        analyzer.add_reference(pos, sym.position, false);
+        // A name of another file (`src/maths/utils::PI`) has no position in this one.
+        if !self.name.contains("::") {
+            analyzer.add_reference(pos, sym.position, false);
+        }
         info.associated_type = sym.var_type.clone();
         if sym.is_const {
             if let Some(cv) = sym.const_value {

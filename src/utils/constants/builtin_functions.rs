@@ -1,4 +1,5 @@
 use apica_common::bytecodes::{BuiltinFunctionBytecode, TypeBytecode};
+use apica_common::values::TypeValue;
 
 #[derive(Debug, Clone, Copy)]
 pub struct BuiltinParamInfo {
@@ -6,6 +7,18 @@ pub struct BuiltinParamInfo {
     pub param_type: TypeBytecode,
     pub is_nullable: bool,
     pub is_variadic: bool,
+    /// Enumeration whose values the parameter takes (`APICA::Key` for the keys).
+    pub enum_name: Option<&'static str>,
+}
+
+impl BuiltinParamInfo {
+    /// Type of the arguments the parameter accepts.
+    pub fn type_value(&self) -> TypeValue {
+        match self.enum_name {
+            Some(name) => TypeValue::enumeration(name, self.is_nullable),
+            None => TypeValue::new(self.param_type, self.is_nullable),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -21,95 +34,105 @@ const P_PATH: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     param_type: TypeBytecode::String,
     is_nullable: false,
     is_variadic: false,
+    enum_name: None,
 }];
 const P_VAR_ANY: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "args",
     param_type: TypeBytecode::Any,
     is_nullable: true,
     is_variadic: true,
+    enum_name: None,
 }];
 const P_TITLE: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "title",
     param_type: TypeBytecode::String,
     is_nullable: false,
     is_variadic: false,
+    enum_name: None,
 }];
 const P_RESIZABLE: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "resizable",
     param_type: TypeBytecode::Bool,
     is_nullable: false,
     is_variadic: false,
+    enum_name: None,
 }];
 const P_RGB: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "r", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false },
-    BuiltinParamInfo { name: "g", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false },
-    BuiltinParamInfo { name: "b", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false },
+    BuiltinParamInfo { name: "r", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "g", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "b", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
 ];
 const P_SIZE: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "width", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false },
-    BuiltinParamInfo { name: "height", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false },
+    BuiltinParamInfo { name: "width", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "height", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
 ];
 const P_KEY: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "key",
     param_type: TypeBytecode::UnsignedInt,
     is_nullable: false,
     is_variadic: false,
+    enum_name: Some(crate::core::analyzer::KEY_ENUM_NAME),
 }];
 const P_LOAD_SHEET: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "path", param_type: TypeBytecode::String, is_nullable: false, is_variadic: false },
-    BuiltinParamInfo { name: "columns", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false },
-    BuiltinParamInfo { name: "rows", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false },
+    BuiltinParamInfo { name: "path", param_type: TypeBytecode::String, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "columns", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "rows", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
 ];
 const P_SHEET: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "spritesheet",
     param_type: TypeBytecode::UnsignedInt,
     is_nullable: false,
     is_variadic: false,
+    enum_name: None,
 }];
 const P_DRAW_SPRITE: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "spritesheet", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false },
-    BuiltinParamInfo { name: "frame", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false },
-    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false },
-    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false },
+    BuiltinParamInfo { name: "spritesheet", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "frame", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
 ];
 const P_LANG: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "language",
     param_type: TypeBytecode::String,
     is_nullable: false,
     is_variadic: false,
+    enum_name: None,
 }];
 const P_FMT_DT: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "timestamp", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false },
-    BuiltinParamInfo { name: "format", param_type: TypeBytecode::String, is_nullable: false, is_variadic: false },
+    BuiltinParamInfo { name: "timestamp", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "format", param_type: TypeBytecode::String, is_nullable: false, is_variadic: false, enum_name: None },
 ];
 const P_FMT: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "format",
     param_type: TypeBytecode::String,
     is_nullable: false,
     is_variadic: false,
+    enum_name: None,
 }];
 const P_FONT: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "font",
     param_type: TypeBytecode::UnsignedInt,
     is_nullable: false,
     is_variadic: false,
+    enum_name: None,
 }];
 const P_DISPLAY_TEXT: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "font", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false },
-    BuiltinParamInfo { name: "text", param_type: TypeBytecode::String, is_nullable: false, is_variadic: false },
-    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false },
-    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false },
-    BuiltinParamInfo { name: "size", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false },
+    BuiltinParamInfo { name: "font", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "text", param_type: TypeBytecode::String, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "size", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
 ];
 const P_LOAD_SHADER: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "vertex_path", param_type: TypeBytecode::String, is_nullable: true, is_variadic: false },
-    BuiltinParamInfo { name: "fragment_path", param_type: TypeBytecode::String, is_nullable: true, is_variadic: false },
+    BuiltinParamInfo { name: "vertex_path", param_type: TypeBytecode::String, is_nullable: true, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "fragment_path", param_type: TypeBytecode::String, is_nullable: true, is_variadic: false, enum_name: None },
 ];
 const P_SHADER: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "shader",
     param_type: TypeBytecode::UnsignedInt,
     is_nullable: false,
     is_variadic: false,
+    enum_name: None,
 }];
 
 pub fn lookup_builtin_function(name: &str) -> Option<BuiltinFunctionInfo> {

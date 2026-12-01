@@ -72,6 +72,18 @@ impl NodeUnaryOperation {
     ) -> Result<(), InternalError> {
         self.operand.analyze(analyzer)?;
         let eff_op = self.operand.effective().clone();
+        if matches!(
+            self.operator,
+            TokenKind::PlusPlus | TokenKind::MinusMinus | TokenKind::Ampersand
+        ) && NodeBinaryOperation::is_imported_name(&self.operand)
+        {
+            analyzer.report_error(
+                pos,
+                "Cannot modify or reference a variable of another file: export a function that uses it",
+            );
+            info.associated_type = eff_op.info.associated_type;
+            return Ok(());
+        }
 
         if matches!(self.operator, TokenKind::PlusPlus | TokenKind::MinusMinus) {
             if let Some(root) = NodeBinaryOperation::extract_root_var_name(&eff_op) {
@@ -83,6 +95,7 @@ impl NodeUnaryOperation {
                 }
             }
             if let NodeContent::VarConstCall(vc) = &eff_op.content {
+                vc.reject_function_target(pos, analyzer);
                 analyzer.mark_symbol_mutated(&vc.name);
                 if let Some(sym) = analyzer.lookup_symbol(&vc.name) {
                     if sym.is_const {
@@ -117,6 +130,7 @@ impl NodeUnaryOperation {
             TokenKind::Bang => Analyzer::make_simple_type(TypeBytecode::Bool, false),
             TokenKind::Ampersand => {
                 if let NodeContent::VarConstCall(vc) = &eff_op.content {
+                    vc.reject_function_target(pos, analyzer);
                     analyzer.mark_symbol_mutated(&vc.name);
                 }
                 TypeValue::with_contained(
@@ -142,6 +156,12 @@ impl NodeUnaryOperation {
                     }
                     Analyzer::make_simple_type(TypeBytecode::Any, true)
                 }
+            }
+            TokenKind::Minus | TokenKind::Tilde => {
+                // Arithmetic on an enumeration value gives a plain number.
+                let mut result = eff_op.info.associated_type;
+                result.enum_name = None;
+                result
             }
             _ => eff_op.info.associated_type,
         };
