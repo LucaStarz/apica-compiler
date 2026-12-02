@@ -53,6 +53,8 @@ pub struct ProgramAnalysis {
     pub references: Vec<SymbolReference>,
     pub functions: HashMap<String, FunctionSymbol>,
     pub enums: HashMap<String, EnumSymbol>,
+    /// Structures by internal name.
+    pub structs: HashMap<String, crate::core::structures::StructSymbol>,
     /// Items exported by each import of the main file, by alias.
     pub imported_items: HashMap<String, Vec<ExportedItem>>,
 }
@@ -128,6 +130,7 @@ impl Program {
             references: std::mem::take(&mut analyzer.references),
             functions: std::mem::take(&mut analyzer.functions),
             enums: std::mem::take(&mut analyzer.enums),
+            structs: std::mem::take(&mut analyzer.structs),
             imported_items,
         })
     }
@@ -395,6 +398,91 @@ pub(crate) mod tests {
         assert!(errors(&load_with(&root, "src/lib.apc", false)).is_empty());
         // Compilation: they are required.
         assert_eq!(missing(&load_with(&root, "src/lib.apc", true)), 4);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn structures_across_files() {
+        let root = temp_project(
+            "structures",
+            &[
+                ("src/main.apc", &format!("{MAIN_HEAD}import \"src/geo.apc\" as Geo\nentry init {{\n    var p: struct<Geo::Point>! = Geo::Point(1, 2)\n    p.move(1)\n    const q = Geo::Point()\n    APICA::LognInfo(p.x, q.sum(), p.secret, Geo::Hidden())\n    var z: struct<Geo::Hidden> = null\n}}\n")),
+                ("src/geo.apc", "export struct Point {\n    public var x: int! = 0\n    private var secret: int! = 0\n    constructor() {}\n    constructor(x: int!, y: int!) { this.x = x; this.secret = y }\n    public func move(dx: int!) { this.x += dx }\n    public func sum(): int! { return this.x + this.secret }\n}\nstruct Hidden {\n    constructor() {}\n}\n"),
+            ],
+        );
+        let program = load(&root);
+        let errors = errors(&program);
+        assert_eq!(
+            errors,
+            [
+                "Attribute `secret` of `Point` is private",
+                "`Hidden` is not exported by `src/geo.apc`",
+                "Invalid or unknown type <struct<Geo::Hidden>>",
+            ],
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn structure_rules_are_enforced() {
+        let code = concat!(
+            "struct NoConstructor {\n    public var a: uint\n}\n",
+            "struct P {\n",
+            "    private var x: uint!\n",
+            "    public const id: uint!\n",
+            "    var bare: uint\n",
+            "    constructor(x: uint!) { this.x = x }\n",
+            "    constructor(a: uint!) { this.x = a; this.id = 1 }\n",
+            "    constructor(x: uint!, id: uint!) {\n        this.x = x\n        this.id = id\n        this.id = 2\n        return\n    }\n",
+            "    public func get(): uint! { return x }\n",
+            "    public func set(v: uint!) { this.x = v }\n",
+            "    public func bump() { this.set(this.x + 1) }\n",
+            "    public func read(): uint! { return this.get() }\n",
+            "    private func secret(): uint! { return this.x }\n",
+            "    public func renew() { this.id = 3 }\n",
+            "}\n",
+            "func take(p: reference<struct<P>>): uint! { return p.get() }\n",
+            "entry init {\n",
+            "    const p = P(1, 2)\n",
+            "    p.bump()\n",
+            "    APICA::LognInfo(p.read(), p.x, p.secret(), p.nothing, p.missing())\n",
+            "    P(1, 2).bump()\n",
+            "    var q = P(1, 2)\n",
+            "    q.id = 4\n",
+            "    take(q)\n",
+            "    APICA::LognInfo(take(&q), P(1, 2, 3), this, P(1, 2).get())\n",
+            "    const r = P(1, 2)\n",
+            "    r.x = 1\n",
+            "}\n",
+        );
+        let root = temp_project("structure_rules", &[("src/main.apc", &format!("{MAIN_HEAD}{code}"))]);
+        let errors = errors(&load(&root));
+        let expected = [
+            "Every attribute and method of a structure must be declared `public` or `private`",
+            "`P` already has a constructor taking 1 parameter(s)",
+            "Structure `NoConstructor` must declare at least one constructor",
+            "This constructor of `P` must assign `this.id`: the attribute is not nullable and has no default value",
+            "The constant attribute `id` can only be assigned once",
+            "A constructor cannot use `return`: it always returns the instance it builds",
+            "Undefined identifier `x`: an attribute is accessed with `this.x`",
+            "Cannot modify the constant attribute `id`: it is only assigned by a constructor",
+            "Attribute `x` of `P` is private",
+            "Method `secret` of `P` is private",
+            "`P` has no attribute `nothing`",
+            "`P` has no method `missing`",
+            "Argument for `p` in `take` expects <reference<struct<P>>>, got <struct<P>!>",
+            "`P` has no constructor taking 3 argument(s) (constructors take 1, 2)",
+            "`this` only exists in the constructors and methods of a structure",
+            "Attribute `x` of `P` is private",
+            "Cannot modify an attribute of the constant `r`",
+            "`P.bump` modifies its instance and cannot be called on the constant `p`",
+            "`P.bump` modifies its instance and cannot be called on a temporary value",
+        ];
+        for message in expected {
+            assert!(errors.iter().any(|e| e == message), "missing `{message}` in {errors:#?}");
+        }
+        // Reading methods are fine on constants and temporaries.
+        assert!(!errors.iter().any(|e| e.contains("`P.read`") || e.contains("`P.get`")), "{errors:#?}");
         let _ = std::fs::remove_dir_all(root);
     }
 }

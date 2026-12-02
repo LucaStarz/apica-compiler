@@ -32,7 +32,7 @@ impl NodeCompound {
             emitter.write_enter_scope()?;
         }
         for node in &self.nodes {
-            node.emit(emitter)?;
+            emitter.emit_statement(node)?;
         }
         if inner {
             emitter.write_exit_scope()?;

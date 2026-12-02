@@ -54,6 +54,11 @@ const KEYWORD_SNIPPETS: &[(&str, &str)] = &[
     ("func", "func ${1:name}(${2}) {\n\t${0}\n}"),
     ("lambda", "lambda(${1}) {\n\t${0}\n}"),
     ("enum", "enum ${1:Name} {\n\t${0}\n}"),
+    ("struct", "struct ${1:Name} {\n\tpublic var ${2:name}: ${3:type}\n\n\tconstructor() {\n\t\t${0}\n\t}\n}"),
+    ("constructor", "constructor(${1}) {\n\t${0}\n}"),
+    ("public", "public "),
+    ("private", "private "),
+    ("this", "this"),
     ("import", "import (\n\t\"${1:src/file.apc}\" as ${2:Name},\n)"),
     ("export", "export "),
     ("entry", "entry ${1|init,update,quit|} {\n\t${0}\n}"),
@@ -88,6 +93,7 @@ const CK_CONSTANT: u8 = 21;
 const CK_ENUM: u8 = 13;
 const CK_ENUM_MEMBER: u8 = 20;
 const CK_TYPE: u8 = 25;
+const CK_STRUCT: u8 = 22;
 
 fn is_ident_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_' || c >= 0x80
@@ -117,7 +123,7 @@ fn builtin_return_repr(info: &BuiltinFunctionInfo) -> String {
     match info.return_detail {
         ReturnDetail::Plain => info.return_type.repr().to_string(),
         ReturnDetail::Enumeration(name) => format!("enum<{name}>"),
-        ReturnDetail::ListOf(item) => format!("{}<{}!>", info.return_type.repr(), item.repr()),
+        ReturnDetail::StructList(name) => format!("{}<struct<{name}>!>", info.return_type.repr()),
     }
 }
 
@@ -147,7 +153,7 @@ fn builtin_signature(name: &str, info: &BuiltinFunctionInfo) -> Signature {
 }
 
 fn user_signature(func: &FunctionSymbol, source: &SourceText) -> Signature {
-    let mut label = format!("{}(", func.name);
+    let mut label = format!("{}(", crate::nodes::declarations::structure::display_function_name(&func.name));
     let mut params = Vec::new();
     for (i, p) in func.params.iter().enumerate() {
         if i > 0 {
@@ -284,7 +290,8 @@ pub fn compute_hover(documents: &HashMap<String, DocumentState>, payload: &str) 
         } else if let Some(sym) = doc.symbol_declared_at(reference.declaration) {
             with_doc(symbol_label(sym), doc_comment(&doc.source, sym.position))
         } else {
-            enum_hover_at(doc, reference.declaration)?
+            enum_hover_at(doc, reference.declaration)
+                .or_else(|| struct_hover_at(doc, reference.declaration))?
         };
         (markdown, reference.usage)
     } else {
@@ -319,6 +326,58 @@ fn enum_label(enumeration: &EnumSymbol) -> String {
         .map(|m| format!("    {} = {}", m.name, m.value))
         .collect();
     format!("enum {} {{\n{}\n}}", enumeration.name, members.join(",\n"))
+}
+
+/// `struct Vector2 { … }`: its attributes and the signatures of its methods.
+fn struct_label(doc: &DocumentState, symbol: &crate::core::structures::StructSymbol) -> String {
+    let visibility = |public: bool| if public { "public" } else { "private" };
+    let mut lines: Vec<String> = symbol
+        .fields
+        .iter()
+        .map(|f| {
+            format!(
+                "    {} {} {}: {}",
+                visibility(f.is_public),
+                if f.is_const { "const" } else { "var" },
+                f.name,
+                f.field_type
+            )
+        })
+        .collect();
+    for ctor in &symbol.constructors {
+        if let Some(func) = doc.functions.get(&ctor.function_key) {
+            let sig = user_signature(func, &doc.source).label;
+            let params = sig.split_once('(').map_or("", |(_, rest)| rest);
+            lines.push(format!("    constructor({}", params.trim_end_matches(|c| c != ')')));
+        }
+    }
+    for method in &symbol.methods {
+        if let Some(func) = doc.functions.get(&method.function_key) {
+            let sig = user_signature(func, &doc.source).label;
+            let rest = sig.split_once('(').map_or("", |(_, rest)| rest);
+            lines.push(format!("    {} func {}({rest}", visibility(method.is_public), method.name));
+        }
+    }
+    format!("struct {} {{\n{}\n}}", symbol.plain_name(), lines.join("\n"))
+}
+
+/// Hover of a user structure or attribute declared at `declaration`.
+fn struct_hover_at(doc: &DocumentState, declaration: Position) -> Option<String> {
+    for symbol in doc.structs.values() {
+        if symbol.name.contains("::") {
+            continue;
+        }
+        if symbol.position == declaration {
+            return Some(with_doc(struct_label(doc, symbol), doc_comment(&doc.source, declaration)));
+        }
+        if let Some(field) = symbol.fields.iter().find(|f| f.position == declaration) {
+            return Some(with_doc(
+                format!("{}.{}: {}", symbol.plain_name(), field.name, field.field_type),
+                doc_comment(&doc.source, declaration),
+            ));
+        }
+    }
+    None
 }
 
 /// Hover of a user enumeration or enumeration member declared at `declaration`.
@@ -383,7 +442,8 @@ fn hover_markdown_for_token(doc: &DocumentState, kind: TokenKind, text: &str) ->
         let expected_ty = match spec {
             SpecificationBytecode::Title
             | SpecificationBytecode::Id
-            | SpecificationBytecode::Version => "string!",
+            | SpecificationBytecode::Version
+            | SpecificationBytecode::Icon => "string!",
             SpecificationBytecode::LoggerActivation => "bool!",
             _ => "uint!",
         };
@@ -478,6 +538,9 @@ enum CompletionContext {
     Method,
     /// After `Name.` where `Name` is an enumeration (`APICA::Key.` included).
     EnumMember(String),
+    /// After `instance.`: the attributes and methods of a structure, private ones
+    /// included when the instance is `this`.
+    StructMember(String, bool),
     /// After `:` in a declaration, `<` of a generic, or `as`.
     Type,
     /// A field name inside `specs { … }`.
@@ -512,6 +575,11 @@ fn detect_context(doc: &DocumentState, before: &str, offset: u32) -> CompletionC
         if doc.enums.contains_key(&qualified) {
             return CompletionContext::EnumMember(qualified);
         }
+        if let Some(sym) = visible_symbols(doc, Some(offset)).into_iter().rev().find(|s| s.name == owner)
+            && let Some(key) = Analyzer::struct_of_type(&sym.var_type)
+        {
+            return CompletionContext::StructMember(key.to_string(), owner == "this");
+        }
         let prev = head[..head.len() - 1].bytes().last();
         if !prev.is_some_and(|c| c.is_ascii_digit()) {
             return CompletionContext::Method;
@@ -527,7 +595,7 @@ fn detect_context(doc: &DocumentState, before: &str, offset: u32) -> CompletionC
     }
     if let Some(rest) = trimmed.strip_suffix('<') {
         let word = trailing_word(rest.trim_end());
-        if word == "typeof" || word == "enum" || TypeBytecode::from_name(word).is_some() {
+        if word == "typeof" || word == "enum" || word == "struct" || TypeBytecode::from_name(word).is_some() {
             return CompletionContext::Type;
         }
     }
@@ -582,6 +650,7 @@ fn imported_item_completion(item: &ExportedItem) -> Completion {
         ExportKind::Constant => CK_CONSTANT,
         ExportKind::Function => CK_FUNCTION,
         ExportKind::Enumeration => CK_ENUM,
+        ExportKind::Structure => CK_STRUCT,
         ExportKind::Import => CK_MODULE,
     };
     let completion = Completion::new(&item.name, kind, &item.detail);
@@ -602,6 +671,27 @@ fn enum_member_items(items: &mut Vec<Completion>, enumeration: &EnumSymbol) {
     }
 }
 
+fn struct_member_items(
+    items: &mut Vec<Completion>,
+    doc: &DocumentState,
+    symbol: &crate::core::structures::StructSymbol,
+    with_private: bool,
+) {
+    for field in symbol.fields.iter().filter(|f| f.is_public || with_private) {
+        items.push(Completion::new(&field.name, CK_PROPERTY, field.field_type.to_string()));
+    }
+    for method in symbol.methods.iter().filter(|m| m.is_public || with_private) {
+        let detail = doc
+            .functions
+            .get(&method.function_key)
+            .map(|f| user_signature(f, &doc.source).label)
+            .unwrap_or_default();
+        items.push(
+            Completion::new(&method.name, CK_METHOD, detail).snippet(format!("{}(${{0}})", method.name)),
+        );
+    }
+}
+
 fn method_items(items: &mut Vec<Completion>) {
     for &name in ALL_BUILTIN_METHOD_NAMES {
         if let Some(info) = lookup_builtin_method(name) {
@@ -618,6 +708,10 @@ fn type_items(items: &mut Vec<Completion>, doc: Option<&DocumentState>) {
     items.push(Completion::new("enum", CK_TYPE, "type").snippet("enum<${1}>"));
     for name in doc.iter().flat_map(|d| d.enums.keys()) {
         items.push(Completion::new(name, CK_ENUM, "enum"));
+    }
+    items.push(Completion::new("struct", CK_TYPE, "type").snippet("struct<${1}>"));
+    for name in doc.iter().flat_map(|d| d.structs.keys()).filter(|n| !n.contains("::")) {
+        items.push(Completion::new(name, CK_STRUCT, "struct"));
     }
     for ty in TypeBytecode::SOURCE_NAMEABLE {
         let name = ty.repr();
@@ -643,7 +737,8 @@ fn specification_items(items: &mut Vec<Completion>) {
         let (detail, snippet) = match spec {
             SpecificationBytecode::Title
             | SpecificationBytecode::Id
-            | SpecificationBytecode::Version => ("string!", format!("{name}: \"${{1}}\"")),
+            | SpecificationBytecode::Version
+            | SpecificationBytecode::Icon => ("string!", format!("{name}: \"${{1}}\"")),
             SpecificationBytecode::LoggerActivation => {
                 ("bool!", format!("{name}: ${{1|true,false|}}"))
             }
@@ -704,7 +799,12 @@ fn general_items(items: &mut Vec<Completion>, doc: Option<&DocumentState>, offse
         return;
     };
     let mut seen = HashSet::new();
-    let mut functions: Vec<&FunctionSymbol> = doc.functions.values().collect();
+    // Constructors and methods are reached through their structure, not by name.
+    let mut functions: Vec<&FunctionSymbol> = doc
+        .functions
+        .values()
+        .filter(|f| !f.name.contains(crate::nodes::declarations::structure::MEMBER_SEPARATOR))
+        .collect();
     functions.sort_by_key(|f| f.position.start);
     for func in functions {
         seen.insert(func.name.as_str());
@@ -745,6 +845,11 @@ pub fn compute_completion(documents: &HashMap<String, DocumentState>, payload: &
                 CompletionContext::EnumMember(name) => {
                     if let Some(enumeration) = doc.enums.get(&name) {
                         enum_member_items(&mut items, enumeration);
+                    }
+                }
+                CompletionContext::StructMember(key, with_private) => {
+                    if let Some(symbol) = doc.structs.get(&key) {
+                        struct_member_items(&mut items, doc, symbol, with_private);
                     }
                 }
                 CompletionContext::Type => type_items(&mut items, Some(doc)),
@@ -965,7 +1070,9 @@ pub fn compute_semantic_tokens(
             && doc.source.text_from(doc.tokens[idx - 2].position).and_then(builtin_enum_name).is_some()
         {
             Some((ST_PROPERTY, MOD_READONLY | MOD_DEFAULT_LIBRARY))
-        } else if doc.enums.get(text).is_some_and(|e| e.position.is_some()) {
+        } else if doc.enums.get(text).is_some_and(|e| e.position.is_some())
+            || doc.structs.contains_key(text)
+        {
             Some((ST_TYPE, 0))
         } else if prev_kind == Some(TokenKind::Entrypoint) {
             Some((ST_FUNCTION, MOD_DECLARATION))

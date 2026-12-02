@@ -37,6 +37,14 @@ impl NodeReturn {
         info: &mut NodeInfo,
         analyzer: &mut Analyzer,
     ) -> Result<(), InternalError> {
+        if analyzer.current_member.as_ref().is_some_and(|m| {
+            m.kind == crate::nodes::declarations::structure::MemberKind::Constructor
+        }) {
+            analyzer.report_error(
+                pos,
+                "A constructor cannot use `return`: it always returns the instance it builds",
+            );
+        }
         if let Some(expr) = &mut self.expression {
             expr.analyze(analyzer)?;
             let eff_type = expr.effective().info.associated_type.clone();

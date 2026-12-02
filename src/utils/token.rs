@@ -60,6 +60,7 @@ pub enum TokenKind {
     Func,
     Lambda,
     Enum,
+    Struct,
     Import,
     Export,
     True,

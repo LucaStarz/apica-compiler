@@ -5,6 +5,9 @@ specs {
     logger: true,
 }
 
+func one(): int! { return 1 }
+func nothing() {}
+
 func assert_true(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
@@ -45,6 +48,16 @@ entry init {
     for (var w: uint! = 0; w < words.length(); w++)
         total_len += words[w].length()
     assert_true(total_len == 6, "for over list with method calls")
+
+    // Statements whose value is unused must not pile up on the stack.
+    var long_sum: int! = 0
+    for (var t: int! = 0; t < 40000; t++) {
+        long_sum += one()
+        one()
+        nothing()
+        long_sum + 1
+    }
+    assert_true(long_sum == 40000, "long loop does not grow the stack")
 }
 
 entry update {

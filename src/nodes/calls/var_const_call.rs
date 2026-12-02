@@ -89,6 +89,21 @@ impl NodeVarConstCall {
                         self.name
                     ),
                 );
+            } else if self.name == crate::nodes::declarations::structure::THIS_NAME {
+                analyzer.report_error(
+                    pos,
+                    "`this` only exists in the constructors and methods of a structure",
+                );
+            } else if analyzer.current_member.as_ref().is_some_and(|m| {
+                analyzer.structs.get(&m.struct_key).is_some_and(|s| s.field(&self.name).is_some())
+            }) {
+                analyzer.report_error(
+                    pos,
+                    format!(
+                        "Undefined identifier `{0}`: an attribute is accessed with `this.{0}`",
+                        self.name
+                    ),
+                );
             } else {
                 analyzer.report_error(pos, format!("Undefined identifier `{}`", self.name));
             }
@@ -97,6 +112,9 @@ impl NodeVarConstCall {
         };
 
         analyzer.mark_symbol_used(&self.name);
+        if self.name == crate::nodes::declarations::structure::THIS_NAME {
+            analyzer.note_this_use();
+        }
         // A name of another file (`src/maths/utils::PI`) has no position in this one.
         if !self.name.contains("::") {
             analyzer.add_reference(pos, sym.position, false);

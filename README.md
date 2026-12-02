@@ -69,7 +69,10 @@ development; any other directory is stored under its own name. The menu installs
 ## A minimal program
 
 Every program needs a `specs` block (with `id`, `title` and `version`) and the three
-entrypoints `init`, `update` and `quit`.
+entrypoints `init`, `update` and `quit`. The other specs are optional: `width` /
+`height` (window), `renderer_width` / `renderer_height` (logical size), `logger` and
+`icon`, the path of the application's icon image relative to its directory
+(`"assets/icon.png"`), shown by the menu.
 
 ```apica
 specs {
@@ -103,6 +106,37 @@ casts (`x as float`), formatted strings (`$"Hello {name}!"`), function values an
 lambdas, enumerations (see below). Builtin functions
 live in the `APICA::` package (logging, window, keyboard, sprites, fonts, shaders,
 time…).
+
+### Collection methods
+
+Besides `length()` and `is_empty()`, these methods modify the list, string or
+dictionary they are called on:
+
+| Receiver        | Method                                                                         |
+| --------------- | ------------------------------------------------------------------------------ |
+| `list<T>`       | `push(value: T)`, `insert(index, value: T)`, `pop(): T`, `remove_at(index): T`, `clear()` |
+| `string`        | `push(text)` (a `string` or a `char`), `pop(): char!`, `clear()`               |
+| `dict<K, V>`    | `remove(key: K): V` (`null` for a missing key), `clear()`                      |
+
+A negative index counts from the end (`insert(-1, x)` inserts before the last
+element). `pop` on an empty list or string and an index out of bounds throw
+`IndexOutOfBoundsError`. The receiver must be a variable, an attribute or a reference:
+not a constant, nor a temporary value (`make().push(1)`, `grid[0].push(1)`). A list
+passed without `&` is a copy, so `push` changes the caller's list only through a
+reference:
+
+```apica
+func fill(target: reference<list<int!>!>!, count: int!) {
+    for (var i: int! = 0; i < count; i++) target.push(i)
+}
+
+entry init {
+    var numbers: list<int!>! = []
+    numbers.push(10)
+    fill(&numbers, 3)
+    APICA::LognInfo(numbers) // [10, 0, 1, 2]
+}
+```
 
 ```apica
 func check_age(age: int!): int! {
@@ -178,6 +212,62 @@ An `enum<Color>` only accepts values of `Color` (use `as` to convert a number); 
 `Color` value is a plain `uint` everywhere else. Keyboard keys are the builtin
 enumeration `APICA::Key`.
 
+### Structures
+
+A structure groups attributes and the methods that work on them:
+
+```apica
+enum Kind { Flat, Deep }
+
+struct Vector2 {
+    private var x: uint
+    private var y: uint = 0                    // default value
+    public const kind: enum<Kind>
+
+    constructor() { this.x = 0; this.kind = Kind.Flat }
+    constructor(x: uint, y: uint) { this.x = x; this.y = y }
+
+    public func getX(): uint { return this.x }
+    public func getY(): uint { return this.y }
+    public func setX(x: uint) { this.x = x }
+    public func add(other: reference<struct<Vector2>>): struct<Vector2> {
+        return Vector2(this.x + (*other).getX(), this.y + other.getY())
+    }
+}
+
+entry init {
+    const v: struct<Vector2> = Vector2()
+    const v1 = Vector2(12, 4)
+    APICA::LognInfo(v.add(&v1))                // Vector2 { x: 12, y: 4, kind: null }
+    var w = Vector2(1, 1)
+    w.setX(7)
+}
+```
+
+- Every attribute and method is `public` or `private`. A private member is only used
+  by the constructors and methods of its structure.
+- Inside a constructor or a method, attributes and methods are reached through `this`:
+  `this.x`, `this.getX()`. A bare `x` is not the attribute.
+- A structure has at least one constructor. Constructors are overloaded by their number
+  of parameters, are called by the structure name (`Vector2(12, 4)`) and return the new
+  instance: they cannot use `return`.
+- Before the constructor body runs, each attribute holds its default value (`null`
+  without one). Every constructor must assign the attributes that are neither nullable
+  nor given a default value.
+- A `const` attribute is only assigned by a constructor, once (`this.kind = …`), and
+  never if it has a default value.
+- The type of an instance is `struct<Vector2>` (`struct<Vector2>!` when it cannot be
+  null). Two instances are equal when their attributes are.
+- Instances, like lists, dictionaries and strings, are passed and assigned by copy.
+  `reference<struct<Vector2>>` and `&v` pass the instance itself; `r.x`, `r.getX()` and
+  `(*r).getX()` work through a reference.
+- A method may modify its instance (`w.setX(7)`), but not on a constant (`v.setX(7)`)
+  nor on a temporary value (`Vector2().setX(7)`): both are compile errors. A method
+  modifies its instance when it assigns an attribute of `this`, calls such a method on
+  `this`, or uses `this` other than to reach a member.
+- `export struct` makes a structure usable from the files importing this one:
+  `Geometry::Point(1, 2)`, `struct<Geometry::Point>`.
+
 ### Imports
 
 A file uses the exports of other files by importing them. Paths are relative to the
@@ -204,7 +294,8 @@ const c = MathUtils::double(12)
 const pi = MathUtils::Constants::PI
 ```
 
-Variables, constants, functions, enumerations and import entries can be exported. Each
+Variables, constants, functions, enumerations, structures and import entries can be
+exported. Each
 file has its own names, the imported files are initialized before the code using them,
 and the whole program compiles to a single `.apb`.
 

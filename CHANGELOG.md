@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0]
+
+Requires `apica-common` 0.8.0 (bytecode version 2).
+
+### Added
+
+- Structures: `struct Name { … }` with `public` / `private` attributes (`var` or
+  `const`, with an optional default value) and methods, and constructors overloaded by
+  their number of parameters. `this` gives access to the instance in constructors and
+  methods; the type of an instance is `struct<Name>`. `export struct` exports one.
+- Compile-time checks: at least one constructor per structure, a visibility on every
+  member, private members only used by their structure, non-nullable attributes without
+  default value assigned by every constructor, constant attributes assigned once by a
+  constructor, no `return` in a constructor, no modifying method called on a constant or
+  a temporary instance.
+- `&instance.attribute` gives a reference to an attribute.
+- Language server: completion of attributes and methods after `instance.` (private ones
+  after `this.`), `struct<…>` types, the `struct`, `constructor`, `public`, `private` and
+  `this` keywords, hover of structures and attributes, structures in the outline.
+- Shape builtins: `DrawRectangleAt(x, y, width, height, color)`,
+  `DrawRectangleOutlineAt`, `DrawCircleAt(x, y, radius, color)`, `DrawCircleOutlineAt`,
+  `DrawEllipseAt(x, y, radius_x, radius_y, color)`, `DrawEllipseOutlineAt` and
+  `DrawLineAt(x1, y1, x2, y2, thickness, color)`.
+- `icon` spec: path of the application's icon image, relative to its directory (an
+  absolute path or one with `..` is an error).
+- Builtin structure `APICA::AppInfo` (read-only attributes: `name` and one per spec).
+  `APICA::GetInstalledApps()` returns `list<struct<APICA::AppInfo>!>!` instead of the
+  names.
+- Builtins `LoadAppIcon(app_name)` and `DrawSprite2DScaledAt(spritesheet, frame, x, y,
+  width, height)`.
+- Collection methods that modify their receiver: `push`, `insert`, `pop`, `remove_at`
+  and `clear` on lists, `push`, `pop` and `clear` on strings, `remove` and `clear` on
+  dictionaries. Their arguments and result are typed against the receiver, which must
+  be a variable, an attribute or a reference (not a constant or a temporary value).
+
+### Fixed
+
+- Statements whose value is unused (`x = 1`, `f()`, `x++`…) no longer leave it on the
+  VM stack: a loop of more than about 16 000 iterations used to end in a stack overflow.
+- `value.` followed by `}` or `)` (an expression being typed) no longer swallows the
+  closing token, which broke the analysis of the rest of the file.
+
 ## [0.7.0]
 
 Requires `apica-common` 0.7.0.

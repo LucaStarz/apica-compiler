@@ -7,6 +7,14 @@ use std::io::Write;
 pub const NULL_TYPE_NAME: &str = "null";
 /// `enum<Name>`: a value of the enumeration `Name`, a `uint` at runtime.
 pub const ENUM_TYPE_NAME: &str = "enum";
+/// `struct<Name>`: an instance of the structure `Name`.
+pub const STRUCT_TYPE_NAME: &str = "struct";
+
+/// Give the internal names of enumerations and structures.
+struct Resolvers<'r> {
+    enum_key: &'r dyn Fn(&str) -> Option<String>,
+    struct_key: &'r dyn Fn(&str) -> Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeSpec {
@@ -16,15 +24,19 @@ pub struct TypeSpec {
 }
 
 impl TypeSpec {
-    /// Resolves the type; `enum_key` gives the internal name of the enumeration a
-    /// written name designates, if any.
-    pub fn resolve(&self, enum_key: &dyn Fn(&str) -> Option<String>) -> Option<TypeValue> {
-        self.resolve_inner(false, enum_key)
+    /// Resolves the type; `enum_key` and `struct_key` give the internal name of the
+    /// enumeration or the structure a written name designates, if any.
+    pub fn resolve(
+        &self,
+        enum_key: &dyn Fn(&str) -> Option<String>,
+        struct_key: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<TypeValue> {
+        self.resolve_inner(false, &Resolvers { enum_key, struct_key })
     }
 
     /// `null` names the return type of a function that returns nothing, so it is only
     /// accepted as the first type of `function<…>` (`allow_null`).
-    fn resolve_inner(&self, allow_null: bool, enum_key: &dyn Fn(&str) -> Option<String>) -> Option<TypeValue> {
+    fn resolve_inner(&self, allow_null: bool, names: &Resolvers) -> Option<TypeValue> {
         if self.name == NULL_TYPE_NAME {
             if !allow_null || !self.contained.is_empty() {
                 return None;
@@ -38,7 +50,16 @@ impl TypeSpec {
             if !inner.contained.is_empty() {
                 return None;
             }
-            return Some(TypeValue::enumeration(enum_key(&inner.name)?, self.is_nullable));
+            return Some(TypeValue::enumeration((names.enum_key)(&inner.name)?, self.is_nullable));
+        }
+        if self.name == STRUCT_TYPE_NAME {
+            let [inner] = self.contained.as_slice() else {
+                return None;
+            };
+            if !inner.contained.is_empty() {
+                return None;
+            }
+            return Some(TypeValue::structure((names.struct_key)(&inner.name)?, self.is_nullable));
         }
 
         let kind = TypeBytecode::from_name(&self.name)?;
@@ -68,7 +89,7 @@ impl TypeSpec {
         let mut children = Vec::with_capacity(self.contained.len());
         for (i, child_spec) in self.contained.iter().enumerate() {
             children.push(
-                child_spec.resolve_inner(kind == TypeBytecode::Function && i == 0, enum_key)?,
+                child_spec.resolve_inner(kind == TypeBytecode::Function && i == 0, names)?,
             );
         }
 

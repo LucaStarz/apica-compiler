@@ -24,6 +24,7 @@ use crate::nodes::declarations::import::NodeImport;
 use crate::nodes::declarations::lambda::NodeLambda;
 use crate::nodes::declarations::parameter::NodeParameter;
 use crate::nodes::declarations::specs::NodeDataSpecifications;
+use crate::nodes::declarations::structure::NodeStructDeclaration;
 use crate::nodes::declarations::var_const_decl::NodeVarConstDeclaration;
 use crate::nodes::literals::dict_literal::NodeDictLiteral;
 use crate::nodes::literals::list_literal::NodeListLiteral;
@@ -92,6 +93,7 @@ pub enum NodeContent {
     FunctionDecl(NodeFunctionDeclaration),
     Lambda(NodeLambda),
     EnumDecl(NodeEnumDeclaration),
+    StructDecl(NodeStructDeclaration),
     EnumChecker(NodeEnumChecker),
     Import(NodeImport),
 
@@ -125,6 +127,34 @@ impl Node {
     #[inline]
     pub fn effective(&self) -> &Node {
         self.info.optimized_result.as_deref().unwrap_or(self)
+    }
+
+    /// Whether emitting this node as a statement leaves a value on the stack, which
+    /// [`Emitter::emit_statement`] then discards.
+    pub fn leaves_value_as_statement(&self) -> bool {
+        let target = self.effective();
+        match &target.content {
+            // A call through a function value records whether it keeps the result; a direct
+            // call pushes one exactly when the function returns a value.
+            NodeContent::FunctionCall(call) if call.callee.is_some() => call.wants_value,
+            NodeContent::FunctionCall(_) => !target.info.is_void,
+            // A builtin call only pushes a result when the builtin returns one.
+            NodeContent::PackageCall(_) => target.info.associated_type.kind != TypeBytecode::Null,
+            // A method call pushes a result when the method returns one.
+            NodeContent::BinaryOp(op) if op.method_call().is_some() => {
+                op.method_call().is_some_and(|call| !call.info.is_void)
+            }
+            NodeContent::BinaryOp(op) => !op.consumes_its_value(),
+            NodeContent::UnaryOp(_)
+            | NodeContent::TernaryOp(_)
+            | NodeContent::VarConstCall(_)
+            | NodeContent::Typeof(_)
+            | NodeContent::Literal(_)
+            | NodeContent::ListLiteral(_)
+            | NodeContent::DictLiteral(_)
+            | NodeContent::Lambda(_) => true,
+            _ => false,
+        }
     }
 
     pub fn show(&self, indent: &str, io: &mut dyn Write) -> Result<(), InternalError> {
@@ -162,6 +192,7 @@ impl Node {
             NodeContent::FunctionDecl(node) => node.show(indent, io),
             NodeContent::Lambda(node) => node.show(indent, io),
             NodeContent::EnumDecl(node) => node.show(indent, io),
+            NodeContent::StructDecl(node) => node.show(indent, io),
             NodeContent::EnumChecker(node) => node.show(indent, io),
             NodeContent::Import(node) => node.show(indent, io),
             NodeContent::VarConstCall(node) => node.show(indent, io),
@@ -209,7 +240,7 @@ impl Node {
             NodeContent::Specifications(node) => node.emit(emitter),
             NodeContent::FunctionDecl(node) => node.emit(emitter),
             NodeContent::Lambda(node) => node.emit(emitter),
-            NodeContent::EnumDecl(_) | NodeContent::Import(_) => Ok(()),
+            NodeContent::EnumDecl(_) | NodeContent::StructDecl(_) | NodeContent::Import(_) => Ok(()),
             NodeContent::EnumChecker(node) => node.emit(emitter),
             NodeContent::VarConstCall(node) => node.emit(emitter),
             NodeContent::PackageCall(node) => node.emit(emitter),
@@ -252,6 +283,10 @@ impl Node {
             NodeContent::FunctionDecl(node) => node.analyze(pos, &mut self.info, analyzer)?,
             NodeContent::Lambda(node) => node.analyze(pos, &mut self.info, analyzer)?,
             // Registered (and checked) before the rest of the program.
+            NodeContent::StructDecl(node) => {
+                analyzer.analyze_struct_declaration(node)?;
+                self.info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
+            }
             NodeContent::EnumDecl(_) | NodeContent::EnumChecker(_) | NodeContent::Import(_) => {
                 self.info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
             }

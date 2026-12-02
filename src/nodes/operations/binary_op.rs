@@ -16,6 +16,8 @@ pub struct NodeBinaryOperation {
     pub operator: TokenKind,
     pub left: Box<Node>,
     pub right: Option<Box<Node>>,
+    /// Set by the analyzer for `instance.attribute`: index of the attribute.
+    pub field_index: Option<u16>,
 }
 
 impl NodeBinaryOperation {
@@ -45,14 +47,17 @@ impl NodeBinaryOperation {
         increment: bool,
         postfix: bool,
     ) -> Result<bool, InternalError> {
-        let (Some(index_expr), NodeContent::VarConstCall(vc)) = (&self.right, &self.left.content)
-        else {
+        let Some(index_expr) = &self.right else {
             return Ok(false);
         };
-        if self.operator != TokenKind::LeftBracket {
+        let supported = match &self.left.content {
+            NodeContent::VarConstCall(_) => true,
+            NodeContent::BinaryOp(access) => access.field_index.is_some(),
+            _ => false,
+        };
+        if self.operator != TokenKind::LeftBracket || !supported {
             return Ok(false);
         }
-        let entry = emitter.get_variable(&vc.name);
 
         if postfix {
             self.emit(emitter)?;
@@ -67,16 +72,100 @@ impl NodeBinaryOperation {
             ApicaBytecode::Subtract
         })?;
         emitter.write_op(ApicaBytecode::IndexAssign)?;
-        emitter.write_op(if entry.is_global {
-            ApicaBytecode::StoreGlobal
-        } else {
-            ApicaBytecode::StoreVar
-        })?;
-        emitter.write_u16(entry.slot)?;
+        Self::emit_store_container(&self.left, emitter)?;
         if !postfix {
             self.emit(emitter)?;
         }
         Ok(true)
+    }
+
+    /// Whether the emitted code leaves nothing on the stack: an assignment to an element
+    /// of a variable (`list[i] = v`) or of a dereferenced reference (`(*r)[i] = v`)
+    /// writes the container back without keeping a value.
+    pub fn consumes_its_value(&self) -> bool {
+        if self.right.is_none() || !Analyzer::is_assignment_operator(self.operator) {
+            return false;
+        }
+        let NodeContent::BinaryOp(index_op) = &self.left.content else {
+            return false;
+        };
+        index_op.operator == TokenKind::LeftBracket
+            && index_op.right.is_some()
+            && match &index_op.left.content {
+                NodeContent::VarConstCall(_) => true,
+                NodeContent::UnaryOp(deref) => deref.operator == TokenKind::Star,
+                NodeContent::BinaryOp(access) => access.field_index.is_some(),
+                _ => false,
+            }
+    }
+
+    /// Whether this is `instance.method(…)`.
+    pub fn method_call(&self) -> Option<&Node> {
+        let right = self.right.as_deref()?;
+        matches!(&right.content, NodeContent::FunctionCall(call) if call.is_method).then_some(right)
+    }
+
+    /// Writes the container updated by an element assignment (on the stack) back to
+    /// where it comes from, leaving nothing. `false` for an unsupported container.
+    fn emit_store_container(container: &Node, emitter: &mut Emitter) -> Result<bool, InternalError> {
+        match &container.content {
+            NodeContent::VarConstCall(vc) => {
+                let entry = emitter.get_variable(&vc.name);
+                emitter.write_op(if entry.is_global {
+                    ApicaBytecode::StoreGlobal
+                } else {
+                    ApicaBytecode::StoreVar
+                })?;
+                emitter.write_u16(entry.slot)?;
+                Ok(true)
+            }
+            NodeContent::BinaryOp(access) if access.field_index.is_some() => {
+                access.emit_field_store(emitter)?;
+                emitter.write_op(ApicaBytecode::Pop)?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// `FieldSet` of this attribute access: stores the value on the stack in it and
+    /// leaves the value.
+    pub(crate) fn emit_field_store(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
+        emitter.emit_place_ref(&self.left)?;
+        emitter.write_op(ApicaBytecode::FieldSet)?;
+        emitter.write_u16(self.field_index.unwrap_or_default())
+    }
+
+    /// `FieldGet` of this attribute access through a reference to its instance.
+    fn emit_field_load(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
+        emitter.emit_place_ref(&self.left)?;
+        emitter.write_op(ApicaBytecode::FieldGet)?;
+        emitter.write_u16(self.field_index.unwrap_or_default())
+    }
+
+    /// `++` / `--` on this attribute access. Leaves the old value (postfix) or the new
+    /// value (prefix).
+    pub(crate) fn emit_field_step(
+        &self,
+        emitter: &mut Emitter,
+        increment: bool,
+        postfix: bool,
+    ) -> Result<(), InternalError> {
+        if postfix {
+            self.emit_field_load(emitter)?;
+        }
+        self.emit_field_load(emitter)?;
+        emitter.write_value(&Value::UnsignedInteger(Some(1)))?;
+        emitter.write_op(if increment {
+            ApicaBytecode::Add
+        } else {
+            ApicaBytecode::Subtract
+        })?;
+        self.emit_field_store(emitter)?;
+        if postfix {
+            emitter.write_op(ApicaBytecode::Pop)?;
+        }
+        Ok(())
     }
 
     fn compound_arithmetic_op(op: TokenKind) -> ApicaBytecode {
@@ -114,6 +203,11 @@ impl NodeBinaryOperation {
                 && deref.operator == TokenKind::Star {
                     return emitter.emit_reference_step(&deref.operand, increment, true);
                 }
+            if let NodeContent::BinaryOp(access) = &self.left.content
+                && access.field_index.is_some()
+            {
+                return access.emit_field_step(emitter, increment, true);
+            }
             if let NodeContent::BinaryOp(index_op) = &self.left.content
                 && index_op.emit_index_step(emitter, increment, true)? {
                     return Ok(());
@@ -126,6 +220,19 @@ impl NodeBinaryOperation {
             };
         };
 
+        if let Some(field) = self.field_index {
+            self.left.emit(emitter)?;
+            emitter.write_op(ApicaBytecode::FieldGet)?;
+            return emitter.write_u16(field);
+        }
+        if let Some(call) = self.method_call() {
+            emitter.emit_place_ref(&self.left)?;
+            return call.emit(emitter);
+        }
+
+        if let Some(method) = self.place_method() {
+            return self.emit_place_method(method, emitter);
+        }
         if matches!(self.operator, TokenKind::Dot | TokenKind::QuestionDot) {
             self.left.emit(emitter)?;
             if let NodeContent::FunctionCall(fn_call) = &right.content {
@@ -172,6 +279,20 @@ impl NodeBinaryOperation {
         }
 
         if Analyzer::is_assignment_operator(self.operator) {
+            // 0. Attribute: `instance.attribute = val` or `instance.attribute += val`
+            if let NodeContent::BinaryOp(access) = &self.left.content
+                && access.field_index.is_some()
+            {
+                if self.operator == TokenKind::Equals {
+                    right.emit(emitter)?;
+                } else {
+                    access.emit_field_load(emitter)?;
+                    right.emit(emitter)?;
+                    emitter.write_op(Self::compound_arithmetic_op(self.operator))?;
+                }
+                return access.emit_field_store(emitter);
+            }
+
             // 1. Indexation : `arr[i] = val` ou `dict["k"] += val`
             if let NodeContent::BinaryOp(index_op) = &self.left.content
                 && index_op.operator == TokenKind::LeftBracket
@@ -191,14 +312,8 @@ impl NodeBinaryOperation {
 
                         emitter.write_op(ApicaBytecode::IndexAssign)?;
 
-                        if let NodeContent::VarConstCall(vc) = &index_op.left.content {
-                            let entry = emitter.get_variable(&vc.name);
-                            emitter.write_op(if entry.is_global {
-                                ApicaBytecode::StoreGlobal
-                            } else {
-                                ApicaBytecode::StoreVar
-                            })?;
-                            return emitter.write_u16(entry.slot);
+                        if Self::emit_store_container(&index_op.left, emitter)? {
+                            return Ok(());
                         } else if let NodeContent::UnaryOp(deref_op) = &index_op.left.content
                             && deref_op.operator == TokenKind::Star {
                                 deref_op.operand.emit(emitter)?;
@@ -433,7 +548,12 @@ impl NodeBinaryOperation {
                 return self.analyze_enum_member(&enum_name, pos, info, analyzer);
             }
 
+        let left_is_this = matches!(&self.left.content,
+            NodeContent::VarConstCall(vc) if vc.name == crate::nodes::declarations::structure::THIS_NAME);
+        analyzer.this_as_receiver =
+            left_is_this && matches!(self.operator, TokenKind::Dot | TokenKind::QuestionDot);
         self.left.analyze(analyzer)?;
+        analyzer.this_as_receiver = false;
         let eff_left = self.left.effective().clone();
         let mutates = self.right.is_none() || Analyzer::is_assignment_operator(self.operator);
         if mutates && Self::is_imported_name(&self.left) {
@@ -445,7 +565,9 @@ impl NodeBinaryOperation {
             return Ok(());
         }
 
+        let place_method = self.place_method();
         let Some(right_node) = &mut self.right else {
+            Self::check_attribute_mutation(&self.left, pos, analyzer);
             if let Some(root) = Self::extract_root_var_name(&eff_left) {
                 analyzer.mark_symbol_mutated(root);
             }
@@ -464,6 +586,16 @@ impl NodeBinaryOperation {
             return Ok(());
         };
 
+        if matches!(self.operator, TokenKind::Dot | TokenKind::QuestionDot)
+            && let Some(struct_key) = Analyzer::struct_of_type(&eff_left.info.associated_type)
+        {
+            let struct_key = struct_key.to_string();
+            return self.analyze_struct_member(&struct_key, pos, info, analyzer);
+        }
+
+        if let Some(method) = place_method {
+            return self.analyze_place_method(method, pos, info, analyzer);
+        }
         if matches!(self.operator, TokenKind::Dot | TokenKind::QuestionDot) {
             match &right_node.content {
                 NodeContent::FunctionCall(fn_call) => {
@@ -489,7 +621,9 @@ impl NodeBinaryOperation {
                     }
                 }
                 NodeContent::VarConstCall(vc) => {
-                    if let Some(m_info) = crate::utils::constants::lookup_builtin_method(&vc.name) {
+                    if let Some(m_info) = crate::utils::constants::lookup_builtin_method(&vc.name)
+                        .filter(|m| !m.bytecode.modifies_receiver())
+                    {
                         info.associated_type = Analyzer::make_simple_type(
                             m_info.return_type,
                             m_info.is_nullable || self.operator == TokenKind::QuestionDot,
@@ -651,8 +785,30 @@ impl NodeBinaryOperation {
                 analyzer.mark_symbol_mutated(root_name);
             }
 
+            if let NodeContent::BinaryOp(access) = &self.left.content
+                && access.field_index.is_some()
+            {
+                analyzer.check_field_mutation(&self.left, pos);
+                let field_type = eff_left.info.associated_type.clone();
+                if !Analyzer::is_type_compatible(&field_type, &eff_right.info.associated_type) {
+                    analyzer.report_error(
+                        right_node.position,
+                        format!(
+                            "Incompatible assignment of {} to {}",
+                            apica_common::operations::repr_type(&eff_right.info.associated_type),
+                            apica_common::operations::repr_type(&field_type)
+                        ),
+                    );
+                } else if self.operator == TokenKind::Equals {
+                    Analyzer::coerce(right_node, &field_type);
+                }
+                info.associated_type = field_type;
+                return Ok(());
+            }
+
             if let NodeContent::BinaryOp(index_op) = &self.left.content
                 && index_op.operator == TokenKind::LeftBracket {
+                    Self::check_attribute_mutation(&index_op.left, pos, analyzer);
                     let target_ty = &index_op.left.effective().info.associated_type;
                     if target_ty.kind == TypeBytecode::String {
                         analyzer.report_error(

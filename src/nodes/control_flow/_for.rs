@@ -32,7 +32,7 @@ impl NodeFor {
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
         emitter.write_enter_scope()?;
         if let Some(init_stmt) = &self.init {
-            init_stmt.emit(emitter)?;
+            emitter.emit_statement(init_stmt)?;
         }
 
         let loop_start = emitter.current_offset();
@@ -42,10 +42,10 @@ impl NodeFor {
         emitter.write_op(ApicaBytecode::JumpIfFalse)?;
         let exit_patch = emitter.emit_jump_placeholder()?;
 
-        self.body.emit(emitter)?;
+        emitter.emit_statement(&self.body)?;
         emitter.set_loop_continue_target()?;
         if let Some(end_stmt) = &self.end {
-            end_stmt.emit(emitter)?;
+            emitter.emit_statement(end_stmt)?;
         }
 
         emitter.emit_loop_back(loop_start)?;

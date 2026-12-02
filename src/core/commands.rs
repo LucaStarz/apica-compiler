@@ -335,6 +335,99 @@ mod tests {
         assert!(bytecode.windows(3).any(|w| w == [A::CallValue as u8, 1, 0]));
     }
 
+    /// Errors of a program whose `specs` block holds `specs` besides the required ones.
+    fn errors_with_specs(specs: &str) -> Vec<String> {
+        let code = format!(
+            "specs {{ id: \"a\", title: \"a\", version: \"1\", {specs} }}\nentry init {{}}\nentry update {{}}\nentry quit {{}}\n"
+        );
+        let mut context = Context::init(code);
+        let mut root = {
+            let mut parser = Parser::init(&mut context);
+            parser.parse()
+        };
+        Analyzer::init(&mut context).analyze_root(&mut root).unwrap();
+        context
+            .diagnostic_bag
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.message.clone())
+            .collect()
+    }
+
+    #[test]
+    fn icon_specification() {
+        for good in ["\"assets/icon.png\"", "\"icon.png\""] {
+            assert!(errors_with_specs(&format!("icon: {good}")).is_empty(), "{good}");
+        }
+        for bad in ["\"/etc/icon.png\"", "\"../other/icon.png\"", "\"\"", "\"C:/icon.png\""] {
+            let errors = errors_with_specs(&format!("icon: {bad}"));
+            assert!(errors.iter().any(|e| e.contains("Invalid icon path")), "{bad}: {errors:?}");
+        }
+        let errors = errors_with_specs("icon: 3");
+        assert!(errors.iter().any(|e| e.contains("icon")), "{errors:?}");
+    }
+
+    #[test]
+    fn installed_apps_are_app_info_structures() {
+        let ok = |body: &str| {
+            let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+            assert!(errors.is_empty(), "{body}: {errors:?}");
+        };
+        ok("const apps: list<struct<APICA::AppInfo>!>! = APICA::GetInstalledApps()\nAPICA::LognInfo(apps.length())");
+        ok("const apps = APICA::GetInstalledApps()\nfor (var i: uint! = 0; i < apps.length(); i++) {\n\
+            const app = apps[i]\nconst name: string! = app.name\nconst title: string = app.title\n\
+            const w: uint = app.width\nconst logger: bool = app.logger\n\
+            APICA::LognInfo(name, title, app.id, app.version, app.icon, w, app.height, app.renderer_width, app.renderer_height, logger)\n}");
+        let errors = analyzer_errors("func show(app: struct<APICA::AppInfo>!) { APICA::LognInfo(app.name) }\nentry init { show(APICA::GetInstalledApps()[0]) }");
+        assert!(errors.is_empty(), "{errors:?}");
+        ok("const icon: uint = APICA::LoadAppIcon(\"PONG\")\nif (icon != null) APICA::DrawSprite2DScaledAt(icon, 0, 1.0, 2.0, 32, 32)");
+
+        let err = |body: &str, expected: &str| {
+            let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("const apps: list<string!>! = APICA::GetInstalledApps()", "Cannot assign");
+        err("var app = APICA::GetInstalledApps()[0]\napp.title = \"x\"", "constant");
+        err("APICA::LognInfo(APICA::GetInstalledApps()[0].size)", "has no attribute `size`");
+    }
+
+    #[test]
+    fn modifying_methods_are_checked() {
+        let decls = "struct Bag {\n    public var items: list<int!>! = []\n    public const fixed: list<int!>! = []\n    constructor() {}\n    public func add(v: int!) { this.items.push(v) }\n}\nfunc make(): list<int!>! { return [] }\n";
+        let ok = |body: &str| {
+            let errors = analyzer_errors(&format!("{decls}entry init {{\n{body}\n}}"));
+            assert!(errors.is_empty(), "{body}: {errors:?}");
+        };
+        ok("var l: list<int!>! = []\nl.push(1)\nl.insert(0, 2)\nl.insert(-1, 3)\nconst a: int! = l.pop()\nconst b: int! = l.remove_at(0)\nl.clear()\nAPICA::LognInfo(a, b)");
+        ok("var f: list<float!>! = []\nf.push(1)");
+        ok("var s: string! = \"\"\ns.push(\"a\")\ns.push('b')\nconst c: char! = s.pop()\ns.clear()\nAPICA::LognInfo(c)");
+        ok("var d: dict<string!, int!>! = [:]\nconst v: int = d.remove(\"a\")\nd.clear()\nAPICA::LognInfo(v)");
+        ok("var l: list<int!>! = []\nconst r = &l\nr.push(1)\n(*r).push(2)");
+        ok("var b = Bag()\nb.add(1)\nb.items.push(2)");
+        ok("var grid: list<list<int!>!>! = []\ngrid.push([1])");
+
+        let err = |body: &str, expected: &str| {
+            let errors = analyzer_errors(&format!("{decls}entry init {{\n{body}\n}}"));
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("const l: list<int!>! = []\nl.push(1)", "Cannot modify the constant `l` with `push`");
+        err("var l: list<int!>! = []\nl.push(\"a\")", "Argument 1 of `push` expects <int!>, got <string!>");
+        err("var l: list<int!>! = []\nl.push()", "Method `push` takes 1 argument(s), got 0");
+        err("var l: list<int!>! = []\nl.insert(\"a\", 1)", "Argument 1 of `insert` expects <int> or <uint>");
+        err("var l: list<int!>! = []\nl.remove(1)", "Method `remove` is only available on dict, not on <list<int!>!>");
+        err("var l: list<int!>! = []\nl?.push(1)", "`?.push` cannot be used");
+        err("var l: list<int!>! = []\nconst s: string! = l.pop()", "Cannot assign");
+        err("var l: list<int!>! = []\nAPICA::LognInfo(l.push)", "Unknown member property `push`");
+        err("var s: string! = \"\"\ns.push(1)", "Argument 1 of `push` expects <string> or <char>");
+        err("var s: string! = \"\"\ns.insert(0, \"a\")", "Method `insert` is only available on list");
+        err("var n: int! = 1\nn.push(1)", "Method `push` is only available on list, string or dict");
+        err("make().push(1)", "call it on a variable, not on a temporary value");
+        err("var grid: list<list<int!>!>! = [[1]]\ngrid[0].push(2)", "not on a temporary value");
+        err("var b = Bag()\nb.fixed.push(1)", "Cannot modify the constant attribute `fixed` with `push`");
+        err("const b = Bag()\nb.add(1)", "the constant `b`");
+    }
+
     #[test]
     fn enumerations_are_type_checked() {
         let decls = "enum Color { Blue, Red = 0x23, Green }\nenum Other { A }\n";
@@ -349,7 +442,6 @@ mod tests {
         ok("APICA::SetSystemHourFormat(APICA::HourFormat.H12)");
         ok("const f: enum<APICA::HourFormat>! = APICA::GetSystemHourFormat()\nAPICA::SetSystemHourFormat(f)");
         ok("const h: uint! = APICA::GetSystemHourFormat()\nAPICA::LognInfo(h)");
-        ok("const apps: list<string!>! = APICA::GetInstalledApps()\nAPICA::LognInfo(apps.length())");
         ok("const v: string = APICA::GetAppVersion(\"Game\")\nAPICA::LognInfo(v)");
 
         let err = |body: &str, expected: &str| {

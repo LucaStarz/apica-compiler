@@ -1,0 +1,108 @@
+specs {
+    id: "test_modifying_methods",
+    title: "Test Modifying Methods",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+struct Bag {
+    public var items: list<int!>! = []
+    constructor() {}
+    public func add(value: int!) { this.items.push(value) }
+    public func count(): uint! { return this.items.length() }
+}
+
+global var log: list<string!>! = []
+
+func record(message: string!) { log.push(message) }
+func fill(target: reference<list<int!>!>!, count: int!) {
+    for (var i: int! = 0; i < count; i++) target.push(i)
+}
+func copy_and_push(values: list<int!>!): uint! {
+    values.push(99)
+    return values.length()
+}
+
+entry init {
+    // Lists.
+    var numbers: list<int!>! = []
+    numbers.push(1)
+    numbers.push(2)
+    numbers.insert(0, 0)
+    numbers.insert(-1, 5)
+    const expected: list<int!>! = [0, 1, 5, 2]
+    assert_true(numbers == expected, "push and insert")
+    assert_true(numbers.pop() == 2, "pop returns the last element")
+    assert_true(numbers.remove_at(1) == 1, "remove_at returns the element")
+    assert_true(numbers.length() == 2 && numbers[0] == 0 && numbers[1] == 5, "after pop and remove_at")
+
+    var floats: list<float!>! = [0.5]
+    floats.push(2)
+    assert_true(floats[1] == 2.0, "pushed int converted to float")
+
+    // Passed by copy: the caller's list does not change; by reference it does.
+    assert_true(copy_and_push(numbers) == 3 && numbers.length() == 2, "push on a copy")
+    fill(&numbers, 3)
+    const filled: list<int!>! = [0, 5, 0, 1, 2]
+    assert_true(numbers == filled, "push through a reference")
+    const r = &numbers
+    r.clear()
+    assert_true(numbers.is_empty(), "clear through a reference")
+
+    // Globals, attributes and `this`.
+    record("a")
+    record("b")
+    assert_true(log.length() == 2 && log[1] == "b", "push on a global")
+    var bag = Bag()
+    bag.add(4)
+    bag.items.push(5)
+    assert_true(bag.count() == 2 && bag.items[1] == 5, "push on attributes")
+
+    // Lists of lists: the inner list is reached through a variable.
+    var grid: list<list<int!>!>! = []
+    var row: list<int!>! = [1]
+    row.push(2)
+    grid.push(row)
+    assert_true(grid.length() == 1 && grid[0].length() == 2, "push a list")
+
+    // Errors.
+    var empty: list<int!>! = []
+    var caught = false
+    try { empty.pop() } catch (e: IndexOutOfBoundsError) { caught = true }
+    assert_true(caught, "pop on an empty list")
+    caught = false
+    try { empty.insert(3, 1) } catch (e: IndexOutOfBoundsError) { caught = true }
+    assert_true(caught, "insert out of bounds")
+
+    // Strings.
+    var text: string! = "ab"
+    text.push("cd")
+    text.push('!')
+    assert_true(text == "abcd!", "push on a string")
+    assert_true(text.pop() == '!', "pop on a string")
+    text.clear()
+    assert_true(text == "", "clear on a string")
+
+    // Dictionaries.
+    var ages: dict<string!, int!>! = ["ana": 30, "bob": 25]
+    assert_true(ages.remove("ana") == 30, "remove returns the value")
+    assert_true(ages.remove("ana") == null, "remove of a missing key")
+    assert_true(ages.length() == 1, "dict after remove")
+    ages.clear()
+    assert_true(ages.is_empty(), "clear on a dict")
+
+    // A long loop keeps the stack balanced.
+    var many: list<uint!>! = []
+    for (var i: uint! = 0; i < 20000; i++) many.push(i)
+    assert_true(many.length() == 20000 && many[19999] == 19999, "20000 pushes")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

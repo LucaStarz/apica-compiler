@@ -28,6 +28,9 @@ use crate::nodes::declarations::import::{ImportEntry, NodeImport};
 use crate::nodes::declarations::lambda::NodeLambda;
 use crate::nodes::declarations::parameter::NodeParameter;
 use crate::nodes::declarations::specs::NodeDataSpecifications;
+use crate::nodes::declarations::structure::{
+    self as structure, MemberInfo, MemberKind, NodeStructDeclaration, StructField,
+};
 use crate::nodes::declarations::var_const_decl::NodeVarConstDeclaration;
 use crate::nodes::literals::dict_literal::NodeDictLiteral;
 use crate::nodes::literals::list_literal::NodeListLiteral;
@@ -51,6 +54,9 @@ pub struct Parser<'a> {
     pub tokens: Vec<Token>,
     pub index: usize,
     pub pending_greater: u8,
+    /// Constructors and methods of the structure just parsed: top-level function
+    /// declarations placed right after it.
+    pending_members: Vec<Node>,
 }
 
 impl<'a> Parser<'a> {
@@ -70,6 +76,7 @@ impl<'a> Parser<'a> {
             tokens,
             index: 0,
             pending_greater: 0,
+            pending_members: Vec::new(),
         }
     }
 
@@ -85,6 +92,7 @@ impl<'a> Parser<'a> {
             let node = self.parse_statement(modifier);
             let is_eof = matches!(node.content, NodeContent::EndOfFile);
             nodes.push(node);
+            nodes.append(&mut self.pending_members);
             if is_eof {
                 break;
             }
@@ -109,6 +117,7 @@ impl<'a> Parser<'a> {
             TokenKind::Const => self.parse_var_const_declaration(true),
             TokenKind::Func => return self.parse_function_declaration(modifier),
             TokenKind::Enum => return self.parse_enum_declaration(modifier),
+            TokenKind::Struct => return self.parse_struct_declaration(modifier),
             TokenKind::Export => return self.parse_export(modifier),
             TokenKind::Import => return self.parse_import(modifier),
             TokenKind::Try => return self.parse_try_catch(modifier),
@@ -230,6 +239,7 @@ impl<'a> Parser<'a> {
                         operator: TokenKind::LeftBracket,
                         left: Box::new(left),
                         right: Some(Box::new(index_expression)),
+                        field_index: None,
                     }),
                     pos,
                 );
@@ -243,6 +253,7 @@ impl<'a> Parser<'a> {
                         operator: op_kind,
                         left: Box::new(left),
                         right: None,
+                        field_index: None,
                     }),
                     pos,
                 );
@@ -262,19 +273,38 @@ impl<'a> Parser<'a> {
                         operator: TokenKind::As,
                         left: Box::new(left),
                         right: Some(Box::new(right)),
+                        field_index: None,
                     }),
                     pos,
                 );
                 continue;
             }
 
-            let right = self.parse_binary_unary_expression(binary_precedence);
+            // `value.` followed by a closing token (being typed): the member is missing,
+            // and the closing token still ends its block or call.
+            let member_missing = matches!(op_kind, TokenKind::Dot | TokenKind::QuestionDot)
+                && matches!(
+                    self.get().kind,
+                    TokenKind::RightBrace
+                        | TokenKind::RightParenthesis
+                        | TokenKind::RightBracket
+                        | TokenKind::NewLine
+                        | TokenKind::EndOfFile
+                );
+            let right = if member_missing {
+                let missing = self.get().position;
+                self.report_error(missing, par_err::PAR_MEMBER_NAME_AWAITED);
+                Node::create(NodeContent::Bad, missing)
+            } else {
+                self.parse_binary_unary_expression(binary_precedence)
+            };
             let pos = Position::from(start_pos, right.position);
             left = Node::create(
                 NodeContent::BinaryOp(NodeBinaryOperation {
                     operator: op_kind,
                     left: Box::new(left),
                     right: Some(Box::new(right)),
+                    field_index: None,
                 }),
                 pos,
             );
@@ -611,7 +641,7 @@ impl<'a> Parser<'a> {
                 contained: Vec::new(),
             };
         }
-        if name_tok.kind != TokenKind::Identifier && name_tok.kind != TokenKind::Enum {
+        if !matches!(name_tok.kind, TokenKind::Identifier | TokenKind::Enum | TokenKind::Struct) {
             self.report_error(name_tok.position, invalid_type_err);
             return TypeSpec {
                 name: String::new(),
@@ -758,6 +788,7 @@ impl<'a> Parser<'a> {
                 func_index: 0,
                 is_used: true,
                 is_exported: false,
+                member: None,
             }),
             func_pos,
         )
@@ -878,7 +909,7 @@ impl<'a> Parser<'a> {
         }
         if !matches!(
             self.get().kind,
-            TokenKind::Var | TokenKind::Const | TokenKind::Func | TokenKind::Enum
+            TokenKind::Var | TokenKind::Const | TokenKind::Func | TokenKind::Enum | TokenKind::Struct
         ) {
             self.report_error(export_pos, par_err::PAR_EXPORT_WITHOUT_DECLARATION);
             return Node::create(NodeContent::Bad, export_pos);
@@ -889,6 +920,7 @@ impl<'a> Parser<'a> {
             NodeContent::VarConstDecl(decl) => decl.is_exported = true,
             NodeContent::FunctionDecl(decl) => decl.is_exported = true,
             NodeContent::EnumDecl(decl) => decl.is_exported = true,
+            NodeContent::StructDecl(decl) => decl.is_exported = true,
             _ => {}
         }
         node
@@ -1062,6 +1094,177 @@ impl<'a> Parser<'a> {
             }),
             name_tok.position,
         )
+    }
+
+    /// Parses `struct Name { members }`. Attributes become fields of the declaration;
+    /// constructors and methods become function declarations queued in
+    /// `pending_members`.
+    fn parse_struct_declaration(&mut self, modifier: ParserModifier) -> Node {
+        let keyword_pos = self.get().position;
+        self.advance();
+        self.skip_new_lines();
+        if modifier.inner_scope {
+            self.report_error(keyword_pos, par_err::PAR_STRUCT_OUT_OF_MAIN_SCOPE);
+        }
+
+        let name_tok = self.get();
+        if name_tok.kind != TokenKind::Identifier {
+            self.report_error(name_tok.position, par_err::PAR_STRUCT_WITHOUT_ID);
+            return Node::create(NodeContent::Bad, keyword_pos);
+        }
+        self.advance();
+        let name = self.token_text(name_tok);
+        self.skip_new_lines();
+        self.match_token(TokenKind::LeftBrace, par_err::PAR_STRUCT_WITHOUT_COMPOUND);
+
+        let mut fields = Vec::new();
+        let mut members = Vec::new();
+        let member_modifier = ParserModifier {
+            full_statement: true,
+            ..Default::default()
+        };
+        loop {
+            while matches!(self.get().kind, TokenKind::NewLine | TokenKind::SemiColon) {
+                self.advance();
+            }
+            let tok = self.get();
+            if tok.kind == TokenKind::RightBrace || tok.kind == TokenKind::EndOfFile {
+                break;
+            }
+
+            let visibility = match (tok.kind, self.token_text(tok).as_str()) {
+                (TokenKind::Identifier, structure::PUBLIC_KEYWORD) => Some(true),
+                (TokenKind::Identifier, structure::PRIVATE_KEYWORD) => Some(false),
+                _ => None,
+            };
+            if visibility.is_some() {
+                self.advance();
+            }
+            let tok = self.get();
+            let is_constructor = tok.kind == TokenKind::Identifier
+                && self.token_text(tok) == structure::CONSTRUCTOR_KEYWORD;
+
+            if is_constructor {
+                if visibility == Some(false) {
+                    self.report_error(tok.position, par_err::PAR_STRUCT_PRIVATE_CONSTRUCTOR);
+                }
+                members.push(self.parse_constructor(&name));
+                continue;
+            }
+            if visibility.is_none() {
+                self.report_error(tok.position, par_err::PAR_STRUCT_MEMBER_WITHOUT_VISIBILITY);
+            }
+            let is_public = visibility.unwrap_or(true);
+
+            match tok.kind {
+                TokenKind::Var | TokenKind::Const => {
+                    let decl = self.parse_statement(member_modifier);
+                    if let NodeContent::VarConstDecl(var) = decl.content {
+                        if var.value_type.is_none() {
+                            self.report_error(decl.position, par_err::PAR_STRUCT_FIELD_WITHOUT_TYPE);
+                        }
+                        fields.push(StructField {
+                            name: var.name,
+                            position: decl.position,
+                            is_public,
+                            is_const: var.is_const,
+                            field_type: var.value_type.unwrap_or_else(|| TypeSpec {
+                                name: "any".to_string(),
+                                is_nullable: true,
+                                contained: Vec::new(),
+                            }),
+                            default_value: var.expression,
+                        });
+                    }
+                }
+                TokenKind::Func => {
+                    let mut method = self.parse_function_declaration(member_modifier);
+                    if let NodeContent::FunctionDecl(decl) = &mut method.content {
+                        decl.member = Some(Box::new(MemberInfo {
+                            struct_name: name.clone(),
+                            kind: MemberKind::Method,
+                            is_public,
+                            member_name: decl.name.clone(),
+                            instance: None,
+                        }));
+                        decl.name = structure::method_function_name(&name, &decl.name);
+                    }
+                    members.push(method);
+                }
+                _ => {
+                    self.report_error(tok.position, par_err::PAR_STRUCT_INVALID_MEMBER);
+                    // Skips the rest of the line.
+                    while !matches!(
+                        self.get().kind,
+                        TokenKind::NewLine | TokenKind::RightBrace | TokenKind::EndOfFile
+                    ) {
+                        self.advance();
+                    }
+                }
+            }
+        }
+        self.match_token(TokenKind::RightBrace, par_err::PAR_STRUCT_UNTERMINATED);
+
+        self.pending_members.extend(members);
+        Node::create(
+            NodeContent::StructDecl(NodeStructDeclaration {
+                name,
+                fields,
+                is_exported: false,
+            }),
+            name_tok.position,
+        )
+    }
+
+    /// Parses `constructor(params) { body }` of the structure `struct_name`.
+    fn parse_constructor(&mut self, struct_name: &str) -> Node {
+        let tok = self.get();
+        self.advance();
+        self.match_token(
+            TokenKind::LeftParenthesis,
+            par_err::PAR_FUNC_WITHOUT_LEFT_PARENTHESIS,
+        );
+        let params = self.parse_function_params();
+        if self.get().kind == TokenKind::Colon {
+            self.report_error(self.get().position, par_err::PAR_CONSTRUCTOR_WITH_RETURN_TYPE);
+            self.parse_return_type();
+        }
+        self.skip_new_lines();
+        let body = self.parse_compound(ParserModifier {
+            function_scope: true,
+            ..Default::default()
+        });
+        Node::create(
+            NodeContent::FunctionDecl(NodeFunctionDeclaration {
+                name: structure::constructor_function_name(struct_name, params.len()),
+                params,
+                return_type: Some(TypeSpec {
+                    name: crate::utils::type_spec::STRUCT_TYPE_NAME.to_string(),
+                    is_nullable: false,
+                    contained: vec![TypeSpec {
+                        name: struct_name.to_string(),
+                        is_nullable: true,
+                        contained: Vec::new(),
+                    }],
+                }),
+                body: Box::new(body),
+                func_index: 0,
+                is_used: true,
+                is_exported: false,
+                member: Some(Box::new(MemberInfo {
+                    struct_name: struct_name.to_string(),
+                    kind: MemberKind::Constructor,
+                    is_public: true,
+                    member_name: structure::CONSTRUCTOR_KEYWORD.to_string(),
+                    instance: None,
+                })),
+            }),
+            tok.position,
+        )
+    }
+
+    fn token_text(&self, tok: Token) -> String {
+        self.context.source.text_from(tok.position).unwrap_or("").to_string()
     }
 
     fn parse_try_catch(&mut self, modifier: ParserModifier) -> Node {
@@ -1448,6 +1651,7 @@ impl<'a> Parser<'a> {
                 compiled_args: None,
                 is_error_constructor: false,
                 wants_value: true,
+                is_method: false,
             }),
             call_pos,
         )
@@ -1500,6 +1704,7 @@ impl<'a> Parser<'a> {
                 compiled_args: None,
                 is_error_constructor: false,
                 wants_value: true,
+                is_method: false,
             }),
             call_pos,
         )
@@ -1625,7 +1830,8 @@ impl<'a> Parser<'a> {
         let node = match spec_bytecode {
             SpecificationBytecode::Title
             | SpecificationBytecode::Id
-            | SpecificationBytecode::Version => {
+            | SpecificationBytecode::Version
+            | SpecificationBytecode::Icon => {
                 self.specification_data_string(spec_bytecode, &spec_name)
             }
             SpecificationBytecode::LoggerActivation => {
@@ -1855,6 +2061,7 @@ impl<'a> Parser<'a> {
                 operator: TokenKind::Plus,
                 left: Box::new(left),
                 right: Some(Box::new(right)),
+                field_index: None,
             }),
             position,
         )
