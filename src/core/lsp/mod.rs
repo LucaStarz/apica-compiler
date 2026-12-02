@@ -333,7 +333,7 @@ impl LspServer {
             .collect();
         let read = |p: &Path| open_files.get(p).cloned().or_else(|| std::fs::read_to_string(p).ok());
         let mut program = Program::load(&path, context.source.source.clone(), &project_root, &read);
-        let analysis = program.analyze().ok();
+        let analysis = program.analyze(false).ok();
 
         // Problems of an imported file are shown on its import.
         let failing_imports: Vec<(Position, String)> = {

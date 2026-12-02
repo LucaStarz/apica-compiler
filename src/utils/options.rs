@@ -58,6 +58,11 @@ impl ApicOptions {
 
         for raw_arg in &args[2..] {
             let arg = raw_arg.as_ref();
+            // Language clients add `--stdio` to the server command: it is the only
+            // transport of `apic lsp`, so the flag is accepted and has no effect.
+            if cmd == ApicOptionKind::Lsp && arg == "--stdio" {
+                continue;
+            }
             if arg.starts_with('-') {
                 if let Some(prev_cmd) = awaited_cmd {
                     return s.fail_fmt(format!(
@@ -132,6 +137,14 @@ mod tests {
         assert_eq!(opts.option(ApicOptionKind::OutputPath), Some("out.apb"));
         assert!(opts.has(ApicOptionKind::ShowNodes));
         assert!(opts.has(ApicOptionKind::WarningsAsErrors));
+    }
+
+    #[test]
+    fn lsp_accepts_the_stdio_flag() {
+        let opts = ApicOptions::init(&["apic", "lsp", "--stdio"]);
+        assert!(!opts.has(ApicOptionKind::Bad));
+        assert!(opts.has(ApicOptionKind::Lsp));
+        assert!(ApicOptions::init(&["apic", "build", "--stdio"]).has(ApicOptionKind::Bad));
     }
 
     #[test]
