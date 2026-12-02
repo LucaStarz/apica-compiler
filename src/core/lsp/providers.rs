@@ -10,7 +10,7 @@ use crate::utils::constants::{
     ALL_BUILTIN_METHOD_NAMES, ALL_BUILTIN_NAMES, ERROR_CONSTRUCTOR_NAME, lookup_builtin_function,
     lookup_builtin_method, lookup_keyword,
 };
-use crate::utils::constants::builtin_functions::BuiltinFunctionInfo;
+use crate::utils::constants::builtin_functions::{BuiltinFunctionInfo, ReturnDetail};
 use crate::utils::position::Position;
 use crate::utils::source::SourceText;
 use crate::utils::token::TokenKind;
@@ -112,6 +112,15 @@ fn builtin_type_repr(kind: TypeBytecode, enum_name: Option<&str>) -> String {
     }
 }
 
+/// Returned type of a builtin function, `list<string!>` included.
+fn builtin_return_repr(info: &BuiltinFunctionInfo) -> String {
+    match info.return_detail {
+        ReturnDetail::Plain => info.return_type.repr().to_string(),
+        ReturnDetail::Enumeration(name) => format!("enum<{name}>"),
+        ReturnDetail::ListOf(item) => format!("{}<{}!>", info.return_type.repr(), item.repr()),
+    }
+}
+
 fn builtin_signature(name: &str, info: &BuiltinFunctionInfo) -> Signature {
     let mut label = format!("{BUILTIN_PACKAGE_NAME}::{name}(");
     let mut params = Vec::new();
@@ -129,7 +138,7 @@ fn builtin_signature(name: &str, info: &BuiltinFunctionInfo) -> Signature {
         params.push((start, label.len()));
     }
     let ret_bang = if info.is_nullable { "" } else { "!" };
-    label.push_str(&format!("): {}{ret_bang}", builtin_type_repr(info.return_type, info.return_enum)));
+    label.push_str(&format!("): {}{ret_bang}", builtin_return_repr(info)));
     Signature {
         label,
         params,
@@ -958,18 +967,14 @@ pub fn compute_semantic_tokens(
             Some((ST_PROPERTY, MOD_READONLY | MOD_DEFAULT_LIBRARY))
         } else if doc.enums.get(text).is_some_and(|e| e.position.is_some()) {
             Some((ST_TYPE, 0))
-        } else if prev_kind == Some(TokenKind::DoubleColon) && lookup_builtin_function(text).is_some()
-        {
-            Some((ST_FUNCTION, MOD_DEFAULT_LIBRARY))
-        } else if prev_kind == Some(TokenKind::Dot) && lookup_builtin_method(text).is_some() {
-            Some((ST_FUNCTION, MOD_DEFAULT_LIBRARY))
         } else if prev_kind == Some(TokenKind::Entrypoint) {
             Some((ST_FUNCTION, MOD_DECLARATION))
-        } else if text == ERROR_CONSTRUCTOR_NAME && next_kind == Some(TokenKind::LeftParenthesis) {
+        } else if (prev_kind == Some(TokenKind::DoubleColon) && lookup_builtin_function(text).is_some())
+            || (prev_kind == Some(TokenKind::Dot) && lookup_builtin_method(text).is_some())
+            || (text == ERROR_CONSTRUCTOR_NAME && next_kind == Some(TokenKind::LeftParenthesis))
+        {
             Some((ST_FUNCTION, MOD_DEFAULT_LIBRARY))
-        } else if TypeBytecode::from_name(text).is_some() {
-            Some((ST_TYPE, MOD_DEFAULT_LIBRARY))
-        } else if ERROR_NAMES.contains(&text) {
+        } else if TypeBytecode::from_name(text).is_some() || ERROR_NAMES.contains(&text) {
             Some((ST_TYPE, MOD_DEFAULT_LIBRARY))
         } else if next_kind == Some(TokenKind::Colon)
             && specs_range.is_some_and(|r| r.start <= tok.position.start && tok.position.end <= r.end)

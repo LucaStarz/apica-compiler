@@ -83,9 +83,9 @@ impl EnumSymbol {
         Self {
             name: KEY_ENUM_NAME.to_string(),
             position: None,
-            members: apica_common::constants::keys::ALL_KEY_CONSTANTS
+            members: apica_common::constants::keys::ALL_KEYS
                 .iter()
-                .map(|&(_, key)| EnumMemberSymbol {
+                .map(|&key| EnumMemberSymbol {
                     name: format!("{key:?}"),
                     value: key as u64,
                     position: None,
@@ -561,12 +561,11 @@ impl<'a> Analyzer<'a> {
                 .unwrap_or_default();
 
             for callee in callees {
-                if let Some(target) = self.functions.get_mut(&callee) {
-                    if !target.used {
+                if let Some(target) = self.functions.get_mut(&callee)
+                    && !target.used {
                         target.used = true;
                         queue.push(callee);
                     }
-                }
             }
         }
     }
@@ -678,11 +677,10 @@ impl<'a> Analyzer<'a> {
         let state = &self.module_states[self.current_module];
         let scopes = &self.scopes[state.scope_start..state.scope_end.max(state.scope_start)];
         for scope in scopes {
-            if let Some(sym) = scope.symbols.get(name) {
-                if sym.position == pos {
+            if let Some(sym) = scope.symbols.get(name)
+                && sym.position == pos {
                     return Some(sym);
                 }
-            }
         }
         scopes.iter().rev().find_map(|s| s.symbols.get(name))
     }
@@ -1098,11 +1096,10 @@ impl<'a> Analyzer<'a> {
     pub fn mark_function_used(&mut self, name: &str) {
         let callee = self.qualify(name);
         if let Some(caller) = self.current_function_name.as_deref().map(|c| self.qualify(c)) {
-            if caller != callee {
-                if let Some(caller_sym) = self.functions.get_mut(&caller) {
+            if caller != callee
+                && let Some(caller_sym) = self.functions.get_mut(&caller) {
                     caller_sym.callees.insert(callee);
                 }
-            }
         } else if let Some(fn_sym) = self.functions.get_mut(&callee) {
             fn_sym.used = true;
         }

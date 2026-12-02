@@ -205,8 +205,8 @@ impl NodePackageCall {
     }
 
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
-        if let Some(id) = self.builtin_id {
-            if let NodeContent::FunctionCall(fn_call) = &self.next.content {
+        if let Some(id) = self.builtin_id
+            && let NodeContent::FunctionCall(fn_call) = &self.next.content {
                 for param in &fn_call.parameters {
                     param.emit(emitter)?;
                 }
@@ -214,7 +214,6 @@ impl NodePackageCall {
                 emitter.write_u32(id as u32)?;
                 return emitter.write_u8(fn_call.parameters.len() as u8);
             }
-        }
 
         emitter.write_op(ApicaBytecode::MemberAccess)?;
         emitter.write_string(&self.package_name)?;

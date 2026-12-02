@@ -129,12 +129,11 @@ pub fn pack(apb: &Path, assets: &[&str], output: &Path) -> Result<PackSummary, S
         asset_directories.push(prefix);
     }
 
-    if let Some(parent) = output.parent() {
-        if !parent.as_os_str().is_empty() {
+    if let Some(parent) = output.parent()
+        && !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)
                 .map_err(|err| format!("Failed to create `{}` directory: {err}", parent.display()))?;
         }
-    }
     let result = write_archive(output, &apb_entry, &bytecode, &asset_directories, &files);
     if let Err(err) = result {
         let _ = fs::remove_file(output);

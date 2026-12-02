@@ -5,10 +5,7 @@ use std::io::Write;
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum Severity {
-    Success,
-    Information,
     Warning,
     Error,
 }
@@ -17,8 +14,6 @@ impl Severity {
     #[inline]
     pub const fn ansi_color(self) -> &'static str {
         match self {
-            Self::Success => "\x1b[32m",
-            Self::Information => "\x1b[37m",
             Self::Warning => "\x1b[33m",
             Self::Error => "\x1b[31m",
         }
@@ -29,7 +24,6 @@ impl Severity {
         match self {
             Self::Error => 1,
             Self::Warning => 2,
-            Self::Information | Self::Success => 3,
         }
     }
 }
@@ -188,15 +182,11 @@ mod tests {
 
     #[test]
     fn severity_colors_and_lsp_mapping() {
-        assert_eq!(Severity::Success.ansi_color(), "\x1b[32m");
-        assert_eq!(Severity::Information.ansi_color(), "\x1b[37m");
         assert_eq!(Severity::Warning.ansi_color(), "\x1b[33m");
         assert_eq!(Severity::Error.ansi_color(), "\x1b[31m");
 
         assert_eq!(Severity::Error.lsp_severity(), 1);
         assert_eq!(Severity::Warning.lsp_severity(), 2);
-        assert_eq!(Severity::Information.lsp_severity(), 3);
-        assert_eq!(Severity::Success.lsp_severity(), 3);
     }
 
     #[test]

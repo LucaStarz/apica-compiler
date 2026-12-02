@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0]
+
+Requires `apica-common` 0.7.0.
+
+### Added
+
+- Builtins `APICA::GetInstalledApps(): list<string!>!` and
+  `APICA::GetAppVersion(app_name: string!): string` (both require the `MENU` right).
+
+### Changed
+
+- `BuiltinFunctionInfo::return_enum` becomes `return_detail` (`ReturnDetail`): a builtin
+  function can return an enumeration or a typed list; language server signatures show
+  `enum<…>` and `list<…>` for parameters and results.
+- Module prefixes are built from `SOURCE_EXTENSION` instead of a hard-coded `.apc`.
+- The language server colors builtin functions, methods and the `error` constructor
+  through a single branch.
+- Clippy cleanup (collapsed `if`, `strip_prefix`, `str::parse`).
+
+### Removed
+
+- The unused `Severity::Success` and `Severity::Information` diagnostic levels.
+- The unreachable "unknown specification" branch of the parser.
+
 ## [0.6.0]
 
 Requires `apica-common` 0.6.0.
@@ -227,7 +251,8 @@ nodes are reorganised by category.
   and the old `nodes::specials` nodes.
 - The previous `ci-cd.yml` workflow (replaced by `release.yml`).
 
-[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.7.0
 [0.6.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.6.0
 [0.5.1]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.5.1
 [0.5.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.5.0

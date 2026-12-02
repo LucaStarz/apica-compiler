@@ -28,27 +28,24 @@ impl NodeUnaryOperation {
     }
 
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
-        if self.operator == TokenKind::Ampersand {
-            if let NodeContent::VarConstCall(vc) = &self.operand.content {
+        if self.operator == TokenKind::Ampersand
+            && let NodeContent::VarConstCall(vc) = &self.operand.content {
                 let entry = emitter.get_variable(&vc.name);
                 emitter.write_op(ApicaBytecode::ReferenceOf)?;
                 emitter.write_bool(entry.is_global)?;
                 return emitter.write_u16(entry.slot);
             }
-        }
 
         if matches!(self.operator, TokenKind::PlusPlus | TokenKind::MinusMinus) {
             let increment = self.operator == TokenKind::PlusPlus;
-            if let NodeContent::UnaryOp(deref) = &self.operand.content {
-                if deref.operator == TokenKind::Star {
+            if let NodeContent::UnaryOp(deref) = &self.operand.content
+                && deref.operator == TokenKind::Star {
                     return emitter.emit_reference_step(&deref.operand, increment, false);
                 }
-            }
-            if let NodeContent::BinaryOp(index_op) = &self.operand.content {
-                if index_op.emit_index_step(emitter, increment, false)? {
+            if let NodeContent::BinaryOp(index_op) = &self.operand.content
+                && index_op.emit_index_step(emitter, increment, false)? {
                     return Ok(());
                 }
-            }
         }
 
         self.operand.emit(emitter)?;
@@ -88,28 +85,26 @@ impl NodeUnaryOperation {
         if matches!(self.operator, TokenKind::PlusPlus | TokenKind::MinusMinus) {
             if let Some(root) = NodeBinaryOperation::extract_root_var_name(&eff_op) {
                 analyzer.mark_symbol_mutated(root);
-                if let Some(sym) = analyzer.lookup_symbol(root) {
-                    if sym.is_const && !matches!(eff_op.content, NodeContent::VarConstCall(_)) {
+                if let Some(sym) = analyzer.lookup_symbol(root)
+                    && sym.is_const && !matches!(eff_op.content, NodeContent::VarConstCall(_)) {
                         analyzer.report_error(pos, format!("Cannot mutate constant {}", sym.name));
                     }
-                }
             }
             if let NodeContent::VarConstCall(vc) = &eff_op.content {
                 vc.reject_function_target(pos, analyzer);
                 analyzer.mark_symbol_mutated(&vc.name);
-                if let Some(sym) = analyzer.lookup_symbol(&vc.name) {
-                    if sym.is_const {
+                if let Some(sym) = analyzer.lookup_symbol(&vc.name)
+                    && sym.is_const {
                         analyzer.report_error(
                             pos,
                             format!("Cannot mutate constant {}", sym.name),
                         );
                     }
-                }
             }
         }
 
-        if let NodeContent::Literal(lit) = &eff_op.content {
-            if let Some(folded_val) = analyzer.fold_unary(self.operator, &lit.value) {
+        if let NodeContent::Literal(lit) = &eff_op.content
+            && let Some(folded_val) = analyzer.fold_unary(self.operator, &lit.value) {
                 let mut lit_node =
                     Node::create(NodeContent::Literal(NodeLiteral { value: folded_val }), pos);
                 lit_node.info.associated_type = Analyzer::type_of_value(
@@ -124,7 +119,6 @@ impl NodeUnaryOperation {
                 info.optimized_result = Some(Box::new(lit_node));
                 return Ok(());
             }
-        }
 
         info.associated_type = match self.operator {
             TokenKind::Bang => Analyzer::make_simple_type(TypeBytecode::Bool, false),

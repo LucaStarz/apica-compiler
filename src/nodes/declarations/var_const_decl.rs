@@ -131,11 +131,10 @@ impl NodeVarConstDeclaration {
                     inferred_type = expr_type;
                 }
 
-                if self.is_const {
-                    if let NodeContent::Literal(lit) = &expr.effective().content {
+                if self.is_const
+                    && let NodeContent::Literal(lit) = &expr.effective().content {
                         folded_const = Some(lit.value.clone());
                     }
-                }
             }
         }
 

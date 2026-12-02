@@ -133,8 +133,8 @@ impl NodeTryCatch {
         for clause in &self.catches {
             let mut next_clause_patch = None;
 
-            if let Some(err_name) = &clause.error_name {
-                if err_name != "error" {
+            if let Some(err_name) = &clause.error_name
+                && err_name != "error" {
                     emitter.write_op(ApicaBytecode::Dup)?;
                     emitter.write_op(ApicaBytecode::BuiltinMethodCall)?;
                     emitter.write_u32(BuiltinMethodBytecode::Name as u32)?;
@@ -145,7 +145,6 @@ impl NodeTryCatch {
                     emitter.write_op(ApicaBytecode::JumpIfFalse)?;
                     next_clause_patch = Some(emitter.emit_jump_placeholder()?);
                 }
-            }
 
             emitter.write_enter_scope()?;
             if let Some(var_name) = &clause.catch_var {

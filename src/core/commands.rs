@@ -133,11 +133,10 @@ pub fn build_bytecode_file(
             .unwrap_or(DEFAULT_OUTPUT_PATH);
         let output_path = Path::new(output_path_str);
 
-        if let Some(parent_dir) = output_path.parent() {
-            if !parent_dir.as_os_str().is_empty() && !create_directory(parent_dir, stderr)? {
+        if let Some(parent_dir) = output_path.parent()
+            && !parent_dir.as_os_str().is_empty() && !create_directory(parent_dir, stderr)? {
                 return Ok(false);
             }
-        }
 
         let bytecode = program.emit()?;
         if let Err(err) = fs::write(output_path, &bytecode) {
@@ -350,6 +349,8 @@ mod tests {
         ok("APICA::SetSystemHourFormat(APICA::HourFormat.H12)");
         ok("const f: enum<APICA::HourFormat>! = APICA::GetSystemHourFormat()\nAPICA::SetSystemHourFormat(f)");
         ok("const h: uint! = APICA::GetSystemHourFormat()\nAPICA::LognInfo(h)");
+        ok("const apps: list<string!>! = APICA::GetInstalledApps()\nAPICA::LognInfo(apps.length())");
+        ok("const v: string = APICA::GetAppVersion(\"Game\")\nAPICA::LognInfo(v)");
 
         let err = |body: &str, expected: &str| {
             let errors = analyzer_errors(&format!("{decls}entry init {{\n{body}\n}}"));
