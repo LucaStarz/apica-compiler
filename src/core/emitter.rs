@@ -46,6 +46,8 @@ pub struct Emitter {
     pub is_global_scope: bool,
     loop_stack: Vec<LoopContext>,
     pub functions: HashMap<u16, u64>,
+    /// Number of hidden variables created for temporary method receivers.
+    temporaries: u32,
 }
 
 impl Default for Emitter {
@@ -67,6 +69,7 @@ impl Emitter {
             is_global_scope: true,
             loop_stack: Vec::new(),
             functions: HashMap::new(),
+            temporaries: 0,
         }
     }
 
@@ -207,6 +210,53 @@ impl Emitter {
         Ok(())
     }
 
+    /// Pushes a reference to the instance `node` designates, the receiver of a method or
+    /// the owner of an attribute: a variable (`ReferenceOf`), a reference (`this`, `r`,
+    /// `*r`), an attribute of one of them (`FieldRef`), or a temporary value, stored in a
+    /// hidden variable first.
+    pub fn emit_place_ref(&mut self, node: &crate::nodes::node::Node) -> Result<(), InternalError> {
+        use crate::utils::token::TokenKind;
+        let target = node.effective();
+        match &target.content {
+            NodeContent::VarConstCall(vc) if vc.function.is_none() => {
+                if target.info.associated_type.kind == TypeBytecode::Reference {
+                    return target.emit(self);
+                }
+                let entry = self.get_variable(&vc.name);
+                self.write_op(ApicaBytecode::ReferenceOf)?;
+                self.write_bool(entry.is_global)?;
+                self.write_u16(entry.slot)
+            }
+            NodeContent::UnaryOp(op) if op.operator == TokenKind::Star => op.operand.emit(self),
+            NodeContent::BinaryOp(op) if op.field_index.is_some() => {
+                self.emit_place_ref(&op.left)?;
+                self.write_op(ApicaBytecode::FieldRef)?;
+                self.write_u16(op.field_index.unwrap_or_default())
+            }
+            _ => {
+                node.emit(self)?;
+                self.temporaries += 1;
+                let entry = self.declare_variable(&format!("@temporary{}", self.temporaries));
+                self.write_op(ApicaBytecode::DeclareVar)?;
+                self.write_u16(entry.slot)?;
+                self.write_bool(entry.is_global)?;
+                self.write_op(ApicaBytecode::ReferenceOf)?;
+                self.write_bool(entry.is_global)?;
+                self.write_u16(entry.slot)
+            }
+        }
+    }
+
+    /// Emits `node` as a statement: a value it leaves on the stack is popped, so loops
+    /// and function bodies keep the stack balanced.
+    pub fn emit_statement(&mut self, node: &crate::nodes::node::Node) -> Result<(), InternalError> {
+        node.emit(self)?;
+        if node.leaves_value_as_statement() {
+            self.write_op(ApicaBytecode::Pop)?;
+        }
+        Ok(())
+    }
+
     /// Writes `EnterScope` and opens a lexical scope.
     pub fn write_enter_scope(&mut self) -> Result<(), InternalError> {
         self.enter_scope();
@@ -284,6 +334,9 @@ impl Emitter {
         self.write_u8(tv.contained.len() as u8)?;
         for child in &tv.contained {
             self.write_type_value(child)?;
+        }
+        if tv.kind == TypeBytecode::Struct {
+            self.write_string(tv.struct_name.as_deref().unwrap_or_default())?;
         }
         Ok(())
     }

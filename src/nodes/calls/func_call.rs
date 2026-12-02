@@ -9,10 +9,11 @@ use crate::nodes::node::{Node, NodeContent, NodeInfo};
 use crate::utils::indent::calculate_indent;
 use crate::utils::constants::ERROR_CONSTRUCTOR_NAME;
 use crate::utils::position::Position;
+use crate::nodes::declarations::structure::{MEMBER_SEPARATOR, display_function_name};
 
 #[derive(Debug, Clone)]
 pub enum CompiledArg {
-    Single(Node),
+    Single(Box<Node>),
     Variadic {
         items: Vec<Node>,
         element_type: TypeValue,
@@ -34,6 +35,9 @@ pub struct NodeFunctionCall {
     /// Whether a call through a function value must leave the returned value on the
     /// stack (false when the function type returns `null`).
     pub wants_value: bool,
+    /// Call of a method of a structure (`instance.method(…)`): the emitter pushes a
+    /// reference to the instance before the arguments.
+    pub is_method: bool,
 }
 
 impl NodeFunctionCall {
@@ -80,6 +84,27 @@ impl NodeFunctionCall {
             self.is_error_constructor = true;
             Analyzer::error_constructor()
         } else {
+            // `Name(…)` builds an instance of the structure `Name`.
+            if analyzer.lookup_function(&self.name).is_none()
+                && let Some(struct_key) = analyzer.resolve_struct_name(&self.name)
+            {
+                match analyzer.constructor_for(&struct_key, self.parameters.len()) {
+                    Ok(constructor) => {
+                        if let Some(symbol) = analyzer.structs.get(&struct_key)
+                            && !self.name.contains("::")
+                        {
+                            let name_pos = Position::init(pos.start, pos.start + self.name.len() as u32);
+                            analyzer.add_reference(name_pos, symbol.position, false);
+                        }
+                        self.name = constructor;
+                    }
+                    Err(message) => {
+                        analyzer.report_error(pos, message);
+                        info.associated_type = TypeValue::structure(struct_key, false);
+                        return Ok(());
+                    }
+                }
+            }
             let Some(func_sym) = analyzer.lookup_function(&self.name).cloned() else {
                 if analyzer.is_uncaptured_local(&self.name) {
                     analyzer.report_error(
@@ -98,7 +123,7 @@ impl NodeFunctionCall {
             };
             analyzer.mark_function_used(&self.name);
             let name_pos = Position::init(pos.start, pos.start + self.name.len() as u32);
-            if !self.name.contains("::") {
+            if !self.name.contains("::") && !self.name.contains(MEMBER_SEPARATOR) {
                 analyzer.add_reference(name_pos, func_sym.position, true);
             }
             self.func_index = Some(func_sym.func_index);
@@ -128,7 +153,7 @@ impl NodeFunctionCall {
                         param_node.position,
                         format!(
                             "Unknown parameter `{arg_name}` for function `{}`",
-                            self.name
+                            display_function_name(&self.name)
                         ),
                     );
                     continue;
@@ -147,7 +172,7 @@ impl NodeFunctionCall {
                         param_node.position,
                         format!(
                             "Duplicate argument `{arg_name}` in call to `{}`",
-                            self.name
+                            display_function_name(&self.name)
                         ),
                     );
                     continue;
@@ -160,7 +185,7 @@ impl NodeFunctionCall {
                         param_node.position,
                         format!(
                             "Parameter `{arg_name}` of `{}` expects {}, got {}",
-                            self.name,
+                            display_function_name(&self.name),
                             apica_common::operations::repr_type(expected),
                             apica_common::operations::repr_type(actual)
                         ),
@@ -180,7 +205,7 @@ impl NodeFunctionCall {
                 if next_positional >= func_sym.params.len() {
                     analyzer.report_error(
                         param_node.position,
-                        format!("Too many arguments in call to `{}`", self.name),
+                        format!("Too many arguments in call to `{}`", display_function_name(&self.name)),
                     );
                     continue;
                 }
@@ -193,7 +218,7 @@ impl NodeFunctionCall {
                         format!(
                             "Argument for `{}` in `{}` expects {}, got {}",
                             fp.name,
-                            self.name,
+                            display_function_name(&self.name),
                             apica_common::operations::repr_type(&fp.param_type),
                             apica_common::operations::repr_type(actual)
                         ),
@@ -219,17 +244,17 @@ impl NodeFunctionCall {
                     element_type: fp.param_type.clone(),
                 });
             } else if let Some(expr) = slots[idx].take() {
-                final_args.push(CompiledArg::Single(expr));
+                final_args.push(CompiledArg::Single(Box::new(expr)));
             } else if let Some(def_expr) = &fp.default_value {
                 let mut arg = def_expr.clone();
                 Analyzer::coerce(&mut arg, &fp.param_type);
-                final_args.push(CompiledArg::Single(arg));
+                final_args.push(CompiledArg::Single(Box::new(arg)));
             } else {
                 analyzer.report_error(
                     pos,
                     format!(
                         "Missing required argument `{}` in call to `{}`",
-                        fp.name, self.name
+                        fp.name, display_function_name(&self.name)
                     ),
                 );
                 return Ok(());
@@ -327,7 +352,7 @@ impl NodeFunctionCall {
             }
             let mut arg = (*param.expression).clone();
             Analyzer::coerce(&mut arg, expected);
-            args.push(CompiledArg::Single(arg));
+            args.push(CompiledArg::Single(Box::new(arg)));
         }
 
         if self.parameters.len() < params.len() {
@@ -383,7 +408,7 @@ impl NodeFunctionCall {
             }
             emitter.write_op(ApicaBytecode::Call)?;
             emitter.write_u16(emitter.function_slot(self.func_index.unwrap_or(0)))?;
-            return emitter.write_u8(args.len() as u8);
+            return emitter.write_u8((args.len() + usize::from(self.is_method)) as u8);
         }
 
         for param in &self.parameters {

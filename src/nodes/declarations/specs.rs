@@ -4,6 +4,7 @@ use apica_common::bytecodes::{SpecificationBytecode, TypeBytecode};
 use apica_common::utils::InternalError;
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
+use crate::nodes::declarations::data::NodeDataContent;
 use crate::nodes::node::{Node, NodeContent, NodeInfo};
 use crate::utils::indent::calculate_indent;
 use crate::utils::position::Position;
@@ -53,6 +54,17 @@ impl NodeDataSpecifications {
                         format!("Duplicate specification `{spec_kind:?}` in `specs` block"),
                     );
                 }
+                if let (SpecificationBytecode::Icon, NodeDataContent::String(path)) = (spec_kind, &d.content)
+                    && !is_relative_asset_path(path)
+                {
+                    analyzer.report_error(
+                        spec_node.position,
+                        format!(
+                            "Invalid icon path `{path}`: expected a path relative to the \
+                             application directory, without `..` (\"assets/icon.png\")"
+                        ),
+                    );
+                }
                 match spec_kind {
                     SpecificationBytecode::Id => analyzer.has_spec_id = true,
                     SpecificationBytecode::Title => analyzer.has_spec_title = true,
@@ -64,4 +76,13 @@ impl NodeDataSpecifications {
         info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
         Ok(())
     }
+}
+/// A path the system accepts for an application asset: relative to the application
+/// directory and staying inside it.
+fn is_relative_asset_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.starts_with('\\')
+        && !path.contains("..")
+        && !path.contains(':')
 }

@@ -34,12 +34,12 @@ impl NodeIfElse {
         emitter.write_op(ApicaBytecode::JumpIfFalse)?;
         let else_patch = emitter.emit_jump_placeholder()?;
 
-        self.if_body.emit(emitter)?;
+        emitter.emit_statement(&self.if_body)?;
         if let Some(eb) = &self.else_body {
             emitter.write_op(ApicaBytecode::Jump)?;
             let end_patch = emitter.emit_jump_placeholder()?;
             emitter.patch_jump(else_patch)?;
-            eb.emit(emitter)?;
+            emitter.emit_statement(eb)?;
             emitter.patch_jump(end_patch)?;
         } else {
             emitter.patch_jump(else_patch)?;

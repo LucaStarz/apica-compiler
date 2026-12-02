@@ -125,6 +125,7 @@ pub struct LambdaContext {
     scope: usize,
     return_type: Option<TypeValue>,
     in_function: bool,
+    member: Option<crate::core::structures::CurrentMember>,
 }
 
 #[derive(Debug, Clone)]
@@ -175,6 +176,7 @@ pub enum ExportKind {
     Constant,
     Function,
     Enumeration,
+    Structure,
     Import,
 }
 
@@ -212,6 +214,16 @@ pub struct Analyzer<'a> {
     /// Enumerations whose values are checked at runtime by a `… as enum<Name>`, in
     /// order of first use: each one gets a generated checker function.
     pub enum_checkers: Vec<String>,
+    /// Structures by internal name.
+    pub structs: HashMap<String, crate::core::structures::StructSymbol>,
+    /// Constructor or method being analyzed.
+    pub current_member: Option<crate::core::structures::CurrentMember>,
+    /// What each method does to its instance, by internal function name.
+    pub method_effects: HashMap<String, crate::core::structures::MethodEffects>,
+    /// Method calls on receivers that must not change, checked once every method is known.
+    pub receiver_checks: Vec<crate::core::structures::ReceiverCheck>,
+    /// Set while `this` is analyzed as the left side of `this.member`.
+    pub this_as_receiver: bool,
     /// Every symbol declared in the program, in declaration order (all scopes).
     pub declarations: Vec<Symbol>,
     /// Every resolved occurrence of a user symbol, declarations included.
@@ -253,6 +265,11 @@ impl<'a> Analyzer<'a> {
             functions: HashMap::new(),
             enums: EnumSymbol::builtins(),
             enum_checkers: Vec::new(),
+            structs: crate::core::structures::StructSymbol::builtins(),
+            current_member: None,
+            method_effects: HashMap::new(),
+            receiver_checks: Vec::new(),
+            this_as_receiver: false,
             declarations: Vec::new(),
             references: Vec::new(),
             next_func_index: 0,
@@ -312,11 +329,13 @@ impl<'a> Analyzer<'a> {
 
         // 1. Propagate transitive function usage starting from root/entrypoint calls.
         self.propagate_function_usage();
+        let mutating_methods = self.mutating_methods();
 
         for (k, unit) in units.iter_mut().enumerate() {
             self.enter_module(k, unit);
             // 2. Emit warnings for unused global variables/constants and unused functions.
             self.report_unused_globals_and_functions();
+            self.report_receiver_checks(&mutating_methods);
             // 3. Synchronize AST declaration nodes so dead code is skipped during emission.
             self.mark_unused_declarations(unit.root);
             if self.modules[k].is_main {
@@ -367,12 +386,18 @@ impl<'a> Analyzer<'a> {
                 self.register_enum(pos, decl)?;
             }
         }
+        // Then structures: their names, then the types of their attributes.
+        self.register_struct_names(&mut root.nodes);
+        self.register_struct_fields(&mut root.nodes);
         for node in &mut root.nodes {
             let pos = node.position;
-            if let NodeContent::FunctionDecl(decl) = &mut node.content {
-                self.register_function_signature(pos, decl)?;
+            if let NodeContent::FunctionDecl(decl) = &mut node.content
+                && self.register_function_signature(pos, decl)?
+            {
+                self.register_struct_member(pos, decl);
             }
         }
+        self.check_struct_constructors(&root.nodes);
 
         let is_main = self.modules[self.current_module].is_main;
         for node in &mut root.nodes {
@@ -458,6 +483,8 @@ impl<'a> Analyzer<'a> {
                     (ExportKind::Function, Self::function_symbol_type(func).to_string())
                 } else if self.enums.contains_key(&key) {
                     (ExportKind::Enumeration, "enum".to_string())
+                } else if self.structs.contains_key(&key) {
+                    (ExportKind::Structure, "struct".to_string())
                 } else {
                     let sym = self.scopes[self.module_states[module].global_scope].symbols.get(name)?;
                     let kind = if sym.is_const { ExportKind::Constant } else { ExportKind::Variable };
@@ -488,6 +515,7 @@ impl<'a> Analyzer<'a> {
         self.scopes[self.module_states[module].global_scope].symbols.contains_key(name)
             || self.functions.contains_key(&key)
             || self.enums.contains_key(&key)
+            || self.structs.contains_key(&key)
             || self.modules[module].imports.contains_key(name)
     }
 
@@ -610,7 +638,11 @@ impl<'a> Analyzer<'a> {
                 let Some(plain) = f.name.strip_prefix(prefix.as_str()) else {
                     return false;
                 };
-                !f.used && !plain.contains("::") && !plain.starts_with('_') && !exports.contains(plain)
+                !f.used
+                    && !plain.contains("::")
+                    && !plain.starts_with('_')
+                    && !plain.contains(crate::nodes::declarations::structure::MEMBER_SEPARATOR)
+                    && !exports.contains(plain)
             })
             .map(|f| (f.position, Self::plain_name(&f.name).to_string()))
             .collect();
@@ -811,7 +843,7 @@ impl<'a> Analyzer<'a> {
 
     /// Resolves a written type, `enum<Name>` included.
     pub fn resolve_type(&self, spec: &TypeSpec) -> Option<TypeValue> {
-        spec.resolve(&|name| self.resolve_enum_name(name))
+        spec.resolve(&|name| self.resolve_enum_name(name), &|name| self.resolve_struct_name(name))
     }
 
     /// Enumeration named by `node` when it is the left side of `Name.Member`: a user
@@ -843,22 +875,39 @@ impl<'a> Analyzer<'a> {
         }
     }
 
+    /// Registers the signature of `decl`; `false` when it cannot be (reported error).
     pub fn register_function_signature(
         &mut self,
         pos: Position,
         decl: &mut NodeFunctionDeclaration,
-    ) -> Result<(), InternalError> {
+    ) -> Result<bool, InternalError> {
         if TypeBytecode::from_name(&decl.name).is_some() {
             self.report_error(
                 pos,
                 format!("`{}` is a builtin type name and cannot be used as a function name", decl.name),
             );
-            return Ok(());
+            return Ok(false);
         }
         let key = self.qualify(&decl.name);
         if self.functions.contains_key(&key) {
-            self.report_error(pos, format!("Function `{}` is already declared", decl.name));
-            return Ok(());
+            let message = match &decl.member {
+                Some(m) if m.kind == crate::nodes::declarations::structure::MemberKind::Constructor => format!(
+                    "`{}` already has a constructor taking {} parameter(s)",
+                    m.struct_name,
+                    decl.params.len()
+                ),
+                Some(m) => format!("`{}` already has a method named `{}`", m.struct_name, m.member_name),
+                None if self.structs.contains_key(&key) => {
+                    format!("`{}` is already declared as a structure", decl.name)
+                }
+                None => format!("Function `{}` is already declared", decl.name),
+            };
+            self.report_error(pos, message);
+            return Ok(false);
+        }
+        if decl.member.is_none() && self.structs.contains_key(&key) {
+            self.report_error(pos, format!("`{}` is already declared as a structure", decl.name));
+            return Ok(false);
         }
         if decl.is_exported {
             self.export_name(&decl.name);
@@ -952,7 +1001,7 @@ impl<'a> Analyzer<'a> {
                 callees: HashSet::new(),
             },
         );
-        Ok(())
+        Ok(true)
     }
 
     /// `function<return, param…>!` type. A missing return type is `null`.
@@ -991,6 +1040,8 @@ impl<'a> Analyzer<'a> {
             scope: self.current_scope,
             return_type: self.current_return_type.take(),
             in_function: self.in_function,
+            // A lambda is not a member: `this` is not visible in it.
+            member: self.current_member.take(),
         };
         self.lambda_outer_scopes.push(self.current_scope);
         let new_idx = self.scopes.len();
@@ -1010,6 +1061,7 @@ impl<'a> Analyzer<'a> {
         self.current_scope = outer.scope;
         self.current_return_type = outer.return_type;
         self.in_function = outer.in_function;
+        self.current_member = outer.member;
     }
 
     /// Whether `name` is a local of the code enclosing the current lambda, which the
@@ -1333,6 +1385,7 @@ impl<'a> Analyzer<'a> {
                 signature.is_nullable = v.address.is_none();
                 signature
             }
+            Value::Struct(v) => TypeValue::structure(v.name.clone(), v.fields.is_none()),
         }
     }
 

@@ -1,0 +1,115 @@
+specs {
+    id: "test_structs",
+    title: "Test Structs",
+    version: "1.0.0",
+    logger: true,
+}
+
+// Paths are relative to the project root, where the compiler runs.
+import "tests/modules/geometry.apc" as Geometry
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+struct Counter {
+    public var n: int! = 0
+    public var history: list<int!>! = [0]
+    constructor() {}
+    constructor(start: int!) { this.n = start }
+    public func inc(): int! { this.n++; this.history[0] = this.n; return this.n }
+    public func value(): int! { return this.n }
+}
+
+struct Node2 {
+    public var value: int!
+    public var next: struct<Node2>
+    constructor(value: int!) { this.value = value }
+}
+
+struct Box {
+    public var counter: struct<Counter>! = Counter(10)
+    public var tags: list<string!>! = ["a"]
+    constructor() {}
+    public func bumpTwice() { this.counter.inc(); this.counter.inc() }
+}
+
+enum Kind { Flat, Deep }
+
+struct Vector2 {
+    private var x: uint
+    private var y: uint = 0
+    public const kind: enum<Kind>
+
+    constructor() { this.x = 0; this.kind = Kind.Flat }
+    constructor(x: uint, y: uint) { this.x = x; this.y = y }
+
+    public func getX(): uint { return this.x }
+    public func getY(): uint { return this.y }
+    public func add(other: reference<struct<Vector2>>): struct<Vector2> {
+        return Vector2(this.x + (*other).getX(), this.y + other.getY())
+    }
+}
+
+global var shared = Counter(100)
+
+func by_copy(c: struct<Counter>!) { c.inc() }
+func by_ref(c: reference<struct<Counter>!>!) { (*c).inc(); c.inc() }
+
+entry init {
+    var c = Counter()
+    c.history = [0]
+    c.inc()
+    assert_true(c.n == 1 && c.history[0] == 1, "inc through method")
+    by_copy(c)
+    assert_true(c.n == 1, "struct passed by copy")
+    by_ref(&c)
+    assert_true(c.value() == 3, "struct passed by reference")
+    c.n += 10
+    c.n++
+    ++c.n
+    assert_true(c.n == 15, "attribute compound and steps")
+    assert_true(c.n++ == 15 && c.n == 16, "postfix attribute step")
+
+    var b = Box()
+    b.bumpTwice()
+    b.counter.inc()
+    b.counter.n -= 1
+    assert_true(b.counter.n == 12, "nested attributes")
+    b.tags[0] = "z"
+    b.tags[0] += "!"
+    assert_true(b.tags[0] == "z!", "list attribute element assignment")
+    const r = &b.counter.n
+    *r = 50
+    assert_true(b.counter.n == 50, "reference to an attribute")
+
+    var head = Node2(1)
+    head.next = Node2(2)
+    assert_true(head.next.value == 2 && head.next.next == null, "nullable self attribute")
+
+    shared.inc()
+    assert_true(shared.value() == 101, "global instance")
+
+    const items: list<struct<Counter>!>! = [Counter(1), Counter(2)]
+    assert_true(items[1].value() == 2, "method on a list element")
+    const copy = items[0]
+    assert_true(copy == Counter(1) && copy != Counter(2), "equality")
+    assert_true((c as string) == "Counter { n: 16, history: [3] }", $"repr {c}")
+    for (var i: uint! = 0; i < 20000; i++) { c.inc() }
+    assert_true(c.n == 20016, "long loop of method calls")
+
+    var p: struct<Geometry::Point>! = Geometry::Point(1, 2)
+    p.translate(3, 4)
+    const origin = Geometry::Point()
+    assert_true(p.x == 4 && p.y == 6 && p.moveCount() == 1, "imported structure")
+    assert_true(origin.x == 0 && (p as string) == "Point { x: 4, y: 6, moves: 1 }", "imported repr")
+
+    // Example of the documentation.
+    const v: struct<Vector2>! = Vector2()
+    const v1 = Vector2(12, 4)
+    const sum = v.add(&v1)
+    assert_true(sum.getX() == 12 && sum.getY() == 4 && sum.kind == null, "Vector2.add")
+    assert_true(v.kind == Kind.Flat, "constant attribute set by a constructor")
+}
+entry update { APICA::QuitApp() }
+entry quit {}

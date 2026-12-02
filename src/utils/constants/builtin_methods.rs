@@ -52,6 +52,13 @@ pub fn lookup_builtin_method(name: &str) -> Option<BuiltinMethodInfo> {
             return_type: T::List,
             is_nullable: false,
         },
+        // Methods modifying their receiver: typed against it by the analyzer.
+        "push" => BuiltinMethodInfo { bytecode: M::Push, return_type: T::Null, is_nullable: true },
+        "pop" => BuiltinMethodInfo { bytecode: M::Pop, return_type: T::Any, is_nullable: true },
+        "insert" => BuiltinMethodInfo { bytecode: M::Insert, return_type: T::Null, is_nullable: true },
+        "remove_at" => BuiltinMethodInfo { bytecode: M::RemoveAt, return_type: T::Any, is_nullable: true },
+        "remove" => BuiltinMethodInfo { bytecode: M::Remove, return_type: T::Any, is_nullable: true },
+        "clear" => BuiltinMethodInfo { bytecode: M::Clear, return_type: T::Null, is_nullable: true },
         _ => return None,
     };
     Some(info)
@@ -66,4 +73,10 @@ pub const ALL_BUILTIN_METHOD_NAMES: &[&str] = &[
     "name",
     "details",
     "stack_trace",
+    "push",
+    "pop",
+    "insert",
+    "remove_at",
+    "remove",
+    "clear",
 ];

@@ -36,6 +36,10 @@ pub mod symbol_kind {
     pub const CONSTANT: u8 = 14;
     pub const ENUM: u8 = 10;
     pub const ENUM_MEMBER: u8 = 22;
+    pub const METHOD: u8 = 6;
+    pub const CONSTRUCTOR: u8 = 9;
+    pub const FIELD: u8 = 8;
+    pub const STRUCT: u8 = 23;
     pub const EVENT: u8 = 24;
 }
 
@@ -63,6 +67,8 @@ pub struct DocumentState {
     pub functions: HashMap<String, FunctionSymbol>,
     /// Enumerations by name, builtin ones (`APICA::Key`) included.
     pub enums: HashMap<String, EnumSymbol>,
+    /// Structures by internal name.
+    pub structs: HashMap<String, crate::core::structures::StructSymbol>,
     /// Items exported by each import of the document, by alias.
     pub imported_items: HashMap<String, Vec<ExportedItem>>,
     /// Path of the file of each import, by alias.
@@ -363,6 +369,7 @@ impl LspServer {
             references: Vec::new(),
             functions: HashMap::new(),
             enums: HashMap::new(),
+            structs: HashMap::new(),
             imported_items: HashMap::new(),
         });
 
@@ -374,6 +381,7 @@ impl LspServer {
             references: analysis.references,
             functions: analysis.functions,
             enums: analysis.enums,
+            structs: analysis.structs,
             imported_items: analysis.imported_items,
             import_paths: main
                 .imports
@@ -477,13 +485,45 @@ fn build_outline(root: &NodeCompound, source: &SourceText, tokens: &[Token]) -> 
                         format!("{}: {}", p.name, String::from_utf8_lossy(&buf))
                     })
                     .collect();
+                let kind = match decl.member.as_ref().map(|m| m.kind) {
+                    Some(crate::nodes::declarations::structure::MemberKind::Constructor) => symbol_kind::CONSTRUCTOR,
+                    Some(crate::nodes::declarations::structure::MemberKind::Method) => symbol_kind::METHOD,
+                    None => symbol_kind::FUNCTION,
+                };
                 items.push(OutlineItem {
-                    name: decl.name.clone(),
+                    name: crate::nodes::declarations::structure::display_function_name(&decl.name),
                     detail: format!("({})", params.join(", ")),
-                    kind: symbol_kind::FUNCTION,
+                    kind,
                     range: Position::init(pos.start, end),
                     selection: pos,
                     children: Vec::new(),
+                });
+            }
+            NodeContent::StructDecl(decl) => {
+                let end = block_end(tokens, pos.start).unwrap_or(pos.end);
+                let children = decl
+                    .fields
+                    .iter()
+                    .map(|field| {
+                        let mut buf = Vec::new();
+                        let _ = field.field_type.format(&mut buf);
+                        OutlineItem {
+                            name: field.name.clone(),
+                            detail: String::from_utf8_lossy(&buf).into_owned(),
+                            kind: symbol_kind::FIELD,
+                            range: field.position,
+                            selection: field.position,
+                            children: Vec::new(),
+                        }
+                    })
+                    .collect();
+                items.push(OutlineItem {
+                    name: decl.name.clone(),
+                    detail: "struct".to_string(),
+                    kind: symbol_kind::STRUCT,
+                    range: Position::init(pos.start, end),
+                    selection: pos,
+                    children,
                 });
             }
             NodeContent::EnumDecl(decl) => {
@@ -714,6 +754,30 @@ entry quit {}
         assert!(hover.contains("H24 = 24"), "{hover}");
         let sig = compute_signature_help(&server.documents, &at(2, 31)).unwrap();
         assert!(sig.contains("hour_format: enum<APICA::HourFormat>!"), "{sig}");
+    }
+
+    #[test]
+    fn lsp_structures() {
+        let mut server = LspServer::new();
+        let code = "struct Point {\n    public var x: int! = 0\n    private var y: int! = 0\n    constructor() {}\n    public func sum(): int! { return this.x + this. }\n}\nentry init {\n    const p = Point()\n    APICA::LognInfo(p.)\n}\n";
+        server.analyze_document("file:///s.apc", code.to_string());
+        let at = |line: u32, character: u32| {
+            format!(
+                r#"{{"textDocument":{{"uri":"file:///s.apc"}},"position":{{"line":{line},"character":{character}}}}}"#
+            )
+        };
+        let outside = server.handle_completion(&at(8, 22));
+        assert!(outside.contains(r#""label":"x""#) && outside.contains(r#""label":"sum""#), "{outside}");
+        assert!(!outside.contains(r#""label":"y""#), "{outside}");
+        let general = server.handle_completion(&at(7, 4));
+        assert!(!general.contains("Point@"), "{general}");
+        let inside = server.handle_completion(&at(4, 51));
+        assert!(inside.contains(r#""label":"y""#), "{inside}");
+
+        let hover = server.handle_hover(&at(0, 8)).unwrap();
+        assert!(hover.contains("private var y: int!") && hover.contains("public func sum(): int!"), "{hover}");
+        let symbols = compute_document_symbols(&server.documents, &at(0, 0)).unwrap();
+        assert!(symbols.contains(r#""name":"Point""#) && symbols.contains(r#""name":"Point.sum""#), "{symbols}");
     }
 
     #[test]

@@ -8,6 +8,7 @@ use crate::nodes::node::{Node, NodeInfo};
 use crate::utils::indent::calculate_indent;
 use crate::utils::position::Position;
 use crate::utils::type_spec::TypeSpec;
+use crate::nodes::declarations::structure::{InstanceLayout, MemberKind, INSTANCE_SLOT_NAME, THIS_NAME};
 
 #[derive(Debug, Clone)]
 pub struct FunctionParam {
@@ -29,6 +30,8 @@ pub struct NodeFunctionDeclaration {
     pub is_used: bool,
     /// `export func`: callable from the files importing this one.
     pub is_exported: bool,
+    /// Set for the constructors and methods of a structure.
+    pub member: Option<Box<crate::nodes::declarations::structure::MemberInfo>>,
 }
 
 impl NodeFunctionDeclaration {
@@ -67,7 +70,7 @@ impl NodeFunctionDeclaration {
 
     pub fn analyze(
         &mut self,
-        _pos: Position,
+        pos: Position,
         info: &mut NodeInfo,
         analyzer: &mut Analyzer,
     ) -> Result<(), InternalError> {
@@ -83,6 +86,12 @@ impl NodeFunctionDeclaration {
 
         analyzer.current_return_type = func_sym.return_type.clone();
         analyzer.in_function = true;
+        // `this`, then the parameters, for a constructor or a method.
+        let previous_member = analyzer.enter_member(self, pos);
+        if self.member.as_ref().is_some_and(|m| m.kind == MemberKind::Constructor) {
+            // The body builds the instance; the constructor returns it.
+            analyzer.current_return_type = None;
+        }
 
         for (idx, param) in self.params.iter().enumerate() {
             let resolved_param = &func_sym.params[idx];
@@ -113,6 +122,9 @@ impl NodeFunctionDeclaration {
         }
 
         self.body.analyze(analyzer)?;
+        if let Some(previous) = previous_member {
+            analyzer.exit_member(self, pos, previous);
+        }
 
         analyzer.current_return_type = prev_return;
         analyzer.in_function = prev_in_function;
@@ -121,6 +133,36 @@ impl NodeFunctionDeclaration {
 
         info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
         Ok(())
+    }
+
+    /// Start of a constructor: builds the instance with the default value of each
+    /// attribute (`null` without one), keeps it in a hidden local and makes `this` a
+    /// reference to it.
+    fn emit_new_instance(emitter: &mut Emitter, layout: &InstanceLayout) -> Result<(), InternalError> {
+        for (_, default) in &layout.fields {
+            match default {
+                Some(value) => value.emit(emitter)?,
+                None => emitter.write_op(ApicaBytecode::LoadNull)?,
+            }
+        }
+        emitter.write_op(ApicaBytecode::BuildStruct)?;
+        emitter.write_string(&layout.struct_key)?;
+        emitter.write_u16(layout.fields.len() as u16)?;
+        for (name, _) in &layout.fields {
+            emitter.write_string(name)?;
+        }
+        let instance = emitter.declare_variable(INSTANCE_SLOT_NAME);
+        emitter.write_op(ApicaBytecode::DeclareVar)?;
+        emitter.write_u16(instance.slot)?;
+        emitter.write_bool(false)?;
+
+        let this = emitter.declare_variable(THIS_NAME);
+        emitter.write_op(ApicaBytecode::ReferenceOf)?;
+        emitter.write_bool(false)?;
+        emitter.write_u16(instance.slot)?;
+        emitter.write_op(ApicaBytecode::DeclareVar)?;
+        emitter.write_u16(this.slot)?;
+        emitter.write_bool(false)
     }
 
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
@@ -140,6 +182,11 @@ impl NodeFunctionDeclaration {
         emitter.is_global_scope = false;
 
         emitter.enter_scope();
+        let kind = self.member.as_ref().map(|m| m.kind);
+        // A method receives a reference to its instance before its arguments.
+        if kind == Some(MemberKind::Method) {
+            emitter.declare_variable(THIS_NAME);
+        }
         for param in &self.params {
             emitter.declare_variable(&param.name);
         }
@@ -149,8 +196,24 @@ impl NodeFunctionDeclaration {
             emitter.write_u16(entry.slot)?;
             emitter.write_bool(false)?;
         }
+        if kind == Some(MemberKind::Method) {
+            let entry = emitter.get_variable(THIS_NAME);
+            emitter.write_op(ApicaBytecode::DeclareVar)?;
+            emitter.write_u16(entry.slot)?;
+            emitter.write_bool(false)?;
+        }
+        let instance = self.member.as_ref().and_then(|m| m.instance.as_ref());
+        if let Some(layout) = instance {
+            Self::emit_new_instance(emitter, layout)?;
+        }
 
         self.body.emit(emitter)?;
+        if instance.is_some() {
+            let entry = emitter.get_variable(INSTANCE_SLOT_NAME);
+            emitter.write_op(ApicaBytecode::LoadVar)?;
+            emitter.write_u16(entry.slot)?;
+            emitter.write_op(ApicaBytecode::FilledReturn)?;
+        }
         emitter.write_op(ApicaBytecode::BlankReturn)?;
         emitter.exit_scope();
 

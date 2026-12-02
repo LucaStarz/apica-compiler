@@ -28,6 +28,13 @@ impl NodeUnaryOperation {
     }
 
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
+        // `&instance.attribute`: a reference following the attribute.
+        if self.operator == TokenKind::Ampersand
+            && let NodeContent::BinaryOp(access) = &self.operand.content
+            && access.field_index.is_some()
+        {
+            return emitter.emit_place_ref(&self.operand);
+        }
         if self.operator == TokenKind::Ampersand
             && let NodeContent::VarConstCall(vc) = &self.operand.content {
                 let entry = emitter.get_variable(&vc.name);
@@ -42,6 +49,11 @@ impl NodeUnaryOperation {
                 && deref.operator == TokenKind::Star {
                     return emitter.emit_reference_step(&deref.operand, increment, false);
                 }
+            if let NodeContent::BinaryOp(access) = &self.operand.content
+                && access.field_index.is_some()
+            {
+                return access.emit_field_step(emitter, increment, false);
+            }
             if let NodeContent::BinaryOp(index_op) = &self.operand.content
                 && index_op.emit_index_step(emitter, increment, false)? {
                     return Ok(());
@@ -82,6 +94,12 @@ impl NodeUnaryOperation {
             return Ok(());
         }
 
+        if matches!(
+            self.operator,
+            TokenKind::PlusPlus | TokenKind::MinusMinus | TokenKind::Ampersand
+        ) {
+            NodeBinaryOperation::check_attribute_mutation(&self.operand, pos, analyzer);
+        }
         if matches!(self.operator, TokenKind::PlusPlus | TokenKind::MinusMinus) {
             if let Some(root) = NodeBinaryOperation::extract_root_var_name(&eff_op) {
                 analyzer.mark_symbol_mutated(root);

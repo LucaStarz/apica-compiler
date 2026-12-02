@@ -121,7 +121,7 @@ impl NodeTryCatch {
         emitter.write_op(ApicaBytecode::TryBegin)?;
         let catch_dispatch_patch = emitter.emit_jump_placeholder()?;
 
-        self.try_body.emit(emitter)?;
+        emitter.emit_statement(&self.try_body)?;
 
         emitter.write_op(ApicaBytecode::TryEnd)?;
         emitter.write_op(ApicaBytecode::Jump)?;
@@ -156,7 +156,7 @@ impl NodeTryCatch {
                 emitter.write_op(ApicaBytecode::Pop)?;
             }
 
-            clause.body.emit(emitter)?;
+            emitter.emit_statement(&clause.body)?;
             emitter.write_exit_scope()?;
 
             emitter.write_op(ApicaBytecode::Jump)?;
@@ -175,7 +175,7 @@ impl NodeTryCatch {
             emitter.write_op(ApicaBytecode::DeclareConst)?;
             emitter.write_u16(pending.slot)?;
             emitter.write_bool(pending.is_global)?;
-            fb.emit(emitter)?;
+            emitter.emit_statement(fb)?;
             emitter.write_op(if pending.is_global {
                 ApicaBytecode::LoadGlobal
             } else {
@@ -192,7 +192,7 @@ impl NodeTryCatch {
         }
 
         if let Some(fb) = &self.finally_body {
-            fb.emit(emitter)?;
+            emitter.emit_statement(fb)?;
         }
         Ok(())
     }

@@ -27,6 +27,7 @@ pub fn lookup_keyword(word: &str) -> Option<TokenKind> {
         "null" => Some(TokenKind::Null),
         "return" => Some(TokenKind::Return),
         "specs" => Some(TokenKind::Specifications),
+        "struct" => Some(TokenKind::Struct),
         "switch" => Some(TokenKind::Switch),
         "throw" => Some(TokenKind::Throw),
         "true" => Some(TokenKind::True),

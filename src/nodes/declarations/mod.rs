@@ -7,4 +7,5 @@ pub mod import;
 pub mod lambda;
 pub mod parameter;
 pub mod specs;
+pub mod structure;
 pub mod var_const_decl;

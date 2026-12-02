@@ -67,6 +67,18 @@ pub const PAR_ENUM_WITHOUT_ID: &str = "Expected enumeration name after `enum`";
 pub const PAR_ENUM_WITHOUT_COMPOUND: &str = "Expected '{' after the enumeration name";
 pub const PAR_ENUM_MEMBER_WITHOUT_ID: &str = "Expected enumeration member name";
 pub const PAR_ENUM_UNTERMINATED: &str = "Expected '}' to close the enumeration";
+pub const PAR_STRUCT_OUT_OF_MAIN_SCOPE: &str = "Structure declaration must be in global scope";
+pub const PAR_STRUCT_WITHOUT_ID: &str = "Expected structure name after `struct`";
+pub const PAR_STRUCT_WITHOUT_COMPOUND: &str = "Expected '{' after the structure name";
+pub const PAR_STRUCT_UNTERMINATED: &str = "Expected '}' to close the structure";
+pub const PAR_STRUCT_MEMBER_WITHOUT_VISIBILITY: &str =
+    "Every attribute and method of a structure must be declared `public` or `private`";
+pub const PAR_STRUCT_INVALID_MEMBER: &str =
+    "Expected an attribute (`var` / `const`), a method (`func`) or a `constructor`";
+pub const PAR_STRUCT_FIELD_WITHOUT_TYPE: &str = "A structure attribute must declare its type";
+pub const PAR_STRUCT_PRIVATE_CONSTRUCTOR: &str = "Constructors are always public";
+pub const PAR_CONSTRUCTOR_WITH_RETURN_TYPE: &str =
+    "A constructor has no return type: it returns the new instance"; 
 pub const PAR_EXPORT_OUT_OF_MAIN_SCOPE: &str = "`export` can only be used at top level";
 pub const PAR_EXPORT_WITHOUT_DECLARATION: &str =
     "`export` must be followed by `var`, `const`, `func` or `enum`";
@@ -75,3 +87,4 @@ pub const PAR_IMPORT_WITHOUT_PATH: &str = "Expected the path of the imported fil
 pub const PAR_IMPORT_WITHOUT_AS: &str = "Expected `as` after the path of the imported file";
 pub const PAR_IMPORT_WITHOUT_ALIAS: &str = "Expected the name of the import after `as`";
 pub const PAR_UNTERMINATED_IMPORT: &str = "Expected ')' to close the import list";
+pub const PAR_MEMBER_NAME_AWAITED: &str = "Expected a member name after `.`";

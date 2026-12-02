@@ -32,7 +32,7 @@ impl NodeWhile {
         emitter.write_op(ApicaBytecode::JumpIfFalse)?;
         let exit_patch = emitter.emit_jump_placeholder()?;
 
-        self.body.emit(emitter)?;
+        emitter.emit_statement(&self.body)?;
         emitter.emit_loop_back(loop_start)?;
 
         emitter.patch_jump(exit_patch)?;
