@@ -14,7 +14,7 @@ use crate::nodes::node::NodeContent;
 use crate::utils::context::Context;
 use crate::utils::diagnostic::{Diagnostic, Severity};
 use crate::utils::position::Position;
-use apica_common::constants::files::BUILTIN_PACKAGE_NAME;
+use apica_common::constants::files::{BUILTIN_PACKAGE_NAME, SOURCE_EXTENSION};
 use apica_common::utils::InternalError;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -262,7 +262,7 @@ impl Loader<'_> {
         let prefix = if is_main {
             String::new()
         } else {
-            format!("{}::", display_path.strip_suffix(".apc").unwrap_or(&display_path))
+            format!("{}::", display_path.strip_suffix(&format!(".{SOURCE_EXTENSION}")).unwrap_or(&display_path))
         };
         self.modules.push(Module {
             display_path,

@@ -110,16 +110,14 @@ impl NodeBinaryOperation {
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
         let Some(right) = &self.right else {
             let increment = self.operator == TokenKind::PlusPlus;
-            if let NodeContent::UnaryOp(deref) = &self.left.content {
-                if deref.operator == TokenKind::Star {
+            if let NodeContent::UnaryOp(deref) = &self.left.content
+                && deref.operator == TokenKind::Star {
                     return emitter.emit_reference_step(&deref.operand, increment, true);
                 }
-            }
-            if let NodeContent::BinaryOp(index_op) = &self.left.content {
-                if index_op.emit_index_step(emitter, increment, true)? {
+            if let NodeContent::BinaryOp(index_op) = &self.left.content
+                && index_op.emit_index_step(emitter, increment, true)? {
                     return Ok(());
                 }
-            }
             self.left.emit(emitter)?;
             return match self.operator {
                 TokenKind::PlusPlus => emitter.write_op(ApicaBytecode::RightIncrement),
@@ -175,9 +173,9 @@ impl NodeBinaryOperation {
 
         if Analyzer::is_assignment_operator(self.operator) {
             // 1. Indexation : `arr[i] = val` ou `dict["k"] += val`
-            if let NodeContent::BinaryOp(index_op) = &self.left.content {
-                if index_op.operator == TokenKind::LeftBracket {
-                    if let Some(index_expr) = &index_op.right {
+            if let NodeContent::BinaryOp(index_op) = &self.left.content
+                && index_op.operator == TokenKind::LeftBracket
+                    && let Some(index_expr) = &index_op.right {
                         index_op.left.emit(emitter)?;
                         index_expr.emit(emitter)?;
 
@@ -201,21 +199,18 @@ impl NodeBinaryOperation {
                                 ApicaBytecode::StoreVar
                             })?;
                             return emitter.write_u16(entry.slot);
-                        } else if let NodeContent::UnaryOp(deref_op) = &index_op.left.content {
-                            if deref_op.operator == TokenKind::Star {
+                        } else if let NodeContent::UnaryOp(deref_op) = &index_op.left.content
+                            && deref_op.operator == TokenKind::Star {
                                 deref_op.operand.emit(emitter)?;
                                 emitter.write_op(ApicaBytecode::Assign)?;
                                 return emitter.write_op(ApicaBytecode::Pop);
                             }
-                        }
                         return Ok(());
                     }
-                }
-            }
 
             // 2. Déréférencement : `*ptr = val` ou `*ptr += val`
-            if let NodeContent::UnaryOp(deref_op) = &self.left.content {
-                if deref_op.operator == TokenKind::Star {
+            if let NodeContent::UnaryOp(deref_op) = &self.left.content
+                && deref_op.operator == TokenKind::Star {
                     if self.operator == TokenKind::Equals {
                         right.emit(emitter)?;
                     } else {
@@ -226,7 +221,6 @@ impl NodeBinaryOperation {
                     deref_op.operand.emit(emitter)?;
                     return emitter.write_op(ApicaBytecode::Assign);
                 }
-            }
 
             // 3. Variable directe : `x = val` ou `x += val`
             if let NodeContent::VarConstCall(vc) = &self.left.content {
@@ -434,11 +428,10 @@ impl NodeBinaryOperation {
         info: &mut NodeInfo,
         analyzer: &mut Analyzer,
     ) -> Result<(), InternalError> {
-        if matches!(self.operator, TokenKind::Dot | TokenKind::QuestionDot) {
-            if let Some(enum_name) = analyzer.enum_access_target(&self.left) {
+        if matches!(self.operator, TokenKind::Dot | TokenKind::QuestionDot)
+            && let Some(enum_name) = analyzer.enum_access_target(&self.left) {
                 return self.analyze_enum_member(&enum_name, pos, info, analyzer);
             }
-        }
 
         self.left.analyze(analyzer)?;
         let eff_left = self.left.effective().clone();
@@ -459,14 +452,13 @@ impl NodeBinaryOperation {
             if let NodeContent::VarConstCall(vc) = &eff_left.content {
                 vc.reject_function_target(pos, analyzer);
                 analyzer.mark_symbol_mutated(&vc.name);
-                if let Some(sym) = analyzer.lookup_symbol(&vc.name) {
-                    if sym.is_const {
+                if let Some(sym) = analyzer.lookup_symbol(&vc.name)
+                    && sym.is_const {
                         analyzer.report_error(
                             pos,
                             format!("Cannot mutate constant `{}`", sym.name),
                         );
                     }
-                }
             }
             info.associated_type = eff_left.info.associated_type;
             return Ok(());
@@ -545,14 +537,13 @@ impl NodeBinaryOperation {
                         .unwrap_or_else(|| Analyzer::make_simple_type(TypeBytecode::Any, true))
                 }
                 TypeBytecode::Dict => {
-                    if let Some(expected) = target_ty.contained.first() {
-                        if !Analyzer::is_type_compatible(expected, idx_ty) {
+                    if let Some(expected) = target_ty.contained.first()
+                        && !Analyzer::is_type_compatible(expected, idx_ty) {
                             analyzer.report_error(
                                 right_node.position,
                                 format!("Dictionary key must be {}, got {}", apica_common::operations::repr_type(expected), apica_common::operations::repr_type(idx_ty)),
                             );
                         }
-                    }
                     target_ty
                         .contained
                         .get(1)
@@ -626,8 +617,8 @@ impl NodeBinaryOperation {
 
             // A cast applied to a literal is evaluated now, with the runtime's own
             // conversion rules: impossible casts become compile errors.
-            if target.kind != TypeBytecode::Any {
-                if let NodeContent::Literal(lit) = &eff_left.content {
+            if target.kind != TypeBytecode::Any
+                && let NodeContent::Literal(lit) = &eff_left.content {
                     match apica_common::operations::convert(
                         &apica_common::results::Element::init(lit.value.clone()),
                         &target,
@@ -652,7 +643,6 @@ impl NodeBinaryOperation {
                         ),
                     }
                 }
-            }
             return Ok(());
         }
 
@@ -661,24 +651,22 @@ impl NodeBinaryOperation {
                 analyzer.mark_symbol_mutated(root_name);
             }
 
-            if let NodeContent::BinaryOp(index_op) = &self.left.content {
-                if index_op.operator == TokenKind::LeftBracket {
+            if let NodeContent::BinaryOp(index_op) = &self.left.content
+                && index_op.operator == TokenKind::LeftBracket {
                     let target_ty = &index_op.left.effective().info.associated_type;
                     if target_ty.kind == TypeBytecode::String {
                         analyzer.report_error(
                             pos,
                             "Cannot assign to character index of immutable <string>",
                         );
-                    } else if let Some(root_name) = Self::extract_root_var_name(&index_op.left) {
-                        if let Some(sym) = analyzer.lookup_symbol(root_name) {
-                            if sym.is_const {
+                    } else if let Some(root_name) = Self::extract_root_var_name(&index_op.left)
+                        && let Some(sym) = analyzer.lookup_symbol(root_name)
+                            && sym.is_const {
                                 analyzer.report_error(
                                     pos,
                                     format!("Cannot mutate constant {}", sym.name),
                                 );
                             }
-                        }
-                    }
 
                     if !Analyzer::is_type_compatible(
                         &eff_left.info.associated_type,
@@ -695,7 +683,6 @@ impl NodeBinaryOperation {
                     info.associated_type = eff_left.info.associated_type;
                     return Ok(());
                 }
-            }
 
             if let NodeContent::VarConstCall(vc) = &self.left.content {
                 vc.reject_function_target(pos, analyzer);
@@ -736,8 +723,7 @@ impl NodeBinaryOperation {
 
         if let (NodeContent::Literal(l_lit), NodeContent::Literal(r_lit)) =
             (&eff_left.content, &eff_right.content)
-        {
-            if let Some(folded_val) =
+            && let Some(folded_val) =
                 analyzer.fold_binary(self.operator, &l_lit.value, &r_lit.value, pos)
             {
                 let assoc_ty = Analyzer::type_of_value(&folded_val);
@@ -749,7 +735,6 @@ impl NodeBinaryOperation {
                 info.associated_type = assoc_ty;
                 return Ok(());
             }
-        }
 
         info.associated_type = Analyzer::infer_binary_type(
             self.operator,

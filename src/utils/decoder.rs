@@ -8,7 +8,7 @@ fn strip_underscores(text: &str) -> std::borrow::Cow<'_, str> {
 
 pub fn decode_integer(text: &str) -> Option<u64> {
     let cleaned = strip_underscores(text);
-    u32::from_str_radix(&cleaned, 10).ok().map(u64::from)
+    cleaned.parse::<u32>().ok().map(u64::from)
 }
 
 pub fn decode_binary(text: &str) -> Option<u64> {

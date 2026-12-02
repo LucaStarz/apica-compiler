@@ -227,13 +227,11 @@ impl LspServer {
                 }
             }
             "textDocument/didChange" => {
-                if let Some(uri) = extract_json_string(payload, "uri") {
-                    if let Some(changes_pos) = payload.find("\"contentChanges\"") {
-                        if let Some(text) = extract_json_string(&payload[changes_pos..], "text") {
+                if let Some(uri) = extract_json_string(payload, "uri")
+                    && let Some(changes_pos) = payload.find("\"contentChanges\"")
+                        && let Some(text) = extract_json_string(&payload[changes_pos..], "text") {
                             self.update_document(&uri, text, writer)?;
                         }
-                    }
-                }
             }
             "textDocument/didClose" => {
                 if let Some(uri) = extract_json_string(payload, "uri") {
@@ -656,9 +654,8 @@ entry quit {}
         assert_eq!(rename.matches("\"newText\":\"renamed\"").count(), 3, "{rename}");
 
         assert!(compute_prepare_rename(docs, &request(18, 14)).is_none());
-        let bad = format!(
-            r#"{{"textDocument":{{"uri":"file:///a.apc"}},"position":{{"line":17,"character":12}},"newName":"while"}}"#
-        );
+        let bad =
+            r#"{"textDocument":{"uri":"file:///a.apc"},"position":{"line":17,"character":12},"newName":"while"}"#.to_string();
         assert!(compute_rename(docs, &bad).is_err());
     }
 

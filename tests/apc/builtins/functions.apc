@@ -40,6 +40,9 @@ entry init {
     }
     APICA::LognInfo("hour format: ", APICA::GetSystemHourFormat())
     APICA::SetSystemFavoriteColor(0xFF8800)
+    const apps: list<string!>! = APICA::GetInstalledApps()
+    APICA::LognInfo("installed apps: ", apps.length())
+    APICA::LognInfo("version of a missing app: ", APICA::GetAppVersion("NoSuchApp"))
     APICA::LognInfo("favorite color: ", APICA::GetSystemFavoriteColor())
     APICA::LognInfo("timestamp: ", APICA::GetActualMilliTimestamp())
 

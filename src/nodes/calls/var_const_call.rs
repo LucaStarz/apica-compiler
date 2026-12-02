@@ -102,15 +102,14 @@ impl NodeVarConstCall {
             analyzer.add_reference(pos, sym.position, false);
         }
         info.associated_type = sym.var_type.clone();
-        if sym.is_const {
-            if let Some(cv) = sym.const_value {
+        if sym.is_const
+            && let Some(cv) = sym.const_value {
                 let mut lit_node =
                     Node::create(NodeContent::Literal(NodeLiteral { value: cv }), pos);
                 lit_node.info.associated_type = sym.var_type;
                 lit_node.info.optimized_modifier = OptimizedResultModifier::LITERAL;
                 info.optimized_result = Some(Box::new(lit_node));
             }
-        }
         Ok(())
     }
 }

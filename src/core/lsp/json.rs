@@ -59,11 +59,10 @@ fn parse_json_escaped_string(s: &str) -> Option<String> {
                     for _ in 0..4 {
                         hex.push(chars.next()?);
                     }
-                    if let Ok(cp) = u32::from_str_radix(&hex, 16) {
-                        if let Some(ch) = char::from_u32(cp) {
+                    if let Ok(cp) = u32::from_str_radix(&hex, 16)
+                        && let Some(ch) = char::from_u32(cp) {
                             out.push(ch);
                         }
-                    }
                 }
                 other => out.push(other),
             }
@@ -93,8 +92,8 @@ pub fn extract_json_raw_field(json: &str, key: &str) -> Option<String> {
             continue;
         };
         let after_colon = after_colon.trim_start();
-        if after_colon.starts_with('"') {
-            let s = parse_json_escaped_string(&after_colon[1..])?;
+        if let Some(quoted) = after_colon.strip_prefix('"') {
+            let s = parse_json_escaped_string(quoted)?;
             return Some(format!("\"{}\"", escape_json(&s)));
         }
         let end = after_colon

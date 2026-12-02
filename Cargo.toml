@@ -1,6 +1,6 @@
 [package]
 name = "apica-compiler"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 license = "MIT"
 
@@ -9,7 +9,7 @@ name = "apic"
 path = "src/main.rs"
 
 [dependencies]
-apica-common = { git = "https://github.com/LucaStarz/apica-common.git", tag = "v0.6.0" }
+apica-common = { git = "https://github.com/LucaStarz/apica-common.git", tag = "v0.7.0" }
 zip = { version = "9.5.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [profile.release]

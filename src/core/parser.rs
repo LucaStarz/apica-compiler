@@ -1637,10 +1637,6 @@ impl<'a> Parser<'a> {
             | SpecificationBytecode::RendererHeight => {
                 self.specification_data_uint(spec_bytecode, &spec_name)
             }
-            _ => {
-                self.report_error(name_token.position, par_err::PAR_SPEC_UNKNOWN_ID);
-                Node::create(NodeContent::Bad, name_token.position)
-            }
         };
         Some(node)
     }

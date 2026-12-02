@@ -62,9 +62,9 @@ impl NodeReturn {
             }
         } else {
             info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
-            if analyzer.in_function {
-                if let Some(expected_ret) = &analyzer.current_return_type {
-                    if !expected_ret.is_nullable && expected_ret.kind != TypeBytecode::Null {
+            if analyzer.in_function
+                && let Some(expected_ret) = &analyzer.current_return_type
+                    && !expected_ret.is_nullable && expected_ret.kind != TypeBytecode::Null {
                         analyzer.report_error(
                             pos,
                             format!(
@@ -73,8 +73,6 @@ impl NodeReturn {
                             ),
                         );
                     }
-                }
-            }
         }
         Ok(())
     }
