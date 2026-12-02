@@ -42,6 +42,11 @@ fn handle_options(
         return Ok(if ok { 0 } else { 1 });
     }
 
+    if options.has(ApicOptionKind::Pack) {
+        let ok = commands::pack_distribuable(options, stdout, stderr)?;
+        return Ok(if ok { 0 } else { 1 });
+    }
+
     if options.has(ApicOptionKind::Lsp) {
         commands::lsp_entrypoint()?;
         return Ok(0);

@@ -4,7 +4,7 @@ use super::DocumentState;
 use super::json::{escape_json, extract_json_string};
 use super::navigation::document_and_offset;
 use super::position::{byte_offset_to_utf16_pos, position_to_lsp_range_json};
-use crate::core::analyzer::{Analyzer, EnumSymbol, ExportKind, ExportedItem, FunctionSymbol, KEY_ENUM_NAME, Symbol};
+use crate::core::analyzer::{Analyzer, BUILTIN_ENUM_NAMES, EnumSymbol, ExportKind, ExportedItem, FunctionSymbol, Symbol};
 use crate::nodes::node::NodeContent;
 use crate::utils::constants::{
     ALL_BUILTIN_METHOD_NAMES, ALL_BUILTIN_NAMES, ERROR_CONSTRUCTOR_NAME, lookup_builtin_function,
@@ -104,6 +104,14 @@ struct Signature {
     last_is_variadic: bool,
 }
 
+/// `enum<APICA::Key>` for an enumeration, the name of `kind` otherwise.
+fn builtin_type_repr(kind: TypeBytecode, enum_name: Option<&str>) -> String {
+    match enum_name {
+        Some(name) => format!("enum<{name}>"),
+        None => kind.repr().to_string(),
+    }
+}
+
 fn builtin_signature(name: &str, info: &BuiltinFunctionInfo) -> Signature {
     let mut label = format!("{BUILTIN_PACKAGE_NAME}::{name}(");
     let mut params = Vec::new();
@@ -116,12 +124,12 @@ fn builtin_signature(name: &str, info: &BuiltinFunctionInfo) -> Signature {
             label.push_str(&format!("{}<{}>", p.name, p.param_type.repr()));
         } else {
             let bang = if p.is_nullable { "" } else { "!" };
-            label.push_str(&format!("{}: {}{bang}", p.name, p.param_type.repr()));
+            label.push_str(&format!("{}: {}{bang}", p.name, builtin_type_repr(p.param_type, p.enum_name)));
         }
         params.push((start, label.len()));
     }
     let ret_bang = if info.is_nullable { "" } else { "!" };
-    label.push_str(&format!("): {}{ret_bang}", info.return_type.repr()));
+    label.push_str(&format!("): {}{ret_bang}", builtin_type_repr(info.return_type, info.return_enum)));
     Signature {
         label,
         params,
@@ -283,9 +291,15 @@ pub fn compute_hover(documents: &HashMap<String, DocumentState>, payload: &str) 
     ))
 }
 
-/// `Key`, the name of the builtin enumeration inside the `APICA` package.
-fn key_enum_short_name() -> &'static str {
-    KEY_ENUM_NAME.rsplit("::").next().unwrap_or(KEY_ENUM_NAME)
+/// Full name of the builtin enumeration written `short` inside the `APICA` package
+/// (`Key` → `APICA::Key`).
+fn builtin_enum_name(short: &str) -> Option<&'static str> {
+    BUILTIN_ENUM_NAMES.iter().copied().find(|name| builtin_enum_short_name(name) == short)
+}
+
+/// `Key` for `APICA::Key`.
+fn builtin_enum_short_name(name: &str) -> &str {
+    name.rsplit("::").next().unwrap_or(name)
 }
 
 /// `enum Color { Blue = 0, Red = 35 }`, members listed on one line each.
@@ -320,7 +334,7 @@ fn hover_markdown_for_token(doc: &DocumentState, kind: TokenKind, text: &str) ->
         return Some(code_block(&format!("import \"{path}\" as {text}")));
     }
     if let Some(enumeration) = doc.enums.get(text).or_else(|| {
-        (text == key_enum_short_name()).then(|| doc.enums.get(KEY_ENUM_NAME)).flatten()
+        builtin_enum_name(text).and_then(|name| doc.enums.get(name))
     }) {
         let doc_text = enumeration.position.and_then(|p| doc_comment(&doc.source, p));
         return Some(with_doc(enum_label(enumeration), doc_text));
@@ -548,7 +562,9 @@ fn package_items(items: &mut Vec<Completion>) {
             );
         }
     }
-    items.push(Completion::new(key_enum_short_name(), CK_ENUM, format!("enum {KEY_ENUM_NAME}")));
+    for &name in BUILTIN_ENUM_NAMES {
+        items.push(Completion::new(builtin_enum_short_name(name), CK_ENUM, format!("enum {name}")));
+    }
 }
 
 fn imported_item_completion(item: &ExportedItem) -> Completion {
@@ -933,11 +949,11 @@ pub fn compute_semantic_tokens(
             && (next_kind == Some(TokenKind::DoubleColon) || prev_kind == Some(TokenKind::As))
         {
             Some((ST_NAMESPACE, 0))
-        } else if prev_kind == Some(TokenKind::DoubleColon) && text == key_enum_short_name() {
+        } else if prev_kind == Some(TokenKind::DoubleColon) && builtin_enum_name(text).is_some() {
             Some((ST_TYPE, MOD_DEFAULT_LIBRARY))
         } else if prev_kind == Some(TokenKind::Dot)
             && idx >= 2
-            && doc.source.text_from(doc.tokens[idx - 2].position) == Some(key_enum_short_name())
+            && doc.source.text_from(doc.tokens[idx - 2].position).and_then(builtin_enum_name).is_some()
         {
             Some((ST_PROPERTY, MOD_READONLY | MOD_DEFAULT_LIBRARY))
         } else if doc.enums.get(text).is_some_and(|e| e.position.is_some()) {

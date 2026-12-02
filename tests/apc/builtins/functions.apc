@@ -31,6 +31,16 @@ entry init {
 
     APICA::SetSystemLanguage("en")
     APICA::LognInfo("language: ", APICA::GetSystemLanguage())
+    APICA::SetSystemBirthday("12-25")
+    APICA::LognInfo("birthday: ", APICA::GetSystemBirthday())
+    APICA::SetSystemHourFormat(APICA::HourFormat.H12)
+    const hour_format: enum<APICA::HourFormat>! = APICA::GetSystemHourFormat()
+    if (hour_format != APICA::HourFormat.H12) {
+        APICA::LogError("hour format not set")
+    }
+    APICA::LognInfo("hour format: ", APICA::GetSystemHourFormat())
+    APICA::SetSystemFavoriteColor(0xFF8800)
+    APICA::LognInfo("favorite color: ", APICA::GetSystemFavoriteColor())
     APICA::LognInfo("timestamp: ", APICA::GetActualMilliTimestamp())
 
     const sheet = APICA::LoadSpritesheet2D("hero.png", 4, 2)

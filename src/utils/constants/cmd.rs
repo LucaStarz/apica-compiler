@@ -6,13 +6,15 @@ Usage: apic <command> [options]
 Commands:
   init        Initialize a new Apica workspace
   build       Compile Apica source files into bytecode
+  pack        Package a bytecode file and its assets into an Apica Distribuable (.apd)
   lsp         Start the Apica Language Server
   version     Print the compiler version
   help        Print this help message
 
 Options:
-  -i <path>   Input main source file path
-  -o <path>   Output bytecode file path
+  -i <path>   Input main source file path (build), input bytecode file path (pack)
+  -o <path>   Output bytecode file path (build), output .apd file path (pack)
+  -a <dirs>   Asset directories to package, separated by ';' (pack)
   --nodes     Display the generated AST nodes
   --werror    Treat warnings as errors";
 

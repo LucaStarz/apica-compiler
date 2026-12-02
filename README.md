@@ -29,6 +29,7 @@ apic <command> [options]
 Commands:
   init        Initialize a new Apica workspace
   build       Compile Apica source files into bytecode
+  pack        Package a bytecode file and its assets into an Apica Distribuable (.apd)
   lsp         Start the Apica Language Server
   version     Print the compiler version
   help        Print this help message
@@ -36,6 +37,8 @@ Commands:
 Options:
   -i <path>   Input main source file path   (default: src/main.apc)
   -o <path>   Output bytecode file path     (default: out.apb)
+              pack: output .apd file path   (default: the input with .apd)
+  -a <dirs>   pack: asset directories, separated by ';'
   --nodes     Display the generated AST nodes
   --werror    Treat warnings as errors
 ```
@@ -49,6 +52,19 @@ apic build -i game.apc -o build/game.apb --werror
 ```
 
 `apic build` exits with code `0` on success and `1` if compilation fails.
+
+### Distributing an application
+
+```sh
+apic pack -i out.apb -a "assets;fonts" -o dist/MyGame.apd
+```
+
+An Apica Distribuable (`.apd`) is a ZIP archive holding the bytecode as `<NAME>.apb`,
+`NAME` being the name of the `.apd` file (letters, digits, `_` and `-`), and the asset
+directories. A relative directory keeps its path in the archive (`res/images` stays
+`res/images`), so the application finds its assets where it found them during
+development; any other directory is stored under its own name. The menu installs an
+`.apd` into `apps/<NAME>/` with `APICA::LoadNewApicaDistribuable()`.
 
 ## A minimal program
 
