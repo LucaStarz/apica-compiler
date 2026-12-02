@@ -197,6 +197,11 @@ pub struct Analyzer<'a> {
     /// explain why a local of the enclosing code is not visible.
     pub lambda_outer_scopes: Vec<usize>,
 
+    /// Whether a missing `specs` block or entrypoint is an error. Only the compilation
+    /// requires them: the language server also opens library files and files that are
+    /// not the main one of the project.
+    pub require_program_structure: bool,
+
     pub has_init_entry: bool,
     pub has_update_entry: bool,
     pub has_quit_entry: bool,
@@ -227,6 +232,7 @@ impl<'a> Analyzer<'a> {
             current_function_name: None,
             in_function: false,
             lambda_outer_scopes: Vec::new(),
+            require_program_structure: true,
             has_init_entry: false,
             has_update_entry: false,
             has_quit_entry: false,
@@ -654,6 +660,13 @@ impl<'a> Analyzer<'a> {
     }
 
     fn validate_program_structure(&mut self, fallback_pos: Position) {
+        if !self.require_program_structure {
+            // Fields of a `specs` block that is present are still checked.
+            if self.has_specs_block {
+                self.validate_spec_fields(fallback_pos);
+            }
+            return;
+        }
         if !self.has_init_entry {
             self.report_error(fallback_pos, anl_errors::ANL_MISSING_INIT_ENTRY);
         }
@@ -668,6 +681,10 @@ impl<'a> Analyzer<'a> {
             self.report_error(fallback_pos, anl_errors::ANL_MISSING_SPECS_BLOCK);
             return;
         }
+        self.validate_spec_fields(fallback_pos);
+    }
+
+    fn validate_spec_fields(&mut self, fallback_pos: Position) {
         if !self.has_spec_id {
             self.report_error(fallback_pos, anl_errors::ANL_MISSING_SPEC_ID);
         }

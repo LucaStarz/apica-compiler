@@ -97,9 +97,12 @@ impl Program {
     }
 
     /// Analyzes every file; diagnostics go to the context of their file.
-    pub fn analyze(&mut self) -> Result<ProgramAnalysis, InternalError> {
+    /// `require_program_structure`: whether a missing `specs` block or entrypoint is an
+    /// error (only when compiling: the language server also opens library files).
+    pub fn analyze(&mut self, require_program_structure: bool) -> Result<ProgramAnalysis, InternalError> {
         let mut scratch = Context::init("");
         let mut analyzer = Analyzer::init(&mut scratch);
+        analyzer.require_program_structure = require_program_structure;
         let units = self
             .modules
             .iter_mut()
@@ -293,12 +296,16 @@ pub(crate) mod tests {
         root
     }
 
-    fn load(root: &Path) -> Program {
-        let main = root.join("src/main.apc");
+    fn load_with(root: &Path, main: &str, require_program_structure: bool) -> Program {
+        let main = root.join(main);
         let code = std::fs::read_to_string(&main).unwrap();
         let mut program = Program::load(&main, code, root, &|p| std::fs::read_to_string(p).ok());
-        program.analyze().unwrap();
+        program.analyze(require_program_structure).unwrap();
         program
+    }
+
+    fn load(root: &Path) -> Program {
+        load_with(root, "src/main.apc", true)
     }
 
     fn errors(program: &Program) -> Vec<String> {
@@ -372,6 +379,22 @@ pub(crate) mod tests {
         assert!(has("Only the main file can declare `specs` and entrypoints"), "{errors:?}");
         // `N::x` is not reported again: its file could not be loaded.
         assert_eq!(errors.len(), 4, "{errors:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn specs_and_entrypoints_are_only_required_when_compiling() {
+        let root = temp_project(
+            "structure",
+            &[("src/lib.apc", "export func f(): int! { return 1 }\n")],
+        );
+        let missing = |program: &Program| {
+            errors(program).into_iter().filter(|e| e.starts_with("Missing mandatory")).count()
+        };
+        // Language server: a library file has neither `specs` nor entrypoints.
+        assert!(errors(&load_with(&root, "src/lib.apc", false)).is_empty());
+        // Compilation: they are required.
+        assert_eq!(missing(&load_with(&root, "src/lib.apc", true)), 4);
         let _ = std::fs::remove_dir_all(root);
     }
 }

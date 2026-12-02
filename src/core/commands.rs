@@ -104,7 +104,7 @@ pub fn build_bytecode_file(
         &project_root,
         &|path| fs::read_to_string(path).ok(),
     );
-    program.analyze()?;
+    program.analyze(true)?;
 
     if options.has(ApicOptionKind::ShowNodes) {
         for module in &program.modules {
@@ -185,7 +185,6 @@ pub fn lsp_entrypoint() -> Result<(), InternalError> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::core::analyzer::Analyzer;
     use crate::core::emitter::Emitter;
     use crate::core::parser::Parser;

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1]
+
+### Fixed
+
+- `apic lsp` accepts `--stdio`, which language clients (such as the VS Code extension)
+  add to the server command: the server used to exit with `Invalid option`.
+- The language server no longer reports a missing `specs` block or missing entrypoints
+  (`entry init`, `entry update`, `entry quit`): library files and files other than the
+  main one used to show these errors. They are still reported when compiling.
+
 ## [0.5.0]
 
 Requires `apica-common` 0.5.0.
@@ -194,5 +204,7 @@ nodes are reorganised by category.
   and the old `nodes::specials` nodes.
 - The previous `ci-cd.yml` workflow (replaced by `release.yml`).
 
-[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.5.1
+[0.5.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.5.0
 [0.4.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.4.0
