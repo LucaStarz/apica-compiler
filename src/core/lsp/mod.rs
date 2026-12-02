@@ -703,10 +703,20 @@ entry quit {}
         assert!(members.contains(r#""label":"Red""#) && !members.contains(r#""label":"length""#), "{members}");
         let keys = server.handle_completion(&at(3, 15));
         assert!(keys.contains(r#""label":"Space""#), "{keys}");
+
         let hover = server.handle_hover(&at(0, 6)).unwrap();
         assert!(hover.contains("Red = 3"), "{hover}");
         let symbols = compute_document_symbols(&server.documents, &at(0, 0)).unwrap();
         assert!(symbols.contains(r#""name":"Color""#), "{symbols}");
+
+        let code = "entry init {\n    APICA::HourFormat.\n    APICA::SetSystemHourFormat()\n}\n";
+        server.analyze_document("file:///n.apc", code.to_string());
+        let formats = server.handle_completion(&at(1, 22));
+        assert!(formats.contains(r#""label":"H12""#) && formats.contains(r#""label":"H24""#), "{formats}");
+        let hover = server.handle_hover(&at(1, 12)).unwrap();
+        assert!(hover.contains("H24 = 24"), "{hover}");
+        let sig = compute_signature_help(&server.documents, &at(2, 31)).unwrap();
+        assert!(sig.contains("hour_format: enum<APICA::HourFormat>!"), "{sig}");
     }
 
     #[test]
@@ -774,6 +784,7 @@ entry quit {}
 
         let pkg = server.handle_completion(&at(1, 11));
         assert!(pkg.contains(r#""label":"LogInfo""#) && pkg.contains(r#""label":"Key""#));
+        assert!(pkg.contains(r#""label":"HourFormat""#));
         assert!(!pkg.contains(r#""label":"while""#));
 
         let method = server.handle_completion(&at(3, 6));

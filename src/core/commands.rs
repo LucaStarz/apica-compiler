@@ -5,7 +5,8 @@ use apica_common::utils::InternalError;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
-use apica_common::constants::files::{DEFAULT_MAIN_FILE_PATH, DEFAULT_OUTPUT_PATH};
+use crate::core::distribuable;
+use apica_common::constants::files::{DEFAULT_MAIN_FILE_PATH, DEFAULT_OUTPUT_PATH, DISTRIBUABLE_EXTENSION};
 
 fn create_directory(directory: &Path, stderr: &mut dyn Write) -> Result<bool, InternalError> {
     if let Err(err) = fs::create_dir_all(directory) {
@@ -183,6 +184,49 @@ pub fn lsp_entrypoint() -> Result<(), InternalError> {
     server.run()
 }
 
+/// `apic pack -i <file.apb> [-a "dir1;dir2"] [-o <path/NAME.apd>]`: packages a bytecode
+/// file and its asset directories into an Apica Distribuable. The output defaults to the
+/// input with the `.apd` extension.
+pub fn pack_distribuable(
+    options: ApicOptions,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> Result<bool, InternalError> {
+    let Some(input) = options.option(ApicOptionKind::SourcePath) else {
+        writeln!(stderr, "\x1b[31merror: `apic pack` requires an input bytecode file: `-i <file.apb>`\x1b[0m")
+            .map_err(|_| InternalError::WriteFailed)?;
+        return Ok(false);
+    };
+    let input = Path::new(input);
+    let output = match options.option(ApicOptionKind::OutputPath) {
+        Some(path) => Path::new(path).to_path_buf(),
+        None => input.with_extension(DISTRIBUABLE_EXTENSION),
+    };
+
+    match distribuable::pack(input, &options.asset_directories(), &output) {
+        Ok(summary) => {
+            writeln!(
+                stdout,
+                "\x1b[32mpacked `{}`: application `{}`, {} asset file(s){}\x1b[0m",
+                output.display(),
+                summary.app_name,
+                summary.asset_files,
+                if summary.asset_directories.is_empty() {
+                    String::new()
+                } else {
+                    format!(" in {}", summary.asset_directories.join(", "))
+                }
+            )
+            .map_err(|_| InternalError::WriteFailed)?;
+            Ok(true)
+        }
+        Err(err) => {
+            writeln!(stderr, "\x1b[31merror: {err}\x1b[0m").map_err(|_| InternalError::WriteFailed)?;
+            Ok(false)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::core::analyzer::Analyzer;
@@ -303,6 +347,9 @@ mod tests {
         ok("const c2 = 0x24 as enum<Color>\nconst u: uint! = c2\nAPICA::LognInfo(u)");
         ok("const k: enum<APICA::Key>! = APICA::Key.Space\nAPICA::LognInfo(APICA::IsKeyPressed(k))");
         ok("var raw: uint! = 1\nraw = 2\nAPICA::LognInfo(raw as enum<Color>)");
+        ok("APICA::SetSystemHourFormat(APICA::HourFormat.H12)");
+        ok("const f: enum<APICA::HourFormat>! = APICA::GetSystemHourFormat()\nAPICA::SetSystemHourFormat(f)");
+        ok("const h: uint! = APICA::GetSystemHourFormat()\nAPICA::LognInfo(h)");
 
         let err = |body: &str, expected: &str| {
             let errors = analyzer_errors(&format!("{decls}entry init {{\n{body}\n}}"));
@@ -317,6 +364,10 @@ mod tests {
         err("const l: list<uint!>! = [1]\nAPICA::LognInfo(l as list<enum<Color>!>)", "only a direct `as enum<…>`");
         err("const c: enum<Unknown> = null\nAPICA::LognInfo(c)", "Invalid or unknown type <enum<Unknown>>");
         err("APICA::LognInfo(APICA::Key)", "Enumeration `APICA::Key` is not a value");
+        err("APICA::SetSystemHourFormat(12)", "expects <enum<APICA::HourFormat>!>, got <uint!>");
+        err("APICA::SetSystemHourFormat(APICA::Key.A)", "expects <enum<APICA::HourFormat>!>");
+        err("APICA::LognInfo(APICA::HourFormat.H6)", "has no member `H6`");
+        err("APICA::LognInfo(APICA::HourFormat)", "such as `APICA::HourFormat.H12`");
 
         let declaration_errors = |decl: &str, expected: &str| {
             let errors = analyzer_errors(&format!("{decl}\nentry init {{}}"));

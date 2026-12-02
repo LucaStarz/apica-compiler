@@ -13,9 +13,11 @@ pub enum ApicOptionKind {
     OutputPath = 7,
     ShowNodes = 8,
     WarningsAsErrors = 9,
+    Pack = 10,
+    AssetDirectories = 11,
 }
 
-const OPTION_COUNT: usize = 10;
+const OPTION_COUNT: usize = 12;
 
 #[derive(Clone, Copy)]
 enum FlagAction {
@@ -46,6 +48,7 @@ impl ApicOptions {
             "build" => ApicOptionKind::Build,
             "version" => ApicOptionKind::Version,
             "lsp" => ApicOptionKind::Lsp,
+            "pack" => ApicOptionKind::Pack,
             _ => {
                 s.set(ApicOptionKind::Bad, opt_err::OPT_UNKNOWN_COMMAND);
                 return s;
@@ -74,6 +77,9 @@ impl ApicOptions {
                 let action = match arg {
                     "-i" => FlagAction::Value(ApicOptionKind::SourcePath),
                     "-o" => FlagAction::Value(ApicOptionKind::OutputPath),
+                    "-a" if cmd == ApicOptionKind::Pack => {
+                        FlagAction::Value(ApicOptionKind::AssetDirectories)
+                    }
                     "--nodes" => FlagAction::Toggle(ApicOptionKind::ShowNodes),
                     "--werror" => FlagAction::Toggle(ApicOptionKind::WarningsAsErrors),
                     _ => return s.fail_fmt(format!("{}: `{arg}`", opt_err::OPT_INVALID_OPTION)),
@@ -105,6 +111,13 @@ impl ApicOptions {
     #[inline]
     pub fn option(&self, kind: ApicOptionKind) -> Option<&str> {
         self.options[kind as usize].as_deref()
+    }
+
+    /// Asset directories of `apic pack -a "dir1;dir2"`, empty entries skipped.
+    pub fn asset_directories(&self) -> Vec<&str> {
+        self.option(ApicOptionKind::AssetDirectories)
+            .map(|dirs| dirs.split(';').map(str::trim).filter(|d| !d.is_empty()).collect())
+            .unwrap_or_default()
     }
 
     #[inline]
@@ -145,6 +158,21 @@ mod tests {
         assert!(!opts.has(ApicOptionKind::Bad));
         assert!(opts.has(ApicOptionKind::Lsp));
         assert!(ApicOptions::init(&["apic", "build", "--stdio"]).has(ApicOptionKind::Bad));
+    }
+
+    #[test]
+    fn pack_takes_asset_directories() {
+        let opts = ApicOptions::init(&[
+            "apic", "pack", "-i", "out.apb", "-a", "assets; fonts;", "-o", "build/Game.apd",
+        ]);
+        assert!(!opts.has(ApicOptionKind::Bad));
+        assert!(opts.has(ApicOptionKind::Pack));
+        assert_eq!(opts.option(ApicOptionKind::SourcePath), Some("out.apb"));
+        assert_eq!(opts.option(ApicOptionKind::OutputPath), Some("build/Game.apd"));
+        assert_eq!(opts.asset_directories(), ["assets", "fonts"]);
+        assert!(ApicOptions::init(&["apic", "pack", "-i", "out.apb"]).asset_directories().is_empty());
+        // `-a` only belongs to `pack`.
+        assert!(ApicOptions::init(&["apic", "build", "-a", "assets"]).has(ApicOptionKind::Bad));
     }
 
     #[test]

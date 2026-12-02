@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0]
+
+Requires `apica-common` 0.6.0.
+
+### Added
+
+- `apic pack -i <file.apb> [-a "dir1;dir2"] [-o <path/NAME.apd>]` packages a bytecode
+  file and its asset directories into an Apica Distribuable: a ZIP archive holding
+  `<NAME>.apb` and the directories. The output defaults to the input with `.apd`.
+- Builtin `APICA::LoadNewApicaDistribuable(): string` (requires the `MENU` right):
+  installs an `.apd` file picked by the user and returns the name of the installed
+  application, `null` if the user cancelled.
+- System settings builtins: `APICA::SetSystemBirthday(birthday: string!)` (`"MM-DD"`),
+  `APICA::SetSystemHourFormat(hour_format: enum<APICA::HourFormat>!)` and
+  `APICA::SetSystemFavoriteColor(color: uint!)` (`0xRRGGBB`), which require the `MENU`
+  right, and `APICA::GetSystemBirthday(): string` (`null` until set),
+  `APICA::GetSystemHourFormat(): enum<APICA::HourFormat>!` and
+  `APICA::GetSystemFavoriteColor(): uint!`.
+- Builtin enumeration `APICA::HourFormat` (`H12`, `H24`), with completion, hover and
+  highlighting in the language server like `APICA::Key`.
+- A builtin function can return an enumeration (`BuiltinFunctionInfo::return_enum`);
+  language server signatures show `enum<…>` for enumeration parameters and results.
+
 ## [0.5.1]
 
 ### Fixed
@@ -204,7 +227,8 @@ nodes are reorganised by category.
   and the old `nodes::specials` nodes.
 - The previous `ci-cd.yml` workflow (replaced by `release.yml`).
 
-[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.6.0
 [0.5.1]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.5.1
 [0.5.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.5.0
 [0.4.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.4.0

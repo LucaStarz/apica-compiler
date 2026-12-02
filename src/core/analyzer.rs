@@ -47,6 +47,10 @@ pub struct Scope {
 
 /// Name of the builtin enumeration of keyboard keys, `enum<APICA::Key>`.
 pub const KEY_ENUM_NAME: &str = "APICA::Key";
+/// Name of the builtin enumeration of hour formats, `enum<APICA::HourFormat>`.
+pub const HOUR_FORMAT_ENUM_NAME: &str = "APICA::HourFormat";
+/// Every builtin enumeration.
+pub const BUILTIN_ENUM_NAMES: &[&str] = &[KEY_ENUM_NAME, HOUR_FORMAT_ENUM_NAME];
 
 #[derive(Debug, Clone)]
 pub struct EnumMemberSymbol {
@@ -88,6 +92,30 @@ impl EnumSymbol {
                 })
                 .collect(),
         }
+    }
+
+    /// `APICA::HourFormat`: `H12` and `H24`, valued 12 and 24.
+    pub fn builtin_hour_formats() -> Self {
+        Self {
+            name: HOUR_FORMAT_ENUM_NAME.to_string(),
+            position: None,
+            members: apica_common::constants::hour_format::ALL_HOUR_FORMATS
+                .iter()
+                .map(|&format| EnumMemberSymbol {
+                    name: format!("{format:?}"),
+                    value: format as u64,
+                    position: None,
+                })
+                .collect(),
+        }
+    }
+
+    /// Every builtin enumeration, by name.
+    pub fn builtins() -> HashMap<String, Self> {
+        [Self::builtin_keys(), Self::builtin_hour_formats()]
+            .into_iter()
+            .map(|e| (e.name.clone(), e))
+            .collect()
     }
 }
 
@@ -223,7 +251,7 @@ impl<'a> Analyzer<'a> {
             current_scope: 0,
             global_scope: 0,
             functions: HashMap::new(),
-            enums: HashMap::from([(KEY_ENUM_NAME.to_string(), EnumSymbol::builtin_keys())]),
+            enums: EnumSymbol::builtins(),
             enum_checkers: Vec::new(),
             declarations: Vec::new(),
             references: Vec::new(),
@@ -789,7 +817,7 @@ impl<'a> Analyzer<'a> {
     }
 
     /// Enumeration named by `node` when it is the left side of `Name.Member`: a user
-    /// enumeration not shadowed by a variable, or the builtin `APICA::Key`.
+    /// enumeration not shadowed by a variable, or a builtin one (`APICA::Key`).
     pub fn enum_access_target(&self, node: &Node) -> Option<String> {
         match &node.content {
             NodeContent::VarConstCall(vc) => {

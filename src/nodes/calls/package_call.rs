@@ -181,7 +181,7 @@ impl NodePackageCall {
                     }
                 }
 
-                let ret_type = Analyzer::make_simple_type(b_info.return_type, b_info.is_nullable);
+                let ret_type = b_info.return_type_value();
                 self.next.info.associated_type = ret_type.clone();
                 info.associated_type = ret_type;
                 return Ok(());
@@ -189,8 +189,9 @@ impl NodePackageCall {
 
             if let NodeContent::VarConstCall(vc) = &self.next.content {
                 let full_name = format!("{BUILTIN_PACKAGE_NAME}::{}", vc.name);
-                let message = if analyzer.enums.contains_key(&full_name) {
-                    format!("Enumeration `{full_name}` is not a value: use one of its members, such as `{full_name}.Space`")
+                let message = if let Some(enumeration) = analyzer.enums.get(&full_name) {
+                    let example = enumeration.members.first().map_or("", |m| m.name.as_str());
+                    format!("Enumeration `{full_name}` is not a value: use one of its members, such as `{full_name}.{example}`")
                 } else {
                     format!("Unknown builtin constant `{full_name}`")
                 };
