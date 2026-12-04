@@ -780,6 +780,63 @@ entry quit {}
         assert!(symbols.contains(r#""name":"Point""#) && symbols.contains(r#""name":"Point.sum""#), "{symbols}");
     }
 
+    /// Decodes `textDocument/semanticTokens/full` into `(line, column, text, type, modifiers)`.
+    fn decoded_semantic_tokens(server: &LspServer, uri: &str, code: &str) -> Vec<(u32, u32, String, u32, u32)> {
+        let out = server.handle_semantic_tokens(&format!(r#"{{"textDocument":{{"uri":"{uri}"}}}}"#));
+        let inner = out.trim_start_matches(r#"{"data":["#).trim_end_matches("]}");
+        let numbers: Vec<u32> = inner.split(',').filter(|n| !n.is_empty()).map(|n| n.parse().unwrap()).collect();
+        let lines: Vec<&str> = code.lines().collect();
+        let (mut line, mut column) = (0, 0);
+        numbers
+            .chunks(5)
+            .map(|t| {
+                if t[0] > 0 {
+                    line += t[0];
+                    column = t[1];
+                } else {
+                    column += t[1];
+                }
+                let text = lines[line as usize].chars().skip(column as usize).take(t[2] as usize).collect();
+                (line, column, text, t[3], t[4])
+            })
+            .collect()
+    }
+
+    #[test]
+    fn lsp_structures_semantic_tokens() {
+        let mut server = LspServer::new();
+        let code = "enum Kind { Flat }\nstruct Point {\n    public var x: int! = 0\n    private const k: enum<Kind>\n    constructor() { this.k = Kind.Flat }\n    public func sum(): int! { return this.x }\n}\nentry init {\n    const p: struct<Point>! = Point()\n    APICA::LognInfo(p.x, p.sum())\n}\n";
+        server.analyze_document("file:///t.apc", code.to_string());
+        let tokens = decoded_semantic_tokens(&server, "file:///t.apc", code);
+        let kind_of = |line: u32, column: u32| {
+            tokens
+                .iter()
+                .find(|t| t.0 == line && t.1 == column)
+                .map(|t| (t.2.as_str(), t.3, t.4))
+                .unwrap_or_else(|| panic!("no token at {line}:{column} in {tokens:?}"))
+        };
+        // Legend: type 0, function 1, property 6 / readonly 1, declaration 2, defaultLibrary 4.
+        // Keywords are left to the grammar, like `var` and `func`.
+        for (line, column) in [(0, 0), (1, 0), (2, 4), (3, 4), (4, 4), (4, 20), (5, 4)] {
+            assert!(!tokens.iter().any(|t| t.0 == line && t.1 == column), "keyword token at {line}:{column}");
+        }
+        assert_eq!(kind_of(0, 5), ("Kind", 0, 2));
+        assert_eq!(kind_of(0, 12), ("Flat", 6, 3));
+        assert_eq!(kind_of(1, 7), ("Point", 0, 2));
+        assert_eq!(kind_of(2, 15), ("x", 6, 2));
+        assert_eq!(kind_of(3, 18), ("k", 6, 3));
+        assert_eq!(kind_of(3, 21), ("enum", 0, 4));
+        assert_eq!(kind_of(4, 25), ("k", 6, 1));
+        assert_eq!(kind_of(4, 29), ("Kind", 0, 0));
+        assert_eq!(kind_of(4, 34), ("Flat", 6, 1));
+        assert_eq!(kind_of(5, 16), ("sum", 1, 2));
+        assert_eq!(kind_of(8, 13), ("struct", 0, 4));
+        assert_eq!(kind_of(8, 20), ("Point", 0, 0));
+        assert_eq!(kind_of(8, 30), ("Point", 0, 0));
+        assert_eq!(kind_of(9, 22), ("x", 6, 0));
+        assert_eq!(kind_of(9, 27), ("sum", 1, 0));
+    }
+
     #[test]
     fn lsp_imports_completion_and_diagnostics() {
         let root = crate::core::program::tests::temp_project(
@@ -869,3 +926,4 @@ entry quit {}
         assert!(!server.handle_message(r#"{"jsonrpc":"2.0","method":"exit"}"#, &mut Vec::new()).unwrap());
     }
 }
+

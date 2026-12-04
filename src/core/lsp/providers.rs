@@ -5,6 +5,7 @@ use super::json::{escape_json, extract_json_string};
 use super::navigation::document_and_offset;
 use super::position::{byte_offset_to_utf16_pos, position_to_lsp_range_json};
 use crate::core::analyzer::{Analyzer, BUILTIN_ENUM_NAMES, EnumSymbol, ExportKind, ExportedItem, FunctionSymbol, Symbol};
+use crate::nodes::declarations::structure::{CONSTRUCTOR_KEYWORD, PRIVATE_KEYWORD, PUBLIC_KEYWORD, THIS_NAME};
 use crate::nodes::node::NodeContent;
 use crate::utils::constants::{
     ALL_BUILTIN_METHOD_NAMES, ALL_BUILTIN_NAMES, ERROR_CONSTRUCTOR_NAME, lookup_builtin_function,
@@ -998,6 +999,7 @@ const ST_TYPE: u32 = 0;
 const ST_FUNCTION: u32 = 1;
 const ST_VARIABLE: u32 = 2;
 const ST_PARAMETER: u32 = 3;
+const ST_KEYWORD: u32 = 4;
 const ST_NAMESPACE: u32 = 5;
 const ST_PROPERTY: u32 = 6;
 
@@ -1026,17 +1028,61 @@ pub fn compute_semantic_tokens(
     let mut entries: Vec<(Position, u32, u32)> = Vec::new();
     let mut covered = HashSet::new();
 
+    // Declarations of the structures and enumerations of this file (imported ones live in
+    // another file: their positions mean nothing here).
+    let mut member_declarations: HashMap<Position, (u32, u32)> = HashMap::new();
+    for structure in doc.structs.values().filter(|s| !s.name.contains("::")) {
+        member_declarations.insert(structure.position, (ST_TYPE, 0));
+        for field in &structure.fields {
+            let readonly = if field.is_const { MOD_READONLY } else { 0 };
+            member_declarations.insert(field.position, (ST_PROPERTY, readonly));
+        }
+    }
+    for enumeration in doc.enums.values().filter(|e| !e.name.contains("::")) {
+        if let Some(position) = enumeration.position {
+            member_declarations.insert(position, (ST_TYPE, 0));
+        }
+        for member in &enumeration.members {
+            if let Some(position) = member.position {
+                member_declarations.insert(position, (ST_PROPERTY, MOD_READONLY));
+            }
+        }
+    }
+
+    let kind_before = |pos: Position| {
+        doc.tokens
+            .iter()
+            .position(|t| t.position == pos)
+            .and_then(|i| i.checked_sub(1))
+            .map(|i| doc.tokens[i].kind)
+    };
+
     for r in &doc.references {
-        if !covered.insert(r.usage) {
+        if covered.contains(&r.usage) {
             continue;
         }
         let declaration = if r.usage == r.declaration { MOD_DECLARATION } else { 0 };
-        if r.is_function {
-            entries.push((r.usage, ST_FUNCTION, declaration));
+        let text = doc.source.text_from(r.usage).unwrap_or_default();
+        let classified = if text == THIS_NAME && !r.is_function {
+            Some((ST_KEYWORD, 0))
+        } else if r.is_function {
+            // `constructor(…) {…}` inside a structure declares the constructor.
+            if text == CONSTRUCTOR_KEYWORD && declaration != 0 && kind_before(r.usage) != Some(TokenKind::Func) {
+                Some((ST_KEYWORD, 0))
+            } else {
+                Some((ST_FUNCTION, declaration))
+            }
         } else if let Some(sym) = doc.symbol_declared_at(r.declaration) {
             let ty = if sym.is_parameter { ST_PARAMETER } else { ST_VARIABLE };
             let readonly = if sym.is_const { MOD_READONLY } else { 0 };
-            entries.push((r.usage, ty, declaration | readonly));
+            Some((ty, declaration | readonly))
+        } else {
+            member_declarations.get(&r.declaration).map(|&(ty, mods)| (ty, declaration | mods))
+        };
+        // Unclassified occurrences are left to the heuristics below.
+        if let Some((ty, mods)) = classified {
+            covered.insert(r.usage);
+            entries.push((r.usage, ty, mods));
         }
     }
 
@@ -1047,14 +1093,31 @@ pub fn compute_semantic_tokens(
         .map(|item| item.range);
 
     for (idx, tok) in doc.tokens.iter().enumerate() {
+        let prev_kind = idx.checked_sub(1).and_then(|i| doc.tokens.get(i)).map(|t| t.kind);
+        let next_kind = doc.tokens.get(idx + 1).map(|t| t.kind);
+
+        // `struct Name` / `enum Name` declare a type, `struct<…>` / `enum<…>` name one.
+        if matches!(tok.kind, TokenKind::Struct | TokenKind::Enum) {
+            let classified = if next_kind == Some(TokenKind::Less) {
+                (ST_TYPE, MOD_DEFAULT_LIBRARY)
+            } else {
+                (ST_KEYWORD, 0)
+            };
+            entries.push((tok.position, classified.0, classified.1));
+            continue;
+        }
         if tok.kind != TokenKind::Identifier || covered.contains(&tok.position) {
             continue;
         }
         let Some(text) = doc.source.text_from(tok.position) else {
             continue;
         };
-        let prev_kind = idx.checked_sub(1).and_then(|i| doc.tokens.get(i)).map(|t| t.kind);
-        let next_kind = doc.tokens.get(idx + 1).map(|t| t.kind);
+        // Item of an imported file: `Alias::Name`.
+        let imported = (prev_kind == Some(TokenKind::DoubleColon) && idx >= 2)
+            .then(|| doc.source.text_from(doc.tokens[idx - 2].position))
+            .flatten()
+            .and_then(|alias| doc.imported_items.get(alias))
+            .and_then(|items| items.iter().find(|item| item.name == text));
 
         let classified = if text == BUILTIN_PACKAGE_NAME && next_kind == Some(TokenKind::DoubleColon)
         {
@@ -1063,6 +1126,14 @@ pub fn compute_semantic_tokens(
             && (next_kind == Some(TokenKind::DoubleColon) || prev_kind == Some(TokenKind::As))
         {
             Some((ST_NAMESPACE, 0))
+        } else if let Some(item) = imported {
+            Some(match item.kind {
+                ExportKind::Function => (ST_FUNCTION, 0),
+                ExportKind::Enumeration | ExportKind::Structure => (ST_TYPE, 0),
+                ExportKind::Variable => (ST_VARIABLE, 0),
+                ExportKind::Constant => (ST_VARIABLE, MOD_READONLY),
+                ExportKind::Import => (ST_NAMESPACE, 0),
+            })
         } else if prev_kind == Some(TokenKind::DoubleColon) && builtin_enum_name(text).is_some() {
             Some((ST_TYPE, MOD_DEFAULT_LIBRARY))
         } else if prev_kind == Some(TokenKind::Dot)
@@ -1087,6 +1158,26 @@ pub fn compute_semantic_tokens(
             && specs_range.is_some_and(|r| r.start <= tok.position.start && tok.position.end <= r.end)
         {
             Some((ST_PROPERTY, 0))
+        } else if (text == PUBLIC_KEYWORD || text == PRIVATE_KEYWORD)
+            && matches!(next_kind, Some(TokenKind::Var | TokenKind::Const | TokenKind::Func))
+        {
+            // Visibility of a structure member.
+            Some((ST_KEYWORD, 0))
+        } else if text == CONSTRUCTOR_KEYWORD
+            && next_kind == Some(TokenKind::LeftParenthesis)
+            && !matches!(prev_kind, Some(TokenKind::Func | TokenKind::Dot | TokenKind::DoubleColon))
+        {
+            // Constructor whose declaration could not be analyzed.
+            Some((ST_KEYWORD, 0))
+        } else if text == THIS_NAME {
+            Some((ST_KEYWORD, 0))
+        } else if prev_kind == Some(TokenKind::Dot) {
+            // Member of an instance whose structure is in another file (`p.x`, `p.move()`).
+            if next_kind == Some(TokenKind::LeftParenthesis) {
+                Some((ST_FUNCTION, 0))
+            } else {
+                Some((ST_PROPERTY, 0))
+            }
         } else {
             None
         };
@@ -1096,6 +1187,9 @@ pub fn compute_semantic_tokens(
         }
     }
 
+    // Keywords keep the scope the editor's grammar gives them, like `var` or `func`: they are
+    // only classified above so that no heuristic colours them as something else.
+    entries.retain(|&(_, ty, _)| ty != ST_KEYWORD);
     entries.sort_by_key(|(pos, _, _)| pos.start);
 
     let mut data: Vec<u32> = Vec::with_capacity(entries.len() * 5);
