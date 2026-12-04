@@ -9,7 +9,7 @@ source = "git+https://github.com/LucaStarz/apica-common.git?tag=v0.8.0#2acbf3c2c
 
 [[package]]
 name = "apica-compiler"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "apica-common",
  "zip",

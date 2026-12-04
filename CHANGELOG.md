@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1]
+
+### Fixed
+
+- Language server semantic tokens: structure names (declarations, constructor calls),
+  attributes, enumeration names and members are now colored; imported items
+  (`Alias::Name`) and the members of imported structures are colored too. `struct<…>`
+  and `enum<…>` are types. Keywords (`struct`, `enum`, `public`, `private`,
+  `constructor`, `this`) are left to the editor's grammar, like `var` or `func`.
+
 ## [0.8.0]
 
 Requires `apica-common` 0.8.0 (bytecode version 2).
@@ -293,7 +303,9 @@ nodes are reorganised by category.
   and the old `nodes::specials` nodes.
 - The previous `ci-cd.yml` workflow (replaced by `release.yml`).
 
-[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.8.1
+[0.8.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.8.0
 [0.7.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.7.0
 [0.6.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.6.0
 [0.5.1]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.5.1
