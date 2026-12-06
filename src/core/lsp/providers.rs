@@ -8,10 +8,11 @@ use crate::core::analyzer::{Analyzer, BUILTIN_ENUM_NAMES, EnumSymbol, ExportKind
 use crate::nodes::declarations::structure::{CONSTRUCTOR_KEYWORD, PRIVATE_KEYWORD, PUBLIC_KEYWORD, THIS_NAME};
 use crate::nodes::node::NodeContent;
 use crate::utils::constants::{
-    ALL_BUILTIN_METHOD_NAMES, ALL_BUILTIN_NAMES, ERROR_CONSTRUCTOR_NAME, lookup_builtin_function,
-    lookup_builtin_method, lookup_keyword,
+    ALL_BUILTIN_METHOD_NAMES, ALL_BUILTIN_NAMES, BUILTIN_CONSTANTS, ERROR_CONSTRUCTOR_NAME,
+    lookup_builtin_constant, lookup_builtin_function, lookup_builtin_method, lookup_keyword,
 };
 use crate::utils::constants::builtin_functions::{BuiltinFunctionInfo, ReturnDetail};
+use crate::utils::constants::builtin_methods::BuiltinMethodInfo;
 use crate::utils::position::Position;
 use crate::utils::source::SourceText;
 use crate::utils::token::TokenKind;
@@ -125,7 +126,35 @@ fn builtin_return_repr(info: &BuiltinFunctionInfo) -> String {
         ReturnDetail::Plain => info.return_type.repr().to_string(),
         ReturnDetail::Enumeration(name) => format!("enum<{name}>"),
         ReturnDetail::StructList(name) => format!("{}<struct<{name}>!>", info.return_type.repr()),
+        // `int`, `uint` or `float`, after the arguments.
+        ReturnDetail::Numeric => NUMBER_REPR.to_string(),
     }
+}
+
+/// `.split(separator): list!`: the parameters of a builtin method, typed after its
+/// receiver by the analyzer.
+fn builtin_method_signature(name: &str, info: &BuiltinMethodInfo) -> Signature {
+    let mut label = format!(".{name}(");
+    let mut params = Vec::new();
+    for (i, param) in info.params.split(", ").filter(|p| !p.is_empty()).enumerate() {
+        if i > 0 {
+            label.push_str(", ");
+        }
+        let start = label.len();
+        label.push_str(param);
+        params.push((start, label.len()));
+    }
+    let bang = if info.is_nullable { "" } else { "!" };
+    label.push_str(&format!("): {}{bang}", info.return_type.repr()));
+    Signature { label, params, last_is_variadic: false }
+}
+
+/// Type shown for the parameters and result of a numeric builtin (`APICA::Min`).
+const NUMBER_REPR: &str = "number";
+
+/// `const APICA::PI: float! = 3.141592653589793`.
+fn builtin_constant_label(name: &str, value: f64) -> String {
+    format!("const {BUILTIN_PACKAGE_NAME}::{name}: float! = {value}")
 }
 
 fn builtin_signature(name: &str, info: &BuiltinFunctionInfo) -> Signature {
@@ -140,7 +169,12 @@ fn builtin_signature(name: &str, info: &BuiltinFunctionInfo) -> Signature {
             label.push_str(&format!("{}<{}>", p.name, p.param_type.repr()));
         } else {
             let bang = if p.is_nullable { "" } else { "!" };
-            label.push_str(&format!("{}: {}{bang}", p.name, builtin_type_repr(p.param_type, p.enum_name)));
+            let repr = if info.return_detail == ReturnDetail::Numeric {
+                NUMBER_REPR.to_string()
+            } else {
+                builtin_type_repr(p.param_type, p.enum_name)
+            };
+            label.push_str(&format!("{}: {repr}{bang}", p.name));
         }
         params.push((start, label.len()));
     }
@@ -411,16 +445,15 @@ fn hover_markdown_for_token(doc: &DocumentState, kind: TokenKind, text: &str) ->
     if let Some(info) = lookup_builtin_function(text) {
         return Some(code_block(&format!("func {}", builtin_signature(text, &info).label)));
     }
+    if let Some(value) = lookup_builtin_constant(text) {
+        return Some(code_block(&builtin_constant_label(text, value)));
+    }
     if let Some(func) = doc.functions.get(text) {
         let sig = user_signature(func, &doc.source);
         return Some(with_doc(format!("func {}", sig.label), doc_comment(&doc.source, func.position)));
     }
     if let Some(m_info) = lookup_builtin_method(text) {
-        let ret_bang = if m_info.is_nullable { "" } else { "!" };
-        return Some(code_block(&format!(
-            "method .{text}(): {}{ret_bang}",
-            m_info.return_type.repr()
-        )));
+        return Some(code_block(&format!("method {}", builtin_method_signature(text, &m_info).label)));
     }
     if text == ERROR_CONSTRUCTOR_NAME {
         let sig = error_constructor_signature(&doc.source);
@@ -643,6 +676,9 @@ fn package_items(items: &mut Vec<Completion>) {
     for &name in BUILTIN_ENUM_NAMES {
         items.push(Completion::new(builtin_enum_short_name(name), CK_ENUM, format!("enum {name}")));
     }
+    for &(name, value) in BUILTIN_CONSTANTS {
+        items.push(Completion::new(name, CK_CONSTANT, builtin_constant_label(name, value)));
+    }
 }
 
 fn imported_item_completion(item: &ExportedItem) -> Completion {
@@ -696,11 +732,10 @@ fn struct_member_items(
 fn method_items(items: &mut Vec<Completion>) {
     for &name in ALL_BUILTIN_METHOD_NAMES {
         if let Some(info) = lookup_builtin_method(name) {
-            let bang = if info.is_nullable { "" } else { "!" };
-            items.push(
-                Completion::new(name, CK_METHOD, format!("(): {}{bang}", info.return_type.repr()))
-                    .snippet(format!("{name}()")),
-            );
+            let label = builtin_method_signature(name, &info).label;
+            let detail = label.strip_prefix(&format!(".{name}")).unwrap_or(&label).to_string();
+            let snippet = if info.params.is_empty() { format!("{name}()") } else { format!("{name}(${{0}})") };
+            items.push(Completion::new(name, CK_METHOD, detail).snippet(snippet));
         }
     }
 }
@@ -931,15 +966,7 @@ pub fn compute_signature_help(
         (builtin_signature(name, &info), None)
     } else if before == Some(TokenKind::Dot) {
         let info = lookup_builtin_method(name)?;
-        let bang = if info.is_nullable { "" } else { "!" };
-        (
-            Signature {
-                label: format!(".{name}(): {}{bang}", info.return_type.repr()),
-                params: Vec::new(),
-                last_is_variadic: false,
-            },
-            None,
-        )
+        (builtin_method_signature(name, &info), None)
     } else if name == ERROR_CONSTRUCTOR_NAME {
         (
             error_constructor_signature(&doc.source),

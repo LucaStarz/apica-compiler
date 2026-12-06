@@ -40,7 +40,8 @@ entry init {
         APICA::LogError("hour format not set")
     }
     APICA::LognInfo("hour format: ", APICA::GetSystemHourFormat())
-    APICA::SetSystemFavoriteColor(0xFF8800)
+    APICA::SetSystemFavoriteColor(APICA::RGBColor(0xFF, 0x88, 0x00))
+    if (APICA::GetSystemFavoriteColor() != 0xFFFF8800) APICA::LogError("favorite color is not opaque")
     const apps: list<struct<APICA::AppInfo>!>! = APICA::GetInstalledApps()
     APICA::LognInfo("installed apps: ", apps.length())
     for (var i: uint! = 0; i < apps.length(); i++) {
@@ -51,6 +52,58 @@ entry init {
     APICA::LognInfo("version of a missing app: ", APICA::GetAppVersion("NoSuchApp"))
     APICA::LognInfo("favorite color: ", APICA::GetSystemFavoriteColor())
     APICA::LognInfo("timestamp: ", APICA::GetActualMilliTimestamp())
+
+    // Random: the same seed gives the same values.
+    APICA::SetRandomSeed(7)
+    const roll: int! = APICA::RandomInt(1, 6)
+    APICA::SetRandomSeed(7)
+    if (APICA::RandomInt(1, 6) != roll) APICA::LogError("seeded random differs")
+    const pick: uint! = APICA::RandomUint(10, 12)
+    if (pick < 10 || pick > 12) APICA::LogError("RandomUint out of range")
+    const unit: float! = APICA::RandomFloat()
+    const ranged: float! = APICA::RandomFloatRange(-1, 1)
+    if (unit < 0 || unit >= 1 || ranged < -1 || ranged >= 1) APICA::LogError("random float out of range")
+    if (APICA::Chance(0) || !APICA::Chance(1)) APICA::LogError("Chance")
+    APICA::LognInfo("random: ", roll, " ", pick, " ", APICA::RandomBool())
+
+    // Maths: Abs, Sign, Min, Max and Clamp keep the type of their arguments.
+    const smallest: int! = APICA::Min(3, -2)
+    const largest: float! = APICA::Max(1, 2.5)
+    const clamped: uint! = APICA::Clamp(15, 0, 10)
+    if (smallest != -2 || largest != 2.5 || clamped != 10) APICA::LogError("min / max / clamp")
+    if (APICA::Abs(-4) != 4 || APICA::Sign(-0.5) != -1.0) APICA::LogError("abs / sign")
+    if (APICA::Sqrt(16) != 4 || APICA::Pow(2, 10) != 1024 || APICA::Distance(0, 0, 3, 4) != 5)
+        APICA::LogError("sqrt / pow / distance")
+    if (APICA::Floor(-1.5) != -2 || APICA::Ceil(1.2) != 2 || APICA::Round(2.5) != 3 || APICA::Lerp(0, 10, 0.25) != 2.5)
+        APICA::LogError("floor / ceil / round / lerp")
+    if (APICA::ToDegrees(APICA::PI) != 180 || APICA::TAU != APICA::PI * 2) APICA::LogError("constants")
+    APICA::LognInfo(
+        "trigo: ", APICA::Sin(APICA::PI / 2), " ", APICA::Cos(0), " ", APICA::Tan(0), " ",
+        APICA::Atan2(1, 1), " ", APICA::ToRadians(180), " ", APICA::Angle(0, 0, 0, 1),
+    )
+
+    // Window, time and text.
+    if (APICA::GetWindowWidth() != 1280 || APICA::GetRendererWidth() != 320 || APICA::GetRendererHeight() != 180)
+        APICA::LogError("window / renderer size")
+    APICA::LognInfo("window: ", APICA::GetWindowHeight(), " fps: ", APICA::GetFPS(), " elapsed: ", APICA::GetElapsedTime())
+    if (APICA::MeasureTextWidth(0, "SCORE", 8) != 40 || APICA::MeasureTextHeight(0, "a\nb", 10) != 22)
+        APICA::LogError("measure text")
+
+    // Collisions: rectangles from their top-left corner, circles from their centre.
+    if (!APICA::CheckRectsCollision(0, 0, 10, 10, 5, 5, 10, 10) || APICA::CheckRectsCollision(0, 0, 10, 10, 10, 0, 5, 5))
+        APICA::LogError("rects collision")
+    if (!APICA::CheckCirclesCollision(0, 0, 5, 8, 0, 4) || !APICA::CheckCircleRectCollision(15, 5, 6, 0, 0, 10, 10))
+        APICA::LogError("circle collisions")
+    if (!APICA::IsPointInRect(0, 0, 0, 0, 10, 10) || APICA::IsPointInRect(10, 5, 0, 0, 10, 10) || !APICA::IsPointInCircle(3, 4, 0, 0, 5))
+        APICA::LogError("point collisions")
+
+    // Conversions: null when the text is not a number.
+    if (APICA::ParseInt("-0x10") != -16 || APICA::ParseUint("42") != 42 || APICA::ParseFloat("1.5") != 1.5)
+        APICA::LogError("parse")
+    if (APICA::ParseInt("abc") != null || APICA::ParseUint("-1") != null || APICA::ParseFloat("") != null)
+        APICA::LogError("parse failures")
+    const text: string! = 3 as string + " " + [1, 2] as string
+    APICA::LognInfo("to string: ", text)
 
     const sheet = APICA::LoadSpritesheet2D("hero.png", 4, 2)
     APICA::LognInfo(
@@ -67,13 +120,77 @@ entry init {
     APICA::UnloadFont(font)
 
     const color = APICA::GetSystemFavoriteColor()
-    APICA::DrawRectangleAt(10, 20, 64.5, 32, 0xFF8800)
+    APICA::DrawRectangleAt(10, 20, 64.5, 32, 0xFFFF8800)
     APICA::DrawRectangleOutlineAt(10, 20, 64, 32, 2, color)
-    APICA::DrawCircleAt(160, 120, 24, 0x3A7BD5)
-    APICA::DrawCircleOutlineAt(160, 120, 30, 1.5, 0xFFFFFF)
-    APICA::DrawEllipseAt(80, 200, 40, 12, 0x00FF00)
-    APICA::DrawEllipseOutlineAt(80, 200, 44, 16, 2, 0x000000)
-    APICA::DrawLineAt(0, 0, 320, 240, 3, 0xFF0000)
+    APICA::DrawCircleAt(160, 120, 24, 0xFF3A7BD5)
+    APICA::DrawCircleOutlineAt(160, 120, 30, 1.5, 0xFFFFFFFF)
+    APICA::DrawEllipseAt(80, 200, 40, 12, 0x8000FF00)
+    APICA::DrawEllipseOutlineAt(80, 200, 44, 16, 2, 0xFF000000)
+    APICA::DrawLineAt(0, 0, 320, 240, 3, APICA::RGBColor(255, 0, 0))
+    APICA::DrawTriangleAt(10, 10, 50, 10, 30, 40.5, APICA::RGBAColor(0x3A, 0x7B, 0xD5, 128))
+    APICA::DrawTriangleOutlineAt(10, 10, 50, 10, 30, 40, 2, 0xFFFFFFFF)
+
+    // Colours: 0xAARRGGBB.
+    if (APICA::RGBColor(0x12, 0x34, 0x56) != 0xFF123456) APICA::LogError("RGBColor")
+    if (APICA::RGBAColor(0x12, 0x34, 0x56, 0x78) != 0x78123456) APICA::LogError("RGBAColor")
+    var red: uint! = 200
+    if (APICA::RGBColor(red, 0, 0) != 0xFFC80000) APICA::LogError("RGBColor at run time")
+    red = 256
+    var refused = false
+    try {
+        APICA::RGBColor(red, 0, 0)
+    } catch (e: ArgumentError) {
+        refused = true
+    }
+    if (!refused) APICA::LogError("RGBColor accepted a channel above 255")
+
+    // Camera: the world point (100, 50) at the centre of the screen, twice as big.
+    APICA::SetCamera(100, 50, 2)
+    const sheet2 = APICA::LoadSpritesheet2D("hero.png", 4, 2)
+    APICA::DrawSprite2DExAt(sheet2, 0, 90, 40, 20, 20, APICA::PI / 4, true, false, APICA::RGBAColor(255, 255, 255, 128))
+    APICA::UnloadSpritesheet2D(sheet2)
+    APICA::LognInfo("mouse in the world: ", APICA::GetMouseWorldX(), ", ", APICA::GetMouseWorldY())
+    APICA::ResetCamera()
+    if (APICA::GetMouseWorldX() != APICA::GetMouseX() || APICA::GetMouseWorldY() != APICA::GetMouseY()) {
+        APICA::LogError("the camera was not reset")
+    }
+    APICA::ShakeCamera(6, 0.25)
+    APICA::DisplayTextColoredAt(font, "GAME OVER", 40, 60, 16, APICA::HSVColor(0, 1, 1))
+    APICA::DrawRoundedRectangleAt(20, 20, 120, 40, 8, APICA::ColorWithAlpha(0xFF202030, 200))
+    APICA::DrawRoundedRectangleOutlineAt(20, 20, 120, 40, 8, 1.5, 0xFFFFFFFF)
+
+    // Colour, animation and maths utilities.
+    if (APICA::HSVColor(120, 1, 1) != 0xFF00FF00) APICA::LogError("HSVColor")
+    if (APICA::LerpColor(0xFF000000, 0xFFFFFFFF, 1) != 0xFFFFFFFF) APICA::LogError("LerpColor")
+    if (APICA::ColorWithAlpha(APICA::RGBColor(1, 2, 3), 0) != 0x00010203) APICA::LogError("ColorWithAlpha")
+    if (APICA::EaseIn(0.5) != 0.125 || APICA::EaseOut(1) != 1.0 || APICA::EaseInOut(0.5) != 0.5) APICA::LogError("easing")
+    const wrapped: int! = APICA::Wrap(-1, 0, 4)
+    if (wrapped != 3) APICA::LogError("Wrap")
+    if (APICA::MoveTowards(0, 10, 4) != 4.0 || APICA::MoveTowards(9, 10, 4) != 10.0) APICA::LogError("MoveTowards")
+    if (APICA::Abs(APICA::Asin(1) - APICA::PI / 2) > 0.000001 || APICA::Abs(APICA::Log(APICA::Exp(2)) - 2) > 0.000001) {
+        APICA::LogError("Asin, Log or Exp")
+    }
+    const noise = APICA::Noise2D(3.7, -1.2, 42)
+    if (noise < -1 || noise > 1 || noise != APICA::Noise2D(3.7, -1.2, 42)) APICA::LogError("Noise2D")
+    var log_refused = false
+    try {
+        APICA::Log(0)
+    } catch (e: ArgumentError) {
+        log_refused = true
+    }
+    if (!log_refused) APICA::LogError("Log accepted 0")
+
+    // Audio: without a sound file, only the volume and the errors.
+    APICA::SetMasterVolume(0.5)
+    if (APICA::GetMasterVolume() != 0.5) APICA::LogError("master volume")
+    APICA::StopMusic()
+    var missing_sound = false
+    try {
+        APICA::LoadSound("no_such_sound.wav")
+    } catch (e: ArgumentError) {
+        missing_sound = true
+    }
+    if (!missing_sound) APICA::LogError("LoadSound accepted a missing file")
 }
 
 entry update {
@@ -82,6 +199,12 @@ entry update {
     if (APICA::IsKeyJustPressed(APICA::Key.Space)) APICA::LognInfo("space pressed")
     if (APICA::IsKeyPressed(APICA::Key.A) || APICA::IsKeyReleased(APICA::Key.LeftShift))
         APICA::LognInfo("a / shift")
+    APICA::LognInfo("mouse: ", APICA::GetMouseX(), ", ", APICA::GetMouseY(), " wheel ", APICA::GetMouseWheel())
+    if (APICA::IsMouseButtonJustPressed(APICA::MouseButton.Left)) APICA::LognInfo("click")
+    if (APICA::IsMouseButtonPressed(APICA::MouseButton.Right) || APICA::IsMouseButtonJustReleased(APICA::MouseButton.Middle))
+        APICA::LognInfo("right / middle")
+    if (!APICA::IsMouseButtonReleased(APICA::MouseButton.Back)) APICA::LogError("back button pressed in a test")
+    if (APICA::GetElapsedTime() <= 0) APICA::LogError("elapsed time in update")
     if (APICA::IsKeyJustReleased(APICA::Key.F1) || frames > 2) APICA::QuitApp()
 }
 

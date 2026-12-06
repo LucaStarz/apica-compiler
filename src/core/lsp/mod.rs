@@ -754,6 +754,14 @@ entry quit {}
         assert!(hover.contains("H24 = 24"), "{hover}");
         let sig = compute_signature_help(&server.documents, &at(2, 31)).unwrap();
         assert!(sig.contains("hour_format: enum<APICA::HourFormat>!"), "{sig}");
+
+        // Numeric builtins take and return a `number`; constants show their value.
+        let code = "entry init {\n    APICA::Clamp()\n    APICA::LognInfo(APICA::PI)\n}\n";
+        server.analyze_document("file:///n.apc", code.to_string());
+        let sig = compute_signature_help(&server.documents, &at(1, 17)).unwrap();
+        assert!(sig.contains("APICA::Clamp(value: number!, min: number!, max: number!): number!"), "{sig}");
+        let hover = server.handle_hover(&at(2, 28)).unwrap();
+        assert!(hover.contains("const APICA::PI: float! = 3.14159"), "{hover}");
     }
 
     #[test]
@@ -903,11 +911,22 @@ entry quit {}
         let pkg = server.handle_completion(&at(1, 11));
         assert!(pkg.contains(r#""label":"LogInfo""#) && pkg.contains(r#""label":"Key""#));
         assert!(pkg.contains(r#""label":"HourFormat""#));
+        assert!(pkg.contains(r#""label":"MouseButton""#) && pkg.contains(r#""label":"RandomInt""#));
+        assert!(pkg.contains(r#""label":"PI""#) && pkg.contains(r#""label":"TAU""#));
         assert!(!pkg.contains(r#""label":"while""#));
 
         let method = server.handle_completion(&at(3, 6));
         assert!(method.contains(r#""label":"length""#));
+        assert!(method.contains(r#""label":"split""#) && method.contains("(separator): list!"), "{method}");
         assert!(!method.contains(r#""label":"LogInfo""#));
+
+        // Builtin methods show their parameters.
+        let code = "entry init {\n    const s = \"a,b\"\n    s.replace()\n}\n";
+        server.analyze_document("file:///c.apc", code.to_string());
+        let sig = compute_signature_help(&server.documents, &at(2, 14)).unwrap();
+        assert!(sig.contains(".replace(from, to): string!"), "{sig}");
+        let hover = server.handle_hover(&at(2, 8)).unwrap();
+        assert!(hover.contains("method .replace(from, to): string!"), "{hover}");
     }
 
     #[test]

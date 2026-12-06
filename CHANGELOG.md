@@ -7,6 +7,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0]
+
+Requires `apica-common` 0.9.0 (bytecode version 3).
+
+### Added
+
+- Random builtins: `RandomInt(min, max)`, `RandomUint(min, max)`, `RandomFloat()`,
+  `RandomFloatRange(min, max)`, `RandomBool()`, `Chance(probability)` and
+  `SetRandomSeed(seed)`.
+- Maths builtins: `Abs`, `Sign`, `Min`, `Max` and `Clamp` take any non-null number and
+  are typed after their arguments (`float`, else `int`, else `uint`); `Sqrt`, `Pow`,
+  `Floor`, `Ceil`, `Round`, `Lerp`, `Sin`, `Cos`, `Tan`, `Atan2`, `ToRadians`,
+  `ToDegrees`, `Distance` and `Angle` work on floats.
+- Builtin constants `APICA::PI` and `APICA::TAU`, replaced by their value at compile
+  time; assigning, incrementing or referencing them is an error.
+- Conversion builtins: `ParseInt`, `ParseUint` and `ParseFloat` (nullable result);
+  `x as string` turns any value into text.
+- Mouse builtins: `GetMouseX`, `GetMouseY`, `GetMouseWheel` and
+  `IsMouseButton(Just)Pressed` / `IsMouseButton(Just)Released`, with the builtin
+  enumeration `APICA::MouseButton`.
+- Language server: the new builtins, `MouseButton` and the constants in `APICA::`
+  completion; numeric builtins shown as `number`; hover of the constants.
+- Window, time and text builtins: `GetWindowWidth`, `GetWindowHeight`,
+  `GetRendererWidth`, `GetRendererHeight`, `GetFPS`, `GetElapsedTime`,
+  `MeasureTextWidth(font, text, size)` and `MeasureTextHeight`.
+- Collision builtins: `CheckRectsCollision`, `CheckCirclesCollision`,
+  `CheckCircleRectCollision`, `IsPointInRect` and `IsPointInCircle`.
+- String methods `contains`, `starts_with`, `ends_with`, `index_of`, `to_upper`,
+  `to_lower`, `trim`, `replace`, `substring` and `split`; list methods `contains`,
+  `index_of`, `random_choice`, and `reverse`, `sort`, `shuffle` (modifying the list);
+  dictionary methods `keys`, `values` and `has_key`. They are typed after their
+  receiver, and the language server shows their parameters. Methods taking arguments
+  compile to the new `BuiltinMethodCallWithArguments` opcode.
+- Rendering builtins: `DrawSprite2DExAt(spritesheet, frame, x, y, width, height,
+  rotation, flip_x, flip_y, tint)`, `DrawTriangleAt`, `DrawTriangleOutlineAt`,
+  `SetCamera(x, y, zoom)`, `ResetCamera`, `GetMouseWorldX` and `GetMouseWorldY`.
+- Colour builtins `RGBColor(red, green, blue)` and `RGBAColor(red, green, blue,
+  alpha)`, returning a `uint!` `0xAARRGGBB`. With literal channels they are computed at
+  compile time, and a channel above 255 is a compile error.
+- Audio builtins: `LoadSound`, `UnloadSound`, `PlaySound`, `PlayMusic`, `StopMusic`,
+  `PauseMusic`, `ResumeMusic`, `SetMusicVolume`, `SetMasterVolume` and
+  `GetMasterVolume`.
+- Colour builtins `HSVColor`, `LerpColor` and `ColorWithAlpha` (the latter computed
+  at compile time with literal arguments, like `RGBColor`); `EaseIn`, `EaseOut`, `EaseInOut`,
+  `Wrap` (typed after its arguments, like `Clamp`), `MoveTowards`, `Asin`, `Acos`,
+  `Log`, `Exp` and `Noise2D`.
+- `ShakeCamera`, `DisplayTextColoredAt`, `DrawRoundedRectangleAt` and
+  `DrawRoundedRectangleOutlineAt`.
+
+### Changed
+
+- Programs are emitted in bytecode version 3: they need Apica 0.9.0 or later.
+- Only `length`, `is_empty`, `name`, `details` and `stack_trace` can be read without
+  parentheses: `n.bin_repr` used to compile and fail when the program ran.
+- **Breaking:** colours are now `0xAARRGGBB` (see `apica-system`): `0xFF8800` is a
+  transparent orange, write `0xFFFF8800` or `APICA::RGBColor(255, 136, 0)`. The test
+  scripts were migrated.
+
+### Fixed
+
+- Integer literals were limited to 32 bits (`4294967296` or `0x1_0000_0000` was an
+  error): they now take the full `uint` range, up to `18_446_744_073_709_551_615`.
+  Float literals were rounded to 32-bit precision (`0.1` was `0.10000000149…`): they
+  now keep their double precision, and an infinite one (`1e400`) is an error.
+
 ## [0.8.1]
 
 ### Fixed
@@ -303,7 +368,8 @@ nodes are reorganised by category.
   and the old `nodes::specials` nodes.
 - The previous `ci-cd.yml` workflow (replaced by `release.yml`).
 
-[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.9.0
 [0.8.1]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.8.1
 [0.8.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.8.0
 [0.7.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.7.0

@@ -8,7 +8,7 @@ fn strip_underscores(text: &str) -> std::borrow::Cow<'_, str> {
 
 pub fn decode_integer(text: &str) -> Option<u64> {
     let cleaned = strip_underscores(text);
-    cleaned.parse::<u32>().ok().map(u64::from)
+    cleaned.parse::<u64>().ok()
 }
 
 pub fn decode_binary(text: &str) -> Option<u64> {
@@ -19,7 +19,7 @@ pub fn decode_binary(text: &str) -> Option<u64> {
     if cleaned.is_empty() {
         return None;
     }
-    u32::from_str_radix(&cleaned, 2).ok().map(u64::from)
+    u64::from_str_radix(&cleaned, 2).ok()
 }
 
 pub fn decode_octal(text: &str) -> Option<u64> {
@@ -30,7 +30,7 @@ pub fn decode_octal(text: &str) -> Option<u64> {
     if cleaned.is_empty() {
         return None;
     }
-    u32::from_str_radix(&cleaned, 8).ok().map(u64::from)
+    u64::from_str_radix(&cleaned, 8).ok()
 }
 
 pub fn decode_hexadecimal(text: &str) -> Option<u64> {
@@ -41,12 +41,13 @@ pub fn decode_hexadecimal(text: &str) -> Option<u64> {
     if cleaned.is_empty() {
         return None;
     }
-    u32::from_str_radix(&cleaned, 16).ok().map(u64::from)
+    u64::from_str_radix(&cleaned, 16).ok()
 }
 
 pub fn decode_decimal(text: &str) -> Option<f64> {
     let cleaned = strip_underscores(text);
-    cleaned.parse::<f32>().ok().map(f64::from)
+    // `1e400` would parse as infinity: an overflow.
+    cleaned.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
 pub fn decode_character(text: &str) -> Option<u32> {
@@ -192,6 +193,22 @@ pub fn find_interpolation_end(bytes: &[u8], start: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_are_64_bits() {
+        assert_eq!(decode_integer("18_446_744_073_709_551_615"), Some(u64::MAX));
+        assert_eq!(decode_integer("18446744073709551616"), None);
+        assert_eq!(decode_integer("4294967296"), Some(1 << 32));
+        assert_eq!(decode_hexadecimal("0xFFFF_FFFF_FFFF_FFFF"), Some(u64::MAX));
+        assert_eq!(decode_hexadecimal("0x1_0000_0000_0000_0000"), None);
+        assert_eq!(decode_binary(&format!("0b1{}", "0".repeat(63))), Some(1 << 63));
+        assert_eq!(decode_octal("0o1777777777777777777777"), Some(u64::MAX));
+        // Floats keep their double precision.
+        assert_eq!(decode_decimal("0.1"), Some(0.1));
+        assert_eq!(decode_decimal("3.141592653589793"), Some(std::f64::consts::PI));
+        assert_eq!(decode_decimal("1e300"), Some(1e300));
+        assert_eq!(decode_decimal("1e400"), None);
+    }
 
     #[test]
     fn interpolation_end_skips_nested_literals() {

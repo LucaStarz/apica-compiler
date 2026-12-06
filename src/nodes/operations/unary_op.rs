@@ -84,6 +84,18 @@ impl NodeUnaryOperation {
         if matches!(
             self.operator,
             TokenKind::PlusPlus | TokenKind::MinusMinus | TokenKind::Ampersand
+        ) && let Some(name) = NodeBinaryOperation::builtin_constant_name(&self.operand)
+        {
+            analyzer.report_error(
+                pos,
+                format!("Cannot modify or reference the builtin constant `APICA::{name}`"),
+            );
+            info.associated_type = eff_op.info.associated_type;
+            return Ok(());
+        }
+        if matches!(
+            self.operator,
+            TokenKind::PlusPlus | TokenKind::MinusMinus | TokenKind::Ampersand
         ) && NodeBinaryOperation::is_imported_name(&self.operand)
         {
             analyzer.report_error(

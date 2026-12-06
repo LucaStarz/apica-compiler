@@ -28,6 +28,31 @@ entry init {
     const d: dict<string!, int!>! = ["a": 1]
     assert_true(d.length() == 1 && !d.is_empty(), "dict length / is_empty")
 
+    // Strings.
+    const text: string! = "  Hello, World  "
+    assert_true(text.trim() == "Hello, World", "trim")
+    assert_true(text.to_upper() == "  HELLO, WORLD  " && text.to_lower() == "  hello, world  ", "to_upper / to_lower")
+    assert_true(text.contains("World") && !text.contains('z'), "contains on a string")
+    assert_true(text.trim().starts_with("Hel") && text.trim().ends_with('d'), "starts_with / ends_with")
+    const parts: list<string!>! = "a,b,,c".split(",")
+    assert_true(parts.length() == 4 && parts[1] == "b" && parts[2] == "", "split")
+    assert_true("a-b-c".replace("-", "+") == "a+b+c", "replace")
+    assert_true("hello".substring(1, 3) == "el" && "hello".substring(-3, 5) == "llo", "substring")
+    assert_true("hello".index_of('l') == 2 && "hello".index_of("z") == null, "index_of on a string")
+
+    // Lists.
+    const numbers: list<int!>! = [4, 7, 4]
+    assert_true(numbers.contains(7) && !numbers.contains(5), "contains on a list")
+    assert_true(numbers.index_of(4) == 0 && numbers.index_of(9) == null, "index_of on a list")
+    const picked: int! = numbers.random_choice()
+    assert_true(picked == 4 || picked == 7, "random_choice")
+
+    // Dictionaries: keys sorted, values in the same order.
+    const scores: dict<string!, int!>! = ["bob": 2, "ana": 1, "cid": 3]
+    assert_true(scores.keys() as string == "[ana, bob, cid]", "keys")
+    assert_true(scores.values() as string == "[1, 2, 3]", "values")
+    assert_true(scores.has_key("bob") && !scores.has_key("zoe"), "has_key")
+
     try {
         APICA::LognInfo(n / zero())
     } catch (e: ZeroDivisionError) {

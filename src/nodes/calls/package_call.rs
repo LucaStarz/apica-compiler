@@ -5,7 +5,11 @@ use apica_common::utils::InternalError;
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
 use crate::nodes::node::{Node, NodeContent, NodeInfo};
-use crate::utils::constants::lookup_builtin_function;
+use crate::nodes::literals::literal::NodeLiteral;
+use crate::utils::constants::builtin_functions::ReturnDetail;
+use crate::utils::constants::{lookup_builtin_constant, lookup_builtin_function};
+use crate::utils::optimized::OptimizedResultModifier;
+use apica_common::values::{TypeValue, Value};
 use crate::utils::indent::calculate_indent;
 
 #[derive(Debug, Clone)]
@@ -105,6 +109,7 @@ impl NodePackageCall {
                 };
 
                 self.builtin_id = Some(b_info.bytecode);
+                let is_numeric = b_info.return_detail == ReturnDetail::Numeric;
                 let is_variadic = b_info.params.first().is_some_and(|p| p.is_variadic);
 
                 if !is_variadic && fn_call.parameters.len() != b_info.params.len() {
@@ -160,7 +165,19 @@ impl NodePackageCall {
                         let expected_type = expected_param.type_value();
                         let actual_type = &param.expression.effective().info.associated_type;
 
-                        if !Analyzer::is_type_compatible(&expected_type, actual_type) {
+                        if is_numeric {
+                            if !is_number(actual_type) {
+                                analyzer.report_error(
+                                    param_node.position,
+                                    format!(
+                                        "Parameter `{}` of `APICA::{}` expects a non-null number (int!, uint! or float!), got {}",
+                                        expected_param.name,
+                                        fn_call.name,
+                                        apica_common::operations::repr_type(actual_type)
+                                    ),
+                                );
+                            }
+                        } else if !Analyzer::is_type_compatible(&expected_type, actual_type) {
                             analyzer.report_error(
                                 param_node.position,
                                 format!(
@@ -181,13 +198,40 @@ impl NodePackageCall {
                     }
                 }
 
-                let ret_type = b_info.return_type_value();
+                let ret_type = if is_numeric {
+                    numeric_result_type(&fn_call.parameters)
+                } else {
+                    b_info.return_type_value()
+                };
                 self.next.info.associated_type = ret_type.clone();
-                info.associated_type = ret_type;
+                info.associated_type = ret_type.clone();
+                if fn_call.parameters.len() == b_info.params.len()
+                    && let Some(color) = fold_color(b_info.bytecode, &fn_call.parameters, &fn_call.name, analyzer)
+                {
+                    let mut lit_node = Node::create(
+                        NodeContent::Literal(NodeLiteral { value: Value::UnsignedInteger(Some(color)) }),
+                        next_pos,
+                    );
+                    lit_node.info.associated_type = ret_type;
+                    lit_node.info.optimized_modifier = OptimizedResultModifier::LITERAL;
+                    info.optimized_result = Some(Box::new(lit_node));
+                }
                 return Ok(());
             }
 
             if let NodeContent::VarConstCall(vc) = &self.next.content {
+                if let Some(value) = lookup_builtin_constant(&vc.name) {
+                    let float_type = Analyzer::make_simple_type(TypeBytecode::Float, false);
+                    let mut lit_node = Node::create(
+                        NodeContent::Literal(NodeLiteral { value: Value::Float(Some(value)) }),
+                        next_pos,
+                    );
+                    lit_node.info.associated_type = float_type.clone();
+                    lit_node.info.optimized_modifier = OptimizedResultModifier::LITERAL;
+                    info.associated_type = float_type;
+                    info.optimized_result = Some(Box::new(lit_node));
+                    return Ok(());
+                }
                 let full_name = format!("{BUILTIN_PACKAGE_NAME}::{}", vc.name);
                 let message = if let Some(enumeration) = analyzer.enums.get(&full_name) {
                     let example = enumeration.members.first().map_or("", |m| m.name.as_str());
@@ -219,4 +263,87 @@ impl NodePackageCall {
         emitter.write_string(&self.package_name)?;
         self.next.emit(emitter)
     }
+}
+
+/// A non-null `int`, `uint` or `float` (not an enumeration), what the numeric
+/// builtins take.
+fn is_number(t: &TypeValue) -> bool {
+    !t.is_nullable
+        && t.enum_name.is_none()
+        && matches!(t.kind, TypeBytecode::Int | TypeBytecode::UnsignedInt | TypeBytecode::Float)
+}
+
+/// Type of a numeric builtin call (`ReturnDetail::Numeric`): `float!` if an argument
+/// is a float, else `int!` if one is an int, else `uint!`.
+fn numeric_result_type(parameters: &[Node]) -> TypeValue {
+    let kinds: Vec<TypeBytecode> = parameters
+        .iter()
+        .filter_map(|p| match &p.content {
+            NodeContent::Parameter(param) => {
+                Some(param.expression.effective().info.associated_type.kind)
+            }
+            _ => None,
+        })
+        .collect();
+    let kind = if kinds.contains(&TypeBytecode::Float) {
+        TypeBytecode::Float
+    } else if kinds.contains(&TypeBytecode::Int) {
+        TypeBytecode::Int
+    } else {
+        TypeBytecode::UnsignedInt
+    };
+    Analyzer::make_simple_type(kind, false)
+}
+
+/// `APICA::RGBColor`, `APICA::RGBAColor` and `APICA::ColorWithAlpha` with literal
+/// arguments: each channel is checked to be at most 255, and the colour is computed now
+/// when all the arguments are known.
+fn fold_color(
+    bytecode: BuiltinFunctionBytecode,
+    parameters: &[Node],
+    name: &str,
+    analyzer: &mut Analyzer,
+) -> Option<u64> {
+    use BuiltinFunctionBytecode as B;
+    // Index of the first channel argument (`ColorWithAlpha` starts with a colour).
+    let first_channel = match bytecode {
+        B::RGBColor | B::RGBAColor => 0,
+        B::ColorWithAlpha => 1,
+        _ => return None,
+    };
+    let mut values = Vec::with_capacity(parameters.len());
+    let mut valid = true;
+    for (i, param_node) in parameters.iter().enumerate() {
+        let NodeContent::Parameter(param) = &param_node.content else {
+            return None;
+        };
+        let value = match &param.expression.effective().content {
+            NodeContent::Literal(NodeLiteral { value: Value::UnsignedInteger(Some(v)) }) => Some(i128::from(*v)),
+            NodeContent::Literal(NodeLiteral { value: Value::Integer(Some(v)) }) => Some(i128::from(*v)),
+            _ => None,
+        };
+        if let Some(v) = value {
+            let (max, message) = if i >= first_channel {
+                (255, format!("Colour channel `{v}` of `APICA::{name}` is out of range: expected 0 to 255"))
+            } else {
+                (0xFFFF_FFFF, format!("Colour `{v:#X}` of `APICA::{name}` is out of range: expected 0xAARRGGBB"))
+            };
+            if !(0..=max).contains(&v) {
+                analyzer.report_error(param_node.position, message);
+                valid = false;
+            }
+        }
+        values.push(value);
+    }
+    let values: Vec<u64> = values.into_iter().collect::<Option<Vec<_>>>()?.into_iter().map(|v| v as u64).collect();
+    if !valid {
+        return None;
+    }
+    let (r, g, b, a) = match (bytecode, &values[..]) {
+        (B::RGBColor, &[r, g, b]) => (r, g, b, 0xFF),
+        (B::RGBAColor, &[r, g, b, a]) => (r, g, b, a),
+        (B::ColorWithAlpha, &[color, a]) => (color >> 16 & 0xFF, color >> 8 & 0xFF, color & 0xFF, a),
+        _ => return None,
+    };
+    Some(a << 24 | r << 16 | g << 8 | b)
 }

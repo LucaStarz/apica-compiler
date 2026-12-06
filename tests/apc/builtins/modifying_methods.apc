@@ -78,6 +78,19 @@ entry init {
     try { empty.insert(3, 1) } catch (e: IndexOutOfBoundsError) { caught = true }
     assert_true(caught, "insert out of bounds")
 
+    // Sorting, reversing and shuffling a list in place.
+    var order: list<int!>! = [3, -1, 2]
+    order.sort()
+    assert_true(order as string == "[-1, 2, 3]", "sort")
+    order.reverse()
+    assert_true(order as string == "[3, 2, -1]", "reverse")
+    order.shuffle()
+    order.sort()
+    assert_true(order as string == "[-1, 2, 3]", "shuffle keeps the elements")
+    var names: list<string!>! = ["pear", "apple"]
+    names.sort()
+    assert_true(names[0] == "apple", "sort strings")
+
     // Strings.
     var text: string! = "ab"
     text.push("cd")

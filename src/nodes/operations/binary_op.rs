@@ -238,8 +238,16 @@ impl NodeBinaryOperation {
             if let NodeContent::FunctionCall(fn_call) = &right.content {
                 if let Some(m_info) = crate::utils::constants::lookup_builtin_method(&fn_call.name)
                 {
-                    emitter.write_op(ApicaBytecode::BuiltinMethodCall)?;
-                    return emitter.write_u32(m_info.bytecode as u32);
+                    if fn_call.parameters.is_empty() {
+                        emitter.write_op(ApicaBytecode::BuiltinMethodCall)?;
+                        return emitter.write_u32(m_info.bytecode as u32);
+                    }
+                    for param in &fn_call.parameters {
+                        param.emit(emitter)?;
+                    }
+                    emitter.write_op(ApicaBytecode::BuiltinMethodCallWithArguments)?;
+                    emitter.write_u32(m_info.bytecode as u32)?;
+                    return emitter.write_u8(fn_call.parameters.len() as u8);
                 }
             } else if let NodeContent::VarConstCall(vc) = &right.content {
                 emitter.write_op(if self.operator == TokenKind::QuestionDot {
@@ -525,6 +533,22 @@ impl NodeBinaryOperation {
             if pkg.package_name != apica_common::constants::files::BUILTIN_PACKAGE_NAME)
     }
 
+    /// `PI` when `node` is the builtin constant `APICA::PI`.
+    pub(crate) fn builtin_constant_name(node: &Node) -> Option<&str> {
+        let NodeContent::PackageCall(pkg) = &node.content else { return None };
+        if pkg.package_name != apica_common::constants::files::BUILTIN_PACKAGE_NAME {
+            return None;
+        }
+        match &pkg.next.content {
+            NodeContent::VarConstCall(vc)
+                if crate::utils::constants::lookup_builtin_constant(&vc.name).is_some() =>
+            {
+                Some(&vc.name)
+            }
+            _ => None,
+        }
+    }
+
     fn contains_enum(ty: &TypeValue) -> bool {
         ty.enum_name.is_some() || ty.contained.iter().any(Self::contains_enum)
     }
@@ -556,6 +580,11 @@ impl NodeBinaryOperation {
         analyzer.this_as_receiver = false;
         let eff_left = self.left.effective().clone();
         let mutates = self.right.is_none() || Analyzer::is_assignment_operator(self.operator);
+        if mutates && let Some(name) = Self::builtin_constant_name(&self.left) {
+            analyzer.report_error(pos, format!("Cannot modify the builtin constant `APICA::{name}`"));
+            info.associated_type = eff_left.info.associated_type;
+            return Ok(());
+        }
         if mutates && Self::is_imported_name(&self.left) {
             analyzer.report_error(
                 pos,
@@ -602,6 +631,9 @@ impl NodeBinaryOperation {
                     if let Some(m_info) =
                         crate::utils::constants::lookup_builtin_method(&fn_call.name)
                     {
+                        if super::value_methods::is_value_method(m_info.bytecode) {
+                            return self.analyze_value_method(m_info.bytecode, pos, info, analyzer);
+                        }
                         if !fn_call.parameters.is_empty() {
                             analyzer.report_error(
                                 right_node.position,
@@ -622,7 +654,7 @@ impl NodeBinaryOperation {
                 }
                 NodeContent::VarConstCall(vc) => {
                     if let Some(m_info) = crate::utils::constants::lookup_builtin_method(&vc.name)
-                        .filter(|m| !m.bytecode.modifies_receiver())
+                        .filter(|m| m.bytecode.is_property())
                     {
                         info.associated_type = Analyzer::make_simple_type(
                             m_info.return_type,

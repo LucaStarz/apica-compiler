@@ -104,19 +104,63 @@ functions with default parameters, lists and dictionaries, references (`&` / `*`
 `throw` with `error(name, details)`, ternaries (`? cond : a : b`), `typeof<…>`,
 casts (`x as float`), formatted strings (`$"Hello {name}!"`), function values and
 lambdas, enumerations (see below). Builtin functions
-live in the `APICA::` package (logging, window, keyboard, sprites, fonts, shaders,
-time…).
+live in the `APICA::` package (logging, window, keyboard, mouse, sprites, fonts,
+shaders, shapes, colours, camera, audio, time, random, maths, animation, collisions,
+conversions…), with the constants `APICA::PI` and
+`APICA::TAU`.
+
+### Numbers and randomness
+
+```apica
+entry init {
+    APICA::SetRandomSeed(42)                       // optional: reproducible values
+    const roll: int! = APICA::RandomInt(1, 6)      // bounds included
+    const small: uint! = APICA::Min(3, 7)          // same type as the arguments
+    const ratio: float! = APICA::Clamp(roll, 0, 1.5) // a float argument: a float
+    const angle = APICA::Angle(0, 0, 10, 10) * 180 / APICA::PI
+    const parsed: int = APICA::ParseInt("0x1F")    // null if not a number
+    APICA::LognInfo(roll, small, ratio, angle, parsed)
+}
+```
+
+Colours are `uint` values `0xAARRGGBB` (alpha first, `0xFF` opaque):
+`APICA::RGBColor(255, 136, 0)` and `APICA::RGBAColor(0, 0, 0, 96)` build them, and are
+computed at compile time when their channels are literals (a channel above 255 is then
+a compile error). `ColorWithAlpha(color, alpha)` is folded the same way; `HSVColor` and
+`LerpColor` build colours from a hue or between two colours.
+
+`Wrap(value, min, max)` is typed like `Clamp`; `EaseIn`, `EaseOut`, `EaseInOut`,
+`MoveTowards`, `Asin`, `Acos`, `Log`, `Exp` and `Noise2D` work on floats.
+
+`Abs`, `Sign`, `Min`, `Max` and `Clamp` take non-null `int`, `uint` or `float`
+arguments and return a `float` if one of them is a float, else an `int` if one is an
+int, else a `uint`. The other maths builtins take and return floats.
 
 ### Collection methods
 
-Besides `length()` and `is_empty()`, these methods modify the list, string or
-dictionary they are called on:
+These methods read the list, string or dictionary they are called on (`length` and
+`is_empty` can also be read without parentheses):
 
 | Receiver        | Method                                                                         |
 | --------------- | ------------------------------------------------------------------------------ |
-| `list<T>`       | `push(value: T)`, `insert(index, value: T)`, `pop(): T`, `remove_at(index): T`, `clear()` |
+| any of them     | `length(): uint!`, `is_empty(): bool!`                                         |
+| `string`        | `contains(text): bool!`, `starts_with(text)`, `ends_with(text)`, `index_of(text): uint` (a character index, `null` if absent), `to_upper()`, `to_lower()`, `trim()`, `replace(from, to)`, `substring(start, end)`, `split(separator): list<string!>!` |
+| `list<T>`       | `contains(value: T): bool!`, `index_of(value: T): uint` (`null` if absent), `random_choice(): T` |
+| `dict<K, V>`    | `keys(): list<K!>!` (sorted), `values(): list<V>!` (in the order of the keys), `has_key(key: K): bool!` |
+
+A `text` argument is a `string` or a `char`. `substring(start, end)` counts characters,
+`end` excluded, from the end when negative. An empty separator splits every character.
+
+These methods modify the list, string or dictionary they are called on:
+
+| Receiver        | Method                                                                         |
+| --------------- | ------------------------------------------------------------------------------ |
+| `list<T>`       | `push(value: T)`, `insert(index, value: T)`, `pop(): T`, `remove_at(index): T`, `clear()`, `reverse()`, `sort()`, `shuffle()` |
 | `string`        | `push(text)` (a `string` or a `char`), `pop(): char!`, `clear()`               |
 | `dict<K, V>`    | `remove(key: K): V` (`null` for a missing key), `clear()`                      |
+
+`sort()` orders numbers, strings, characters or booleans, `null` first; `shuffle()`
+uses the generator of `APICA::SetRandomSeed`.
 
 A negative index counts from the end (`insert(-1, x)` inserts before the last
 element). `pop` on an empty list or string and an index out of bounds throw
@@ -210,7 +254,7 @@ entry init {
 
 An `enum<Color>` only accepts values of `Color` (use `as` to convert a number); a
 `Color` value is a plain `uint` everywhere else. Keyboard keys are the builtin
-enumeration `APICA::Key`.
+enumeration `APICA::Key`, mouse buttons `APICA::MouseButton`.
 
 ### Structures
 

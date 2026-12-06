@@ -429,6 +429,213 @@ mod tests {
     }
 
     #[test]
+    fn utility_builtins_are_type_checked() {
+        let ok = |body: &str| {
+            let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+            assert!(errors.is_empty(), "{body}: {errors:?}");
+        };
+        // Random.
+        ok("APICA::SetRandomSeed(42)\nconst i: int! = APICA::RandomInt(-5, 5)\nconst u: uint! = APICA::RandomUint(0, 9)\nAPICA::LognInfo(i, u)");
+        ok("const f: float! = APICA::RandomFloat() + APICA::RandomFloatRange(1, 2.5)\nconst b: bool! = APICA::RandomBool() || APICA::Chance(0.25)\nAPICA::LognInfo(f, b)");
+        // Numeric builtins keep the type of their arguments.
+        ok("const a: uint! = APICA::Abs(3)\nconst b: int! = APICA::Abs(-3)\nconst c: float! = APICA::Abs(-1.5)\nAPICA::LognInfo(a, b, c)");
+        ok("const m: uint! = APICA::Min(1, 2)\nconst n: int! = APICA::Max(-1, 2)\nconst o: float! = APICA::Clamp(5, 0, 1.0)\nAPICA::LognInfo(m, n, o)");
+        ok("var x: int! = 3\nx = APICA::Clamp(x, 0, 10)\nconst s: int! = APICA::Sign(x)\nAPICA::LognInfo(s, APICA::Min(b: 1, a: 2))");
+        // Float maths take any number.
+        ok("const r: float! = APICA::Sqrt(16) + APICA::Pow(2, 8) + APICA::Floor(1.5) + APICA::Ceil(1) + APICA::Round(2.5)\nAPICA::LognInfo(r)");
+        ok("const t: float! = APICA::Lerp(0, 10, 0.5) + APICA::Sin(APICA::PI) + APICA::Cos(APICA::TAU) + APICA::Tan(0) + APICA::Atan2(1, 1)\nAPICA::LognInfo(t)");
+        ok("const d: float! = APICA::ToRadians(90) + APICA::ToDegrees(1) + APICA::Distance(0, 0, 3, 4) + APICA::Angle(0, 0, 1, 1)\nAPICA::LognInfo(d)");
+        ok("const pi: float! = APICA::PI\nAPICA::LognInfo(pi * 2)");
+        // Conversions.
+        ok("const i: int = APICA::ParseInt(\"42\")\nconst u: uint = APICA::ParseUint(\"0xFF\")\nconst f: float = APICA::ParseFloat(\"1.5\")\nAPICA::LognInfo(i, u, f)");
+        ok("const s: string! = [1, 2] as string\nAPICA::LognInfo(s)");
+        // Mouse.
+        ok("const x: float! = APICA::GetMouseX() + APICA::GetMouseY() + APICA::GetMouseWheel()\nAPICA::LognInfo(x)");
+        ok("const b: enum<APICA::MouseButton>! = APICA::MouseButton.Left\nAPICA::LognInfo(APICA::IsMouseButtonPressed(b), APICA::IsMouseButtonJustPressed(APICA::MouseButton.Right))");
+        ok("APICA::LognInfo(APICA::IsMouseButtonReleased(APICA::MouseButton.Middle), APICA::IsMouseButtonJustReleased(APICA::MouseButton.Forward))");
+
+        let err = |body: &str, expected: &str| {
+            let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        // `x as string` replaces the former `APICA::ToString`.
+        err("APICA::LognInfo(APICA::ToString(1))", "Unknown builtin function `APICA::ToString`");
+        err("const s: string! = APICA::Abs(-3)", "Cannot assign expression of type <int!> to <string!>");
+        err("const i: int! = APICA::Max(1, 2.0)", "Cannot assign expression of type <float!> to <int!>");
+        err("APICA::LognInfo(APICA::Abs(\"3\"))", "Parameter `x` of `APICA::Abs` expects a non-null number (int!, uint! or float!), got <string!>");
+        err("const n: int = 1\nAPICA::LognInfo(APICA::Min(n, 2))", "Parameter `a` of `APICA::Min` expects a non-null number");
+        err("APICA::LognInfo(APICA::Max(APICA::Key.A, 2))", "expects a non-null number");
+        err("APICA::LognInfo(APICA::Clamp(1, 2))", "expects 3 argument(s), got 2");
+        err("const s: string! = APICA::ParseInt(\"1\")", "Cannot assign expression of type <int> to <string!>");
+        err("APICA::LognInfo(APICA::RandomInt(1.5, 2))", "Parameter `min` of `APICA::RandomInt` expects <int!>, got <float!>");
+        err("APICA::LognInfo(APICA::IsMouseButtonPressed(1))", "expects <enum<APICA::MouseButton>!>, got <uint!>");
+        err("APICA::LognInfo(APICA::MouseButton.Side)", "has no member `Side`");
+        err("APICA::LognInfo(APICA::E)", "Unknown builtin constant `APICA::E`");
+        err("APICA::PI = 3", "Cannot modify the builtin constant `APICA::PI`");
+        err("APICA::TAU += 1", "Cannot modify the builtin constant `APICA::TAU`");
+        err("APICA::PI++", "Cannot modify the builtin constant `APICA::PI`");
+        err("const r = &APICA::PI", "Cannot modify or reference the builtin constant `APICA::PI`");
+    }
+
+    #[test]
+    fn window_and_collision_builtins_are_type_checked() {
+        let ok = |body: &str| {
+            let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+            assert!(errors.is_empty(), "{body}: {errors:?}");
+        };
+        ok("const w: uint! = APICA::GetWindowWidth() + APICA::GetWindowHeight() + APICA::GetRendererWidth() + APICA::GetRendererHeight() + APICA::GetFPS()\nAPICA::LognInfo(w, APICA::GetElapsedTime())");
+        ok("const font = APICA::LoadFont(\"f.png\")\nconst w: float! = APICA::MeasureTextWidth(font, \"Hi\", 8)\nconst h: float! = APICA::MeasureTextHeight(font, \"Hi\", 8)\nAPICA::LognInfo(w, h)");
+        ok("const a: bool! = APICA::CheckRectsCollision(0, 0, 10, 10, 5, 5, 10, 10) || APICA::CheckCirclesCollision(0, 0, 1, 2, 2, 1.5)\nAPICA::LognInfo(a)");
+        ok("const b: bool! = APICA::CheckCircleRectCollision(0, 0, 1, 0, 0, 4, 4) && APICA::IsPointInRect(APICA::GetMouseX(), APICA::GetMouseY(), 0, 0, 10, 10) && APICA::IsPointInCircle(1, 1, 0, 0, 2)\nAPICA::LognInfo(b)");
+
+        let err = |body: &str, expected: &str| {
+            let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("APICA::LognInfo(APICA::IsPointInRect(0, 0, 1, 1))", "expects 6 argument(s), got 4");
+        err("APICA::LognInfo(APICA::MeasureTextWidth(0, 3, 8))", "Parameter `text` of `APICA::MeasureTextWidth` expects <string!>, got <uint!>");
+        err("const s: string! = APICA::GetFPS()", "Cannot assign expression of type <uint!> to <string!>");
+    }
+
+    #[test]
+    fn rendering_builtins_are_type_checked() {
+        let ok = |body: &str| {
+            let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+            assert!(errors.is_empty(), "{body}: {errors:?}");
+        };
+        ok("APICA::DrawSprite2DExAt(0, 1, 10, 20.5, 32, 32, APICA::PI / 4, true, false, 0xFFFFFFFF)");
+        ok("APICA::DrawTriangleAt(0, 0, 10, 0, 5, 8.5, APICA::RGBColor(255, 0, 0))\nAPICA::DrawTriangleOutlineAt(0, 0, 10, 0, 5, 8, 1.5, 0x80FF0000)");
+        ok("APICA::SetCamera(100, 50.5, 2)\nconst x: float! = APICA::GetMouseWorldX() + APICA::GetMouseWorldY()\nAPICA::ResetCamera()\nAPICA::LognInfo(x)");
+        ok("const c: uint! = APICA::RGBColor(12, 34, 56)\nconst t: uint! = APICA::RGBAColor(0, 0, 0, 128)\nAPICA::LognInfo(c, t)");
+        // Channels known only when the program runs are checked then.
+        ok("var v: uint! = 300\nAPICA::LognInfo(APICA::RGBColor(v, 0, 0))");
+
+        let err = |body: &str, expected: &str| {
+            let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("APICA::LognInfo(APICA::RGBColor(256, 0, 0))", "Colour channel `256` of `APICA::RGBColor` is out of range: expected 0 to 255");
+        err("APICA::LognInfo(APICA::RGBAColor(0, 0, 0, 1000))", "Colour channel `1000` of `APICA::RGBAColor`");
+        err("APICA::LognInfo(APICA::RGBAColor(0, 0, 0))", "expects 4 argument(s), got 3");
+        err("APICA::DrawSprite2DExAt(0, 1, 10, 20, 32, 32, 0, \"yes\", false, 0)", "Parameter `flip_x` of `APICA::DrawSprite2DExAt` expects <bool!>");
+        err("APICA::SetCamera(0, 0)", "expects 3 argument(s), got 2");
+        err("const s: string! = APICA::RGBColor(1, 2, 3)", "Cannot assign expression of type <uint!> to <string!>");
+    }
+
+    #[test]
+    fn audio_utility_and_effect_builtins_are_type_checked() {
+        let ok = |body: &str| {
+            let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+            assert!(errors.is_empty(), "{body}: {errors:?}");
+        };
+        ok("const jump: uint! = APICA::LoadSound(\"jump.wav\")\nAPICA::PlaySound(jump, 0.5)\nAPICA::PlayMusic(jump, true, 1)\nAPICA::PauseMusic()\nAPICA::ResumeMusic()\nAPICA::SetMusicVolume(0.2)\nAPICA::StopMusic()\nAPICA::UnloadSound(jump)");
+        ok("APICA::SetMasterVolume(0.5)\nconst v: float! = APICA::GetMasterVolume()\nAPICA::LognInfo(v)");
+        ok("const c: uint! = APICA::HSVColor(200, 0.5, 1) + APICA::LerpColor(0xFF000000, 0xFFFFFFFF, 0.5) + APICA::ColorWithAlpha(0xFF123456, 128)\nAPICA::LognInfo(c)");
+        ok("const e: float! = APICA::EaseIn(0.5) + APICA::EaseOut(0.5) + APICA::EaseInOut(0.5) + APICA::MoveTowards(0, 10, 1)\nAPICA::LognInfo(e)");
+        ok("const m: float! = APICA::Asin(0.5) + APICA::Acos(0.5) + APICA::Log(2) + APICA::Exp(1) + APICA::Noise2D(0.5, 1.5, 42)\nAPICA::LognInfo(m)");
+        // Wrap keeps the type of its arguments, like Clamp.
+        ok("const i: int! = APICA::Wrap(-1, 0, 5)\nconst u: uint! = APICA::Wrap(7, 0, 5)\nconst f: float! = APICA::Wrap(370, 0, 360.0)\nAPICA::LognInfo(i, u, f)");
+        ok("APICA::ShakeCamera(4, 0.3)\nAPICA::DisplayTextColoredAt(0, \"Hi\", 4, 8, 16, 0xFFFF0000)\nAPICA::DrawRoundedRectangleAt(0, 0, 40, 20, 6, 0xFF202020)\nAPICA::DrawRoundedRectangleOutlineAt(0, 0, 40, 20, 6, 1.5, 0xFFFFFFFF)");
+
+        let err = |body: &str, expected: &str| {
+            let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("APICA::PlaySound(\"jump.wav\", 1)", "Parameter `sound` of `APICA::PlaySound` expects <uint!>");
+        err("APICA::PlayMusic(1, \"yes\", 1)", "Parameter `looping` of `APICA::PlayMusic` expects <bool!>");
+        err("APICA::PlayMusic(1, true)", "expects 3 argument(s), got 2");
+        err("const s: string! = APICA::GetMasterVolume()", "Cannot assign expression of type <float!> to <string!>");
+        err("APICA::LognInfo(APICA::Wrap(\"a\", 0, 1))", "Parameter `value` of `APICA::Wrap` expects a non-null number");
+        err("APICA::LognInfo(APICA::ColorWithAlpha(0xFF000000, 300))", "Colour channel `300` of `APICA::ColorWithAlpha` is out of range");
+        err("APICA::LognInfo(APICA::ColorWithAlpha(0x1_0000_0000, 0))", "Colour `0x100000000` of `APICA::ColorWithAlpha` is out of range");
+        err("APICA::DisplayTextColoredAt(0, \"Hi\", 4, 8, 16)", "expects 6 argument(s), got 5");
+        err("APICA::DrawRoundedRectangleAt(0, 0, 40, 20, 0xFF202020)", "expects 6 argument(s), got 5");
+    }
+
+    #[test]
+    fn literals_are_64_bits() {
+        let errors = analyzer_errors("entry init {\nconst big: uint! = 18_446_744_073_709_551_615\nconst mask: uint! = 0xFFFF_FFFF_FFFF_FFFF\nconst i: int! = 9_223_372_036_854_775_807\nAPICA::LognInfo(big, mask, i)\n}");
+        assert!(errors.is_empty(), "{errors:?}");
+        let errors = analyzer_errors("entry init {\nAPICA::LognInfo(18446744073709551616)\n}");
+        assert!(errors.iter().any(|e| e.contains("Invalid literal value or overflow")), "{errors:?}");
+
+        let bytecode = compile("specs { id: \"a\", title: \"a\", version: \"1\" }\nentry init { APICA::LognInfo(0x1234_5678_9ABC_DEF0, 0.1) }\nentry update {}\nentry quit {}\n");
+        assert!(bytecode.windows(8).any(|w| w == 0x1234_5678_9ABC_DEF0u64.to_le_bytes()));
+        assert!(bytecode.windows(8).any(|w| w == 0.1f64.to_le_bytes()), "floats are not rounded to 32 bits");
+    }
+
+    #[test]
+    fn literal_colours_are_computed_at_compile_time() {
+        use apica_common::bytecodes::{ApicaBytecode as A, BuiltinFunctionBytecode as B};
+        let program = |body: &str| {
+            compile(&format!("specs {{ id: \"a\", title: \"a\", version: \"1\" }}\nentry init {{ {body} }}\nentry update {{}}\nentry quit {{}}\n"))
+        };
+        let calls = |bytecode: &[u8], id: B| {
+            let mut call = vec![A::BuiltinFunctionCall as u8];
+            call.extend_from_slice(&(id as u32).to_le_bytes());
+            bytecode.windows(call.len()).filter(|w| *w == call.as_slice()).count()
+        };
+        let has = |bytecode: &[u8], value: u64| bytecode.windows(8).any(|w| w == value.to_le_bytes());
+
+        let folded = program("APICA::LognInfo(APICA::RGBColor(0x12, 0x34, 0x56), APICA::RGBAColor(1, 2, 3, 4))");
+        assert_eq!(calls(&folded, B::RGBColor) + calls(&folded, B::RGBAColor), 0);
+        assert!(has(&folded, 0xFF12_3456) && has(&folded, 0x0401_0203));
+
+        let kept = program("var g: uint! = 2\nAPICA::LognInfo(APICA::RGBColor(1, g, 3))");
+        assert_eq!(calls(&kept, B::RGBColor), 1);
+
+        let alpha = program("APICA::LognInfo(APICA::ColorWithAlpha(0xFF123456, 0x40))");
+        assert_eq!(calls(&alpha, B::ColorWithAlpha), 0);
+        assert!(has(&alpha, 0x4012_3456));
+    }
+
+    #[test]
+    fn collection_methods_are_type_checked() {
+        let decls = "func make(): list<int!>! { return [1] }\n";
+        let ok = |body: &str| {
+            let errors = analyzer_errors(&format!("{decls}entry init {{\n{body}\n}}"));
+            assert!(errors.is_empty(), "{body}: {errors:?}");
+        };
+        // Strings.
+        ok("const s: string! = \"  a,b \"\nconst b: bool! = s.contains(\"a\") || s.starts_with(' ') || s.ends_with(\"b \")\nAPICA::LognInfo(b)");
+        ok("const s = \"Hi\"\nconst t: string! = s.to_upper() + s.to_lower() + s.trim() + s.replace(\"H\", 'h') + s.substring(0, -1)\nAPICA::LognInfo(t)");
+        ok("const parts: list<string!>! = \"a,b\".split(\",\")\nconst i: uint = \"abc\".index_of('b')\nAPICA::LognInfo(parts, i)");
+        // Lists.
+        ok("var l: list<int!>! = [3, 1, 2]\nl.sort()\nl.reverse()\nl.shuffle()\nconst c: bool! = l.contains(2)\nconst i: uint = l.index_of(3)\nconst r: int! = l.random_choice()\nAPICA::LognInfo(c, i, r)");
+        ok("var words: list<string>! = [\"b\", null]\nwords.sort()\nconst w: string = words.random_choice()\nAPICA::LognInfo(w, make().contains(1))");
+        // Dictionaries.
+        ok("const d: dict<string!, int!>! = [\"a\": 1]\nconst k: list<string!>! = d.keys()\nconst v: list<int!>! = d.values()\nconst h: bool! = d.has_key(\"a\")\nAPICA::LognInfo(k, v, h)");
+        ok("const d: dict<string, float>! = [:]\nconst k: list<string!>! = d.keys()\nconst v: list<float>! = d.values()\nAPICA::LognInfo(k, v)");
+        // An `any` receiver is checked when the program runs; `?.` is nullable.
+        ok("const a: any = \"x\"\nAPICA::LognInfo(a.contains(1, 2))");
+        ok("const s: string = null\nconst b: bool = s?.contains(\"a\")\nAPICA::LognInfo(b)");
+        // Properties.
+        ok("const s = \"abc\"\nAPICA::LognInfo(s.length, [1].is_empty)");
+
+        let err = |body: &str, expected: &str| {
+            let errors = analyzer_errors(&format!("{decls}entry init {{\n{body}\n}}"));
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("APICA::LognInfo(\"a\".contains(1))", "Argument 1 of `contains` expects <string> or <char>, got <uint!>");
+        err("APICA::LognInfo([1].contains(\"a\"))", "Argument 1 of `contains` expects <uint!>, got <string!>");
+        err("APICA::LognInfo(\"a\".split())", "Method `split` takes 1 argument(s), got 0");
+        err("APICA::LognInfo(\"abc\".substring(0, \"1\"))", "Argument 2 of `substring` expects <int> or <uint>");
+        err("APICA::LognInfo([1].trim())", "Method `trim` is only available on string, not on <list<uint!>!>");
+        err("APICA::LognInfo(\"a\".keys())", "Method `keys` is only available on dict");
+        err("APICA::LognInfo([1].has_key(0))", "Method `has_key` is only available on dict");
+        err("const d: dict<string!, int!>! = [:]\nAPICA::LognInfo(d.has_key(1))", "Argument 1 of `has_key` expects <string!>, got <uint!>");
+        err("const r: string! = [1].random_choice()", "Cannot assign expression of type <uint!> to <string!>");
+        err("const l: list<int!>! = [1]\nl.sort()", "Cannot modify the constant `l` with `sort`");
+        err("make().shuffle()", "call it on a variable, not on a temporary value");
+        err("var l: list<list<int!>!>! = []\nl.sort()", "Method `sort` cannot order elements of type <list<int!>!>");
+        err("var s: string! = \"ab\"\ns.reverse()", "Method `reverse` is only available on list, not on <string!>");
+        err("var l: list<int!>! = []\nl.sort(1)", "Method `sort` takes 0 argument(s), got 1");
+        err("APICA::LognInfo(\"a\".contains(text: \"a\"))", "Arguments of `contains` are positional");
+        err("APICA::LognInfo(\"a\".to_upper)", "Unknown member property `to_upper`");
+        err("APICA::LognInfo(1.bin_repr)", "Unknown member property `bin_repr`");
+    }
+
+    #[test]
     fn enumerations_are_type_checked() {
         let decls = "enum Color { Blue, Red = 0x23, Green }\nenum Other { A }\n";
         let ok = |body: &str| {

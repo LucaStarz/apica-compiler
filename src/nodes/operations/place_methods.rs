@@ -15,7 +15,7 @@ use crate::utils::position::Position;
 use crate::utils::token::TokenKind;
 
 /// What an argument of a method accepts.
-enum Expected {
+pub(crate) enum Expected {
     Type(TypeValue),
     /// An `int` or a `uint` (a position).
     Index,
@@ -79,6 +79,17 @@ impl NodeBinaryOperation {
             (TypeBytecode::List, M::Pop) => Some((vec![], element(0))),
             (TypeBytecode::List, M::RemoveAt) => Some((vec![Expected::Index], element(0))),
             (TypeBytecode::List | TypeBytecode::String | TypeBytecode::Dict, M::Clear) => Some((vec![], nothing)),
+            (TypeBytecode::List, M::Reverse | M::Shuffle) => Some((vec![], nothing)),
+            (TypeBytecode::List, M::Sort) => {
+                let element = element(0);
+                if !is_sortable(&element) {
+                    analyzer.report_error(
+                        pos,
+                        format!("Method `sort` cannot order elements of type {}", repr_type(&element)),
+                    );
+                }
+                Some((vec![], nothing))
+            }
             (TypeBytecode::String, M::Push) => Some((vec![Expected::Text], nothing)),
             (TypeBytecode::String, M::Pop) => Some((vec![], Analyzer::make_simple_type(TypeBytecode::Char, false))),
             (TypeBytecode::Dict, M::Remove) => {
@@ -99,51 +110,13 @@ impl NodeBinaryOperation {
             }
         };
 
-        let mut actuals = Vec::with_capacity(call.parameters.len());
-        for param in &mut call.parameters {
-            param.analyze(analyzer)?;
-            let NodeContent::Parameter(p) = &param.content else {
-                continue;
-            };
-            if p.name.is_some() {
-                analyzer.report_error(param.position, format!("Arguments of `{name}` are positional"));
-            }
-            actuals.push((param.position, p.expression.effective().info.associated_type.clone()));
-        }
-
         let Some((expected, result)) = signature else {
             // An `any` receiver: checked when the program runs.
+            check_method_arguments(name, &mut call.parameters, right.position, None, analyzer)?;
             info.associated_type = Analyzer::make_simple_type(TypeBytecode::Any, true);
             return Ok(());
         };
-        if actuals.len() != expected.len() {
-            analyzer.report_error(
-                right.position,
-                format!("Method `{name}` takes {} argument(s), got {}", expected.len(), actuals.len()),
-            );
-        }
-        for (i, ((position, actual), expected)) in actuals.iter().zip(&expected).enumerate() {
-            let accepted = match expected {
-                Expected::Type(ty) => Analyzer::is_type_compatible(ty, actual),
-                Expected::Index => {
-                    matches!(actual.kind, TypeBytecode::Int | TypeBytecode::UnsignedInt | TypeBytecode::Any)
-                }
-                Expected::Text => {
-                    matches!(actual.kind, TypeBytecode::String | TypeBytecode::Char | TypeBytecode::Any)
-                }
-            };
-            if !accepted {
-                let wanted = match expected {
-                    Expected::Type(ty) => repr_type(ty),
-                    Expected::Index => "<int> or <uint>".to_string(),
-                    Expected::Text => "<string> or <char>".to_string(),
-                };
-                analyzer.report_error(
-                    *position,
-                    format!("Argument {} of `{name}` expects {wanted}, got {}", i + 1, repr_type(actual)),
-                );
-            }
-        }
+        check_method_arguments(name, &mut call.parameters, right.position, Some(&expected), analyzer)?;
         info.associated_type = result;
         Ok(())
     }
@@ -198,4 +171,72 @@ impl NodeBinaryOperation {
         emitter.write_u32(method as u32)?;
         emitter.write_u8(argc)
     }
+}
+
+/// Whether `sort` orders a list of `element`: numbers, strings, characters, booleans.
+fn is_sortable(element: &TypeValue) -> bool {
+    matches!(
+        element.kind,
+        TypeBytecode::Int
+            | TypeBytecode::UnsignedInt
+            | TypeBytecode::Float
+            | TypeBytecode::String
+            | TypeBytecode::Char
+            | TypeBytecode::Bool
+            | TypeBytecode::Any
+    )
+}
+
+/// Analyzes the arguments of the builtin method `name` and checks them against
+/// `expected` (`None`: unknown signature, checked when the program runs).
+pub(crate) fn check_method_arguments(
+    name: &str,
+    parameters: &mut [Node],
+    call_position: Position,
+    expected: Option<&[Expected]>,
+    analyzer: &mut Analyzer,
+) -> Result<(), InternalError> {
+    let mut actuals = Vec::with_capacity(parameters.len());
+    for param in parameters.iter_mut() {
+        param.analyze(analyzer)?;
+        let NodeContent::Parameter(p) = &param.content else {
+            continue;
+        };
+        if p.name.is_some() {
+            analyzer.report_error(param.position, format!("Arguments of `{name}` are positional"));
+        }
+        actuals.push((param.position, p.expression.effective().info.associated_type.clone()));
+    }
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    if actuals.len() != expected.len() {
+        analyzer.report_error(
+            call_position,
+            format!("Method `{name}` takes {} argument(s), got {}", expected.len(), actuals.len()),
+        );
+    }
+    for (i, ((position, actual), expected)) in actuals.iter().zip(expected).enumerate() {
+        let accepted = match expected {
+            Expected::Type(ty) => Analyzer::is_type_compatible(ty, actual),
+            Expected::Index => {
+                matches!(actual.kind, TypeBytecode::Int | TypeBytecode::UnsignedInt | TypeBytecode::Any)
+            }
+            Expected::Text => {
+                matches!(actual.kind, TypeBytecode::String | TypeBytecode::Char | TypeBytecode::Any)
+            }
+        };
+        if !accepted {
+            let wanted = match expected {
+                Expected::Type(ty) => repr_type(ty),
+                Expected::Index => "<int> or <uint>".to_string(),
+                Expected::Text => "<string> or <char>".to_string(),
+            };
+            analyzer.report_error(
+                *position,
+                format!("Argument {} of `{name}` expects {wanted}, got {}", i + 1, repr_type(actual)),
+            );
+        }
+    }
+    Ok(())
 }

@@ -49,8 +49,10 @@ pub struct Scope {
 pub const KEY_ENUM_NAME: &str = "APICA::Key";
 /// Name of the builtin enumeration of hour formats, `enum<APICA::HourFormat>`.
 pub const HOUR_FORMAT_ENUM_NAME: &str = "APICA::HourFormat";
+/// Name of the builtin enumeration of mouse buttons, `enum<APICA::MouseButton>`.
+pub const MOUSE_BUTTON_ENUM_NAME: &str = "APICA::MouseButton";
 /// Every builtin enumeration.
-pub const BUILTIN_ENUM_NAMES: &[&str] = &[KEY_ENUM_NAME, HOUR_FORMAT_ENUM_NAME];
+pub const BUILTIN_ENUM_NAMES: &[&str] = &[KEY_ENUM_NAME, HOUR_FORMAT_ENUM_NAME, MOUSE_BUTTON_ENUM_NAME];
 
 #[derive(Debug, Clone)]
 pub struct EnumMemberSymbol {
@@ -110,9 +112,25 @@ impl EnumSymbol {
         }
     }
 
+    /// `APICA::MouseButton`: `Left`, `Right`, `Middle`, `Back` and `Forward`.
+    pub fn builtin_mouse_buttons() -> Self {
+        Self {
+            name: MOUSE_BUTTON_ENUM_NAME.to_string(),
+            position: None,
+            members: apica_common::constants::mouse_buttons::ALL_MOUSE_BUTTONS
+                .iter()
+                .map(|&button| EnumMemberSymbol {
+                    name: format!("{button:?}"),
+                    value: button as u64,
+                    position: None,
+                })
+                .collect(),
+        }
+    }
+
     /// Every builtin enumeration, by name.
     pub fn builtins() -> HashMap<String, Self> {
-        [Self::builtin_keys(), Self::builtin_hour_formats()]
+        [Self::builtin_keys(), Self::builtin_hour_formats(), Self::builtin_mouse_buttons()]
             .into_iter()
             .map(|e| (e.name.clone(), e))
             .collect()
