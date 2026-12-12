@@ -1,5 +1,6 @@
 //! Hover, completion, signature help and semantic tokens.
 
+use apica_common::values::{BUILTIN_TYPE_NAME, HandleType, TypeValue};
 use super::DocumentState;
 use super::json::{escape_json, extract_json_string};
 use super::navigation::document_and_offset;
@@ -11,7 +12,7 @@ use crate::utils::constants::{
     ALL_BUILTIN_METHOD_NAMES, ALL_BUILTIN_NAMES, BUILTIN_CONSTANTS, ERROR_CONSTRUCTOR_NAME,
     lookup_builtin_constant, lookup_builtin_function, lookup_builtin_method, lookup_keyword,
 };
-use crate::utils::constants::builtin_functions::{BuiltinFunctionInfo, ReturnDetail};
+use crate::utils::constants::builtin_functions::{BuiltinConstant, BuiltinFunctionInfo, ReturnDetail};
 use crate::utils::constants::builtin_methods::BuiltinMethodInfo;
 use crate::utils::position::Position;
 use crate::utils::source::SourceText;
@@ -46,6 +47,9 @@ const ERROR_NAMES: &[&str] = &[
     err::METHOD_ERROR,
     err::MEMBER_ACCESS_ERROR,
     err::INVALID_LANGUAGE_ERROR,
+    err::DISTRIBUABLE_INSTALL_ERROR,
+    err::FILE_ERROR,
+    err::SERIALIZATION_ERROR,
 ];
 
 /// Keywords the parser actually supports, with an optional snippet.
@@ -112,11 +116,13 @@ struct Signature {
     last_is_variadic: bool,
 }
 
-/// `enum<APICA::Key>` for an enumeration, the name of `kind` otherwise.
-fn builtin_type_repr(kind: TypeBytecode, enum_name: Option<&str>) -> String {
-    match enum_name {
-        Some(name) => format!("enum<{name}>"),
-        None => kind.repr().to_string(),
+/// `enum<APICA::Key>` for an enumeration, `builtin<font>` for a handle, the name of
+/// `kind` otherwise.
+fn builtin_type_repr(kind: TypeBytecode, enum_name: Option<&str>, handle: Option<HandleType>) -> String {
+    match (enum_name, handle) {
+        (Some(name), _) => format!("enum<{name}>"),
+        (None, Some(handle)) => TypeValue::handle(handle, true).to_string(),
+        (None, None) => kind.repr().to_string(),
     }
 }
 
@@ -125,6 +131,8 @@ fn builtin_return_repr(info: &BuiltinFunctionInfo) -> String {
     match info.return_detail {
         ReturnDetail::Plain => info.return_type.repr().to_string(),
         ReturnDetail::Enumeration(name) => format!("enum<{name}>"),
+        ReturnDetail::Handle(handle) => TypeValue::handle(handle, true).to_string(),
+        ReturnDetail::StringList => format!("{}<string!>", info.return_type.repr()),
         ReturnDetail::StructList(name) => format!("{}<struct<{name}>!>", info.return_type.repr()),
         // `int`, `uint` or `float`, after the arguments.
         ReturnDetail::Numeric => NUMBER_REPR.to_string(),
@@ -153,8 +161,8 @@ fn builtin_method_signature(name: &str, info: &BuiltinMethodInfo) -> Signature {
 const NUMBER_REPR: &str = "number";
 
 /// `const APICA::PI: float! = 3.141592653589793`.
-fn builtin_constant_label(name: &str, value: f64) -> String {
-    format!("const {BUILTIN_PACKAGE_NAME}::{name}: float! = {value}")
+fn builtin_constant_label(name: &str, constant: BuiltinConstant) -> String {
+    format!("const {BUILTIN_PACKAGE_NAME}::{name}: {} = {}", constant.type_value(), constant.repr())
 }
 
 fn builtin_signature(name: &str, info: &BuiltinFunctionInfo) -> Signature {
@@ -172,7 +180,10 @@ fn builtin_signature(name: &str, info: &BuiltinFunctionInfo) -> Signature {
             let repr = if info.return_detail == ReturnDetail::Numeric {
                 NUMBER_REPR.to_string()
             } else {
-                builtin_type_repr(p.param_type, p.enum_name)
+                match p.element {
+                    Some(element) => format!("{}<{}!>", p.param_type.repr(), element.repr()),
+                    None => builtin_type_repr(p.param_type, p.enum_name, p.handle),
+                }
             };
             label.push_str(&format!("{}: {repr}{bang}", p.name));
         }
@@ -469,6 +480,13 @@ fn hover_markdown_for_token(doc: &DocumentState, kind: TokenKind, text: &str) ->
     if let Some(ty) = TypeBytecode::from_name(text) {
         return Some(code_block(&format!("type {}", ty.repr())));
     }
+    if text == BUILTIN_TYPE_NAME {
+        let kinds: Vec<&str> = HandleType::ALL.iter().map(|h| h.name()).collect();
+        return Some(
+            code_block(&format!("type {BUILTIN_TYPE_NAME}<…>"))
+                + &format!("\n\nA resource of the system ({}): a `uint` at runtime.", kinds.join(", ")),
+        );
+    }
     if ERROR_NAMES.contains(&text) {
         return Some(code_block(&format!("error {text}")));
     }
@@ -577,6 +595,8 @@ enum CompletionContext {
     StructMember(String, bool),
     /// After `:` in a declaration, `<` of a generic, or `as`.
     Type,
+    /// After `builtin<`: the resources of the system.
+    BuiltinType,
     /// A field name inside `specs { … }`.
     Specification,
     General,
@@ -629,6 +649,9 @@ fn detect_context(doc: &DocumentState, before: &str, offset: u32) -> CompletionC
     }
     if let Some(rest) = trimmed.strip_suffix('<') {
         let word = trailing_word(rest.trim_end());
+        if word == BUILTIN_TYPE_NAME {
+            return CompletionContext::BuiltinType;
+        }
         if word == "typeof" || word == "enum" || word == "struct" || TypeBytecode::from_name(word).is_some() {
             return CompletionContext::Type;
         }
@@ -760,6 +783,7 @@ fn type_items(items: &mut Vec<Completion>, doc: Option<&DocumentState>) {
             _ => item,
         });
     }
+    items.push(Completion::new(BUILTIN_TYPE_NAME, CK_TYPE, "type").snippet(format!("{BUILTIN_TYPE_NAME}<${{1}}>")));
     for &name in ERROR_NAMES {
         items.push(Completion::new(name, CK_TYPE, "error"));
     }
@@ -889,6 +913,11 @@ pub fn compute_completion(documents: &HashMap<String, DocumentState>, payload: &
                     }
                 }
                 CompletionContext::Type => type_items(&mut items, Some(doc)),
+                CompletionContext::BuiltinType => {
+                    for handle in HandleType::ALL {
+                        items.push(Completion::new(handle.name(), CK_TYPE, format!("type {}", TypeValue::handle(handle, true))));
+                    }
+                }
                 CompletionContext::Specification => specification_items(&mut items),
                 CompletionContext::General => general_items(&mut items, Some(doc), Some(offset)),
             }
@@ -1179,7 +1208,15 @@ pub fn compute_semantic_tokens(
             || (text == ERROR_CONSTRUCTOR_NAME && next_kind == Some(TokenKind::LeftParenthesis))
         {
             Some((ST_FUNCTION, MOD_DEFAULT_LIBRARY))
-        } else if TypeBytecode::from_name(text).is_some() || ERROR_NAMES.contains(&text) {
+        } else if TypeBytecode::from_name(text).is_some()
+            || ERROR_NAMES.contains(&text)
+            || text == BUILTIN_TYPE_NAME && next_kind == Some(TokenKind::Less)
+            // `font` in `builtin<font>`, not a variable of the same name.
+            || HandleType::from_name(text).is_some()
+                && prev_kind == Some(TokenKind::Less)
+                && idx >= 2
+                && doc.source.text_from(doc.tokens[idx - 2].position) == Some(BUILTIN_TYPE_NAME)
+        {
             Some((ST_TYPE, MOD_DEFAULT_LIBRARY))
         } else if next_kind == Some(TokenKind::Colon)
             && specs_range.is_some_and(|r| r.start <= tok.position.start && tok.position.end <= r.end)

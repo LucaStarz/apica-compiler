@@ -106,8 +106,8 @@ casts (`x as float`), formatted strings (`$"Hello {name}!"`), function values an
 lambdas, enumerations (see below). Builtin functions
 live in the `APICA::` package (logging, window, keyboard, mouse, sprites, fonts,
 shaders, shapes, colours, camera, audio, time, random, maths, animation, collisions,
-conversions…), with the constants `APICA::PI` and
-`APICA::TAU`.
+conversions, files…), with the constants `APICA::PI`, `APICA::TAU`,
+`APICA::DEFAULT_FONT` and the colours below.
 
 ### Numbers and randomness
 
@@ -123,18 +123,53 @@ entry init {
 }
 ```
 
-Colours are `uint` values `0xAARRGGBB` (alpha first, `0xFF` opaque):
-`APICA::RGBColor(255, 136, 0)` and `APICA::RGBAColor(0, 0, 0, 96)` build them, and are
-computed at compile time when their channels are literals (a channel above 255 is then
-a compile error). `ColorWithAlpha(color, alpha)` is folded the same way; `HSVColor` and
-`LerpColor` build colours from a hue or between two colours.
+Colours have the type `builtin<color>`, a `uint` `0xAARRGGBB` at runtime (alpha first,
+`0xFF` opaque): `APICA::HexColor(0xFFFF8800)`, `APICA::RGBColor(255, 136, 0)` and
+`APICA::RGBAColor(0, 0, 0, 96)` build them, and are computed at compile time when their
+arguments are literals (a channel above 255 or a value above `0xFFFFFFFF` is then a
+compile error). `ColorWithAlpha(color, alpha)` is folded the same way; `HSVColor` and
+`LerpColor` build colours from a hue or between two colours. Every builtin taking a
+colour (shapes, tints, text, `SetWindowClearColor(color)`) expects a `builtin<color>`:
+a plain number needs `HexColor` or `as builtin<color>`. Named colours are constants:
+`APICA::WHITE`, `BLACK`, `TRANSPARENT`, `GRAY`, `LIGHT_GRAY`, `DARK_GRAY`, `RED`,
+`GREEN`, `BLUE`, `YELLOW`, `CYAN`, `MAGENTA`, `ORANGE`, `PURPLE`, `PINK` and `BROWN`.
+`GetColorRed` / `Green` / `Blue` / `Alpha` read a channel (`uint!`); `LightenColor`,
+`DarkenColor` and `InvertColor` return a new colour.
 
 `Wrap(value, min, max)` is typed like `Clamp`; `EaseIn`, `EaseOut`, `EaseInOut`,
 `MoveTowards`, `Asin`, `Acos`, `Log`, `Exp` and `Noise2D` work on floats.
 
 `Abs`, `Sign`, `Min`, `Max` and `Clamp` take non-null `int`, `uint` or `float`
 arguments and return a `float` if one of them is a float, else an `int` if one is an
-int, else a `uint`. The other maths builtins take and return floats.
+int, else a `uint`. The other maths builtins take and return floats
+(`SmoothStep`, `Fract`, `Hypot`, `Remap`…). `FormatFloat(x, decimals)` gives a
+`string!`, and the string methods `to_int`, `to_uint` and `to_float` read a number
+from a text, `null` when it is not one.
+
+### Input, polygons and canvases
+
+```apica
+entry update {
+    const c: char = APICA::GetCharPressed()          // null when nothing was typed
+    if (c != null) name += c as string
+    if (APICA::IsGamepadButtonJustPressed(0, APICA::GamepadButton.South)) jump()
+    const move: float! = APICA::GetGamepadAxis(0, APICA::GamepadAxis.LeftX)
+
+    APICA::BeginCanvas(minimap)                      // minimap: builtin<canvas>!
+    APICA::ClearCanvas(minimap, APICA::TRANSPARENT)
+    APICA::DrawPolygonAt([0.0, 0.0, 30.0, 0.0, 15.0, 20.0], APICA::GREEN)
+    APICA::EndCanvas()
+    APICA::DrawCanvasAt(minimap, 8, 8)
+}
+```
+
+Gamepad buttons and axes are the builtin enumerations `APICA::GamepadButton` (`South`,
+`East`, `West`, `North`, `LeftBumper`, `RightBumper`, `LeftTrigger`, `RightTrigger`,
+`Select`, `Start`, `Guide`, `LeftStick`, `RightStick`, `DpadUp`, `DpadDown`,
+`DpadLeft`, `DpadRight`) and `APICA::GamepadAxis` (`LeftX`, `LeftY`, `RightX`,
+`RightY`, `LeftTrigger`, `RightTrigger`). `DrawPolygonAt` and `DrawPolygonOutlineAt`
+take the corners as a `list<float!>` of x, y pairs. `CreateCanvas(width, height)`
+returns a `builtin<canvas>`, the resource the other canvas builtins expect.
 
 ### Collection methods
 
@@ -144,20 +179,25 @@ These methods read the list, string or dictionary they are called on (`length` a
 | Receiver        | Method                                                                         |
 | --------------- | ------------------------------------------------------------------------------ |
 | any of them     | `length(): uint!`, `is_empty(): bool!`                                         |
-| `string`        | `contains(text): bool!`, `starts_with(text)`, `ends_with(text)`, `index_of(text): uint` (a character index, `null` if absent), `to_upper()`, `to_lower()`, `trim()`, `replace(from, to)`, `substring(start, end)`, `split(separator): list<string!>!` |
-| `list<T>`       | `contains(value: T): bool!`, `index_of(value: T): uint` (`null` if absent), `random_choice(): T` |
-| `dict<K, V>`    | `keys(): list<K!>!` (sorted), `values(): list<V>!` (in the order of the keys), `has_key(key: K): bool!` |
+| `string`        | `contains(text): bool!`, `starts_with(text)`, `ends_with(text)`, `index_of(text): uint` and `last_index_of(text): uint` (a character index, `null` if absent), `count(text): uint!`, `to_upper()`, `to_lower()`, `trim()`, `trim_start()`, `trim_end()`, `replace(from, to)`, `substring(start, end)`, `split(separator): list<string!>!`, `repeat(count)`, `pad_left(width, fill)`, `pad_right(width, fill)`, `char_at(index): char!`, `chars(): list<char!>!` |
+| `string`, `char` | `is_digit(): bool!`, `is_alpha()`, `is_whitespace()` (on a string: every character, and at least one) |
+| `list<T>`       | `contains(value: T): bool!`, `index_of(value: T): uint` and `last_index_of(value: T): uint` (`null` if absent), `count(value: T): uint!`, `random_choice(): T`, `first(): T`, `last(): T`, `min(): T`, `max(): T` (`null` for an empty list), `sum()` (a list of numbers: their type, `0` when empty), `slice(start, end): list<T>!`, `join(separator): string!` |
+| `dict<K, V>`    | `keys(): list<K!>!` (sorted), `values(): list<V>!` (in the order of the keys), `has_key(key: K): bool!`, `get(key: K, default: V): V` |
 
-A `text` argument is a `string` or a `char`. `substring(start, end)` counts characters,
-`end` excluded, from the end when negative. An empty separator splits every character.
+A `text` argument is a `string` or a `char`. `substring(start, end)` and
+`slice(start, end)` count from the start, `end` excluded, from the end when negative;
+`char_at(-1)` is the last character. An empty separator splits every character.
+`join` writes every element like `as string`. `pad_left` and `pad_right` fill with one
+character up to `width` characters; `repeat`, `pad_left`, `pad_right` and `join` make
+at most 16 MiB of text. `min` and `max` order like `sort`; `sum` wraps around like `+`.
 
 These methods modify the list, string or dictionary they are called on:
 
 | Receiver        | Method                                                                         |
 | --------------- | ------------------------------------------------------------------------------ |
-| `list<T>`       | `push(value: T)`, `insert(index, value: T)`, `pop(): T`, `remove_at(index): T`, `clear()`, `reverse()`, `sort()`, `shuffle()` |
+| `list<T>`       | `push(value: T)`, `insert(index, value: T)`, `pop(): T`, `remove_at(index): T`, `clear()`, `reverse()`, `sort()`, `shuffle()`, `extend(other: list<T>)`, `fill(value: T)` |
 | `string`        | `push(text)` (a `string` or a `char`), `pop(): char!`, `clear()`               |
-| `dict<K, V>`    | `remove(key: K): V` (`null` for a missing key), `clear()`                      |
+| `dict<K, V>`    | `remove(key: K): V` (`null` for a missing key), `clear()`, `merge(other: dict<K, V>)` (its entries replace those with the same key) |
 
 `sort()` orders numbers, strings, characters or booleans, `null` first; `shuffle()`
 uses the generator of `APICA::SetRandomSeed`.
@@ -255,6 +295,78 @@ entry init {
 An `enum<Color>` only accepts values of `Color` (use `as` to convert a number); a
 `Color` value is a plain `uint` everywhere else. Keyboard keys are the builtin
 enumeration `APICA::Key`, mouse buttons `APICA::MouseButton`.
+
+### Resources
+
+What the system loads for an application has its own type, written `builtin<…>`:
+`builtin<spritesheet>` (`LoadSpritesheet2D`, `LoadAppIcon`), `builtin<font>`
+(`LoadFont`, and `APICA::DEFAULT_FONT` for the built-in one), `builtin<shader>`
+(`LoadShader`), `builtin<sound>` (`LoadSound`), `builtin<file>` (`OpenFile`) and
+`builtin<canvas>` (`CreateCanvas`); colours are
+`builtin<color>` (see above). In
+bytecode they are plain `uint!` identifiers, but the compiler keeps them apart: a font
+cannot be passed where a sound is expected, nor a number where a font is expected. A
+resource fits a `uint`, and `as builtin<font>` turns a number into one.
+
+```apica
+const title: builtin<font>! = APICA::LoadFont("assets/title.png")
+const sheets: list<builtin<spritesheet>!>! = [APICA::LoadSpritesheet2D("assets/hero.png", 4, 2)]
+APICA::DisplayTextAt(title, "Hello", 8.0, 8.0, 16.0)
+APICA::DisplayTextAt(APICA::DEFAULT_FONT, "Hi", 8.0, 32.0, 8.0)
+const id: uint! = title                          // a resource is a uint
+APICA::PlaySound(title, 1)                       // error: expects <builtin<sound>!>, got <builtin<font>!>
+```
+
+`builtin` is reserved for these types: no function, structure or enumeration can take
+it.
+
+### Files and serialization
+
+An application reads and writes files in its own directory, the one holding its
+`.apb`. `APICA::OpenFile(path, mode)` opens one with a member of `APICA::FileMode`:
+
+| Mode        | Missing file | Existing file              | Reads | Writes |
+| ----------- | ------------ | -------------------------- | ----- | ------ |
+| `Read`      | `FileError`  | kept                       | yes   | no     |
+| `Overwrite` | created      | emptied                    | no    | yes    |
+| `Append`    | created      | kept, writes at the end    | no    | yes    |
+| `CreateNew` | created      | `FileError`                | no    | yes    |
+| `ReadWrite` | created      | kept                       | yes   | yes    |
+
+`ReadFile(f)` gives the rest of the file, `ReadLine(f)` its next line (`null` at the
+end), `WriteFile(f, text)` and `WriteLine(f, text)` write, `CloseFile(f)` closes it
+(files still open are closed when the application ends). `FileExists(path)`,
+`DeleteFile(path)` (a file or an empty directory), `ListFiles(directory)` (`""` for
+the application directory; directories end with `/`) and `CreateDirectory(path)` need
+no open file. Paths are relative, use `/` and cannot contain `..`; the bytecode
+(`.apb`), distribuables (`.apd`) and the icon of the application can be read but not
+written or deleted. Every failure throws `FileError`.
+
+`value.serialize()` turns any value but a function, a reference, a type or an error
+into text that keeps its exact type; `text.deserialize()` gives the value back, as
+`any`: `as` restores its type (and checks it). Broken text throws `SerializationError`.
+
+```apica
+struct Save {
+    public var name: string!
+    public var best: uint! = 0
+    constructor(name: string!) { this.name = name }
+}
+
+func store(save: struct<Save>!) {
+    const f: builtin<file>! = APICA::OpenFile("saves/slot1.txt", APICA::FileMode.Overwrite)
+    APICA::WriteFile(f, save.serialize())    // struct<Save>{name: "Ada", best: 12u}
+    APICA::CloseFile(f)
+}
+
+func restore(): struct<Save> {
+    if (!APICA::FileExists("saves/slot1.txt")) return null
+    const f = APICA::OpenFile("saves/slot1.txt", APICA::FileMode.Read)
+    const text = APICA::ReadFile(f)
+    APICA::CloseFile(f)
+    return text.deserialize() as struct<Save>!
+}
+```
 
 ### Structures
 

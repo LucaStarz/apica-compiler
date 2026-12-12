@@ -381,7 +381,7 @@ mod tests {
             APICA::LognInfo(name, title, app.id, app.version, app.icon, w, app.height, app.renderer_width, app.renderer_height, logger)\n}");
         let errors = analyzer_errors("func show(app: struct<APICA::AppInfo>!) { APICA::LognInfo(app.name) }\nentry init { show(APICA::GetInstalledApps()[0]) }");
         assert!(errors.is_empty(), "{errors:?}");
-        ok("const icon: uint = APICA::LoadAppIcon(\"PONG\")\nif (icon != null) APICA::DrawSprite2DScaledAt(icon, 0, 1.0, 2.0, 32, 32)");
+        ok("const icon: builtin<spritesheet> = APICA::LoadAppIcon(\"PONG\")\nif (icon != null) APICA::DrawSprite2DScaledAt(icon, 0, 1.0, 2.0, 32, 32)");
 
         let err = |body: &str, expected: &str| {
             let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
@@ -503,10 +503,11 @@ mod tests {
             let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
             assert!(errors.is_empty(), "{body}: {errors:?}");
         };
-        ok("APICA::DrawSprite2DExAt(0, 1, 10, 20.5, 32, 32, APICA::PI / 4, true, false, 0xFFFFFFFF)");
-        ok("APICA::DrawTriangleAt(0, 0, 10, 0, 5, 8.5, APICA::RGBColor(255, 0, 0))\nAPICA::DrawTriangleOutlineAt(0, 0, 10, 0, 5, 8, 1.5, 0x80FF0000)");
+        ok("APICA::DrawSprite2DExAt(0 as builtin<spritesheet>, 1, 10, 20.5, 32, 32, APICA::PI / 4, true, false, APICA::HexColor(0xFFFFFFFF))");
+        ok("APICA::DrawTriangleAt(0, 0, 10, 0, 5, 8.5, APICA::RGBColor(255, 0, 0))\nAPICA::DrawTriangleOutlineAt(0, 0, 10, 0, 5, 8, 1.5, APICA::HexColor(0x80FF0000))");
         ok("APICA::SetCamera(100, 50.5, 2)\nconst x: float! = APICA::GetMouseWorldX() + APICA::GetMouseWorldY()\nAPICA::ResetCamera()\nAPICA::LognInfo(x)");
-        ok("const c: uint! = APICA::RGBColor(12, 34, 56)\nconst t: uint! = APICA::RGBAColor(0, 0, 0, 128)\nAPICA::LognInfo(c, t)");
+        ok("const c: builtin<color>! = APICA::RGBColor(12, 34, 56)\nconst t: builtin<color>! = APICA::RGBAColor(0, 0, 0, 128)\nconst raw: uint! = c\nAPICA::LognInfo(c, t, raw)");
+        ok("APICA::SetWindowClearColor(APICA::HexColor(0xFF10121C))\nAPICA::SetWindowClearColor(APICA::GetSystemFavoriteColor())\nAPICA::SetSystemFavoriteColor(0xFF0088FF as builtin<color>)");
         // Channels known only when the program runs are checked then.
         ok("var v: uint! = 300\nAPICA::LognInfo(APICA::RGBColor(v, 0, 0))");
 
@@ -517,9 +518,9 @@ mod tests {
         err("APICA::LognInfo(APICA::RGBColor(256, 0, 0))", "Colour channel `256` of `APICA::RGBColor` is out of range: expected 0 to 255");
         err("APICA::LognInfo(APICA::RGBAColor(0, 0, 0, 1000))", "Colour channel `1000` of `APICA::RGBAColor`");
         err("APICA::LognInfo(APICA::RGBAColor(0, 0, 0))", "expects 4 argument(s), got 3");
-        err("APICA::DrawSprite2DExAt(0, 1, 10, 20, 32, 32, 0, \"yes\", false, 0)", "Parameter `flip_x` of `APICA::DrawSprite2DExAt` expects <bool!>");
+        err("APICA::DrawSprite2DExAt(0 as builtin<spritesheet>, 1, 10, 20, 32, 32, 0, \"yes\", false, 0)", "Parameter `flip_x` of `APICA::DrawSprite2DExAt` expects <bool!>");
         err("APICA::SetCamera(0, 0)", "expects 3 argument(s), got 2");
-        err("const s: string! = APICA::RGBColor(1, 2, 3)", "Cannot assign expression of type <uint!> to <string!>");
+        err("const s: string! = APICA::RGBColor(1, 2, 3)", "Cannot assign expression of type <builtin<color>!> to <string!>");
     }
 
     #[test]
@@ -528,28 +529,171 @@ mod tests {
             let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
             assert!(errors.is_empty(), "{body}: {errors:?}");
         };
-        ok("const jump: uint! = APICA::LoadSound(\"jump.wav\")\nAPICA::PlaySound(jump, 0.5)\nAPICA::PlayMusic(jump, true, 1)\nAPICA::PauseMusic()\nAPICA::ResumeMusic()\nAPICA::SetMusicVolume(0.2)\nAPICA::StopMusic()\nAPICA::UnloadSound(jump)");
+        ok("const jump: builtin<sound>! = APICA::LoadSound(\"jump.wav\")\nAPICA::PlaySound(jump, 0.5)\nAPICA::PlayMusic(jump, true, 1)\nAPICA::PauseMusic()\nAPICA::ResumeMusic()\nAPICA::SetMusicVolume(0.2)\nAPICA::StopMusic()\nAPICA::UnloadSound(jump)");
         ok("APICA::SetMasterVolume(0.5)\nconst v: float! = APICA::GetMasterVolume()\nAPICA::LognInfo(v)");
-        ok("const c: uint! = APICA::HSVColor(200, 0.5, 1) + APICA::LerpColor(0xFF000000, 0xFFFFFFFF, 0.5) + APICA::ColorWithAlpha(0xFF123456, 128)\nAPICA::LognInfo(c)");
+        ok("const c: builtin<color>! = APICA::LerpColor(APICA::HSVColor(200, 0.5, 1), APICA::HexColor(0xFFFFFFFF), 0.5)\nconst d: builtin<color>! = APICA::ColorWithAlpha(c, 128)\nconst sum: uint! = c + d\nAPICA::LognInfo(sum)");
         ok("const e: float! = APICA::EaseIn(0.5) + APICA::EaseOut(0.5) + APICA::EaseInOut(0.5) + APICA::MoveTowards(0, 10, 1)\nAPICA::LognInfo(e)");
         ok("const m: float! = APICA::Asin(0.5) + APICA::Acos(0.5) + APICA::Log(2) + APICA::Exp(1) + APICA::Noise2D(0.5, 1.5, 42)\nAPICA::LognInfo(m)");
         // Wrap keeps the type of its arguments, like Clamp.
         ok("const i: int! = APICA::Wrap(-1, 0, 5)\nconst u: uint! = APICA::Wrap(7, 0, 5)\nconst f: float! = APICA::Wrap(370, 0, 360.0)\nAPICA::LognInfo(i, u, f)");
-        ok("APICA::ShakeCamera(4, 0.3)\nAPICA::DisplayTextColoredAt(0, \"Hi\", 4, 8, 16, 0xFFFF0000)\nAPICA::DrawRoundedRectangleAt(0, 0, 40, 20, 6, 0xFF202020)\nAPICA::DrawRoundedRectangleOutlineAt(0, 0, 40, 20, 6, 1.5, 0xFFFFFFFF)");
+        ok("APICA::ShakeCamera(4, 0.3)\nAPICA::DisplayTextColoredAt(APICA::LoadFont(\"f.png\"), \"Hi\", 4, 8, 16, APICA::HexColor(0xFFFF0000))\nAPICA::DrawRoundedRectangleAt(0, 0, 40, 20, 6, APICA::RGBColor(32, 32, 32))\nAPICA::DrawRoundedRectangleOutlineAt(0, 0, 40, 20, 6, 1.5, APICA::HexColor(0xFFFFFFFF))");
 
         let err = |body: &str, expected: &str| {
             let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
             assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
         };
-        err("APICA::PlaySound(\"jump.wav\", 1)", "Parameter `sound` of `APICA::PlaySound` expects <uint!>");
-        err("APICA::PlayMusic(1, \"yes\", 1)", "Parameter `looping` of `APICA::PlayMusic` expects <bool!>");
+        err("APICA::PlaySound(\"jump.wav\", 1)", "Parameter `sound` of `APICA::PlaySound` expects <builtin<sound>!>");
+        err("APICA::PlayMusic(1 as builtin<sound>, \"yes\", 1)", "Parameter `looping` of `APICA::PlayMusic` expects <bool!>");
         err("APICA::PlayMusic(1, true)", "expects 3 argument(s), got 2");
         err("const s: string! = APICA::GetMasterVolume()", "Cannot assign expression of type <float!> to <string!>");
         err("APICA::LognInfo(APICA::Wrap(\"a\", 0, 1))", "Parameter `value` of `APICA::Wrap` expects a non-null number");
-        err("APICA::LognInfo(APICA::ColorWithAlpha(0xFF000000, 300))", "Colour channel `300` of `APICA::ColorWithAlpha` is out of range");
-        err("APICA::LognInfo(APICA::ColorWithAlpha(0x1_0000_0000, 0))", "Colour `0x100000000` of `APICA::ColorWithAlpha` is out of range");
+        err("APICA::LognInfo(APICA::ColorWithAlpha(APICA::HexColor(0xFF000000), 300))", "Colour channel `300` of `APICA::ColorWithAlpha` is out of range");
+        err("APICA::LognInfo(APICA::HexColor(0x1_0000_0000))", "Colour `0x100000000` of `APICA::HexColor` is out of range");
+        err("APICA::DrawRoundedRectangleAt(0, 0, 40, 20, 6, 0xFF202020)", "Parameter `color` of `APICA::DrawRoundedRectangleAt` expects <builtin<color>!>, got <uint!>");
+        err("APICA::SetWindowClearColor(0, 0, 0)", "expects 1 argument(s), got 3");
+        err("const c: builtin<color>! = APICA::RGBColor(1, 2, 3) + 1", "Cannot assign expression of type <uint!> to <builtin<color>!>");
         err("APICA::DisplayTextColoredAt(0, \"Hi\", 4, 8, 16)", "expects 6 argument(s), got 5");
         err("APICA::DrawRoundedRectangleAt(0, 0, 40, 20, 0xFF202020)", "expects 6 argument(s), got 5");
+    }
+
+    #[test]
+    fn handle_types_are_distinct_uints() {
+        let ok = |body: &str| {
+            let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+            assert!(errors.is_empty(), "{body}: {errors:?}");
+        };
+        ok("const f: builtin<font>! = APICA::LoadFont(\"f.png\")\nAPICA::DisplayTextAt(f, \"Hi\", 0, 0, 8)\nAPICA::UnloadFont(f)");
+        ok("const s: builtin<spritesheet>! = APICA::LoadSpritesheet2D(\"a.png\", 2, 2)\nconst icon: builtin<spritesheet> = APICA::LoadAppIcon(\"PONG\")\nAPICA::DrawSprite2DAt(s, 0, 0, 0)\nAPICA::LognInfo(icon)");
+        ok("const sh: builtin<shader>! = APICA::LoadShader(null, \"a.wgsl\")\nAPICA::UseShader(sh)\nconst snd: builtin<sound>! = APICA::LoadSound(\"a.wav\")\nAPICA::PlaySound(snd, 1)");
+        // A handle is a `uint`: it fits a `uint`, and `as` turns a number into one.
+        ok("const id: uint! = APICA::LoadFont(\"f.png\")\nconst back: builtin<font>! = id as builtin<font>\nAPICA::DisplayTextAt(back, \"Hi\", 0, 0, 8)");
+        ok("APICA::DisplayTextAt(APICA::DEFAULT_FONT, \"Hi\", 0, 0, 8)\nAPICA::DisplayTextAt(0 as builtin<font>, \"Hi\", 0, 0, 8)");
+        ok("var fonts: list<builtin<font>!>! = [APICA::DEFAULT_FONT]\nfonts.push(APICA::LoadFont(\"f.png\"))\nconst next: uint! = fonts[0] + 1\nAPICA::LognInfo(next)");
+
+        let err = |body: &str, expected: &str| {
+            let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("APICA::DisplayTextAt(0, \"Hi\", 0, 0, 8)", "Parameter `font` of `APICA::DisplayTextAt` expects <builtin<font>!>, got <uint!>");
+        err("APICA::PlaySound(APICA::LoadFont(\"f.png\"), 1)", "Parameter `sound` of `APICA::PlaySound` expects <builtin<sound>!>, got <builtin<font>!>");
+        err("const f: builtin<font>! = APICA::LoadSound(\"a.wav\")", "Cannot assign expression of type <builtin<sound>!> to <builtin<font>!>");
+        err("const f: builtin<font>! = 3", "Cannot assign expression of type <uint!> to <builtin<font>!>");
+        err("const f: builtin<font>! = APICA::DEFAULT_FONT + 1", "Cannot assign expression of type <uint!> to <builtin<font>!>");
+        // The resource only exists written `builtin<…>`.
+        err("const f: font! = APICA::DEFAULT_FONT", "font!");
+        err("const f: builtin<image>! = APICA::DEFAULT_FONT", "builtin<image>");
+        err("const f: builtin<font!>! = APICA::DEFAULT_FONT", "builtin<font!>");
+        err("const f: builtin! = APICA::DEFAULT_FONT", "builtin");
+        err("APICA::DEFAULT_FONT = APICA::DEFAULT_FONT", "Cannot modify the builtin constant `APICA::DEFAULT_FONT`");
+
+        let errors = analyzer_errors("func builtin() {}\nentry init {\nbuiltin()\n}");
+        assert!(errors.iter().any(|e| e.contains("`builtin` is a builtin type name")), "{errors:?}");
+        // Resource names are free: only `builtin` is reserved.
+        let errors = analyzer_errors("func file(): uint! { return 1 }\nstruct font { constructor() {} }\nentry init {\nAPICA::LognInfo(file(), font())\n}");
+        assert!(errors.is_empty(), "{errors:?}");
+        let errors = analyzer_errors("func draw(f: builtin<font>!, sheet: builtin<spritesheet>) { APICA::DisplayTextAt(f, \"x\", 0, 0, 8) }\nentry init {\ndraw(APICA::DEFAULT_FONT, null)\n}");
+        assert!(errors.is_empty(), "{errors:?}");
+        // A variable can be named after a resource.
+        let errors = analyzer_errors("entry init {\nconst font: builtin<font>! = APICA::DEFAULT_FONT\nAPICA::DisplayTextAt(font, \"x\", 0, 0, 8)\n}");
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn file_builtins_are_type_checked() {
+        let ok = |body: &str| {
+            let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+            assert!(errors.is_empty(), "{body}: {errors:?}");
+        };
+        ok("const f: builtin<file>! = APICA::OpenFile(\"save/data.txt\", APICA::FileMode.Overwrite)\nAPICA::WriteFile(f, \"a\")\nAPICA::WriteLine(f, \"b\")\nAPICA::CloseFile(f)");
+        ok("const f = APICA::OpenFile(\"data.txt\", APICA::FileMode.Read)\nconst all: string! = APICA::ReadFile(f)\nconst line: string = APICA::ReadLine(f)\nAPICA::CloseFile(f)\nAPICA::LognInfo(all, line)");
+        ok("const mode: enum<APICA::FileMode>! = APICA::FileMode.ReadWrite\nAPICA::CloseFile(APICA::OpenFile(\"a\", mode))\nAPICA::LognInfo(APICA::FileMode.Append, APICA::FileMode.CreateNew)");
+        ok("const there: bool! = APICA::FileExists(\"a.txt\")\nAPICA::CreateDirectory(\"saves\")\nconst names: list<string!>! = APICA::ListFiles(\"saves\")\nAPICA::DeleteFile(\"a.txt\")\nAPICA::LognInfo(there, names)");
+
+        let err = |body: &str, expected: &str| {
+            let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("APICA::OpenFile(\"a\", 1)", "Parameter `mode` of `APICA::OpenFile` expects <enum<APICA::FileMode>!>, got <uint!>");
+        err("APICA::OpenFile(\"a\", APICA::FileMode.Delete)", "has no member `Delete`");
+        err("APICA::WriteFile(APICA::LoadFont(\"f.png\"), \"x\")", "Parameter `file` of `APICA::WriteFile` expects <builtin<file>!>, got <builtin<font>!>");
+        err("APICA::WriteFile(APICA::OpenFile(\"a\", APICA::FileMode.Append), 3)", "Parameter `text` of `APICA::WriteFile` expects <string!>");
+        err("APICA::CloseFile(0)", "expects <builtin<file>!>, got <uint!>");
+    }
+
+    #[test]
+    fn serialize_and_deserialize_methods() {
+        let ok = |body: &str| {
+            let errors = analyzer_errors(&format!(
+                "struct Save {{\npublic var score: uint! = 0\nconstructor() {{}}\n}}\nentry init {{\n{body}\n}}"
+            ));
+            assert!(errors.is_empty(), "{body}: {errors:?}");
+        };
+        ok("const text: string! = Save().serialize()\nconst back: struct<Save>! = text.deserialize() as struct<Save>!\nAPICA::LognInfo(back.score)");
+        ok("const t: string! = [1, 2].serialize() + [\"a\": 1].serialize() + 3.serialize() + \"x\".serialize()\nconst v = t.deserialize()\nAPICA::LognInfo(v)");
+        ok("const list: list<int!>! = \"list<int!>[1]\".deserialize() as list<int!>!\nAPICA::LognInfo(list)");
+
+        let err = |body: &str, expected: &str| {
+            let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("const f = lambda(a: int!) { APICA::LognInfo(a) }\nAPICA::LognInfo(f.serialize())", "Method `serialize` is only available on any value but a function");
+        err("APICA::LognInfo(3.deserialize())", "Method `deserialize` is only available on string");
+        err("APICA::LognInfo(\"x\".serialize(1))", "serialize");
+    }
+
+    #[test]
+    fn text_list_and_dict_methods() {
+        let ok = |body: &str| {
+            let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+            assert!(errors.is_empty(), "{body}: {errors:?}");
+        };
+        ok("const s: string! = \"ab\".repeat(2) + \"7\".pad_left(3, '0') + \"x\".pad_right(2, \" \") + \" a \".trim_start() + \" a \".trim_end()\nAPICA::LognInfo(s)");
+        ok("const c: char! = \"abc\".char_at(-1)\nconst cs: list<char!>! = \"abc\".chars()\nconst n: uint! = \"abab\".count(\"ab\")\nconst i: uint = \"abab\".last_index_of('a')\nAPICA::LognInfo(c, cs, n, i)");
+        ok("const d: bool! = \"12\".is_digit() && 'a'.is_alpha() && ' '.is_whitespace()\nAPICA::LognInfo(d)");
+        ok("const l: list<int!>! = [3, 1, 2]\nconst j: string! = l.join(\", \")\nconst part: list<int!>! = l.slice(0, -1)\nconst f: int = l.first()\nconst z: int = l.last()\nconst lo: int = l.min()\nconst hi: int = l.max()\nconst total: int! = l.sum()\nconst n: uint! = l.count(1)\nconst at: uint = l.last_index_of(2)\nAPICA::LognInfo(j, part, f, z, lo, hi, total, n, at)");
+        ok("const fl: list<float!>! = [0.5, 1.5]\nconst t: float! = fl.sum()\nAPICA::LognInfo(t)");
+        ok("const d: dict<string!, int!>! = [\"a\": 1]\nconst v: int! = d.get(\"b\", 0)\nAPICA::LognInfo(v)");
+        ok("var l: list<int!>! = [1]\nl.extend([2, 3])\nl.fill(0)\nvar d: dict<string!, int!>! = [\"a\": 1]\nd.merge([\"b\": 2])\nAPICA::LognInfo(l, d)");
+        ok("const c: builtin<color>! = APICA::ORANGE\nAPICA::SetWindowClearColor(APICA::BLACK)\nAPICA::LognInfo(c, APICA::TRANSPARENT)");
+
+        let err = |body: &str, expected: &str| {
+            let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("APICA::LognInfo([\"a\"].sum())", "Method `sum` is only available on list of numbers");
+        err("APICA::LognInfo([[1]].max())", "Method `max` cannot order elements");
+        err("APICA::LognInfo(\"a\".repeat(\"b\"))", "Argument 1 of `repeat`");
+        err("APICA::LognInfo(\"a\".slice(0, 1))", "Method `slice` is only available on list");
+        err("const d: dict<string!, int!>! = [\"a\": 1]\nAPICA::LognInfo(d.get(\"a\", \"x\"))", "Argument 2 of `get`");
+        err("const l: list<int!>! = [1]\nl.extend([2])", "Cannot modify the constant `l` with `extend`");
+        err("var l: list<int!>! = [1]\nl.extend([\"x\"])", "Argument 1 of `extend`");
+        err("var l: list<int!>! = [1]\nl.merge([\"a\": 1])", "Method `merge` is only available on dict");
+        err("const c: builtin<color>! = 0xFF000000\\nAPICA::LognInfo(c, APICA::RED)", "builtin<color>");
+    }
+
+    #[test]
+    fn input_audio_drawing_and_utility_builtins() {
+        let ok = |body: &str| {
+            let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+            assert!(errors.is_empty(), "{body}: {errors:?}");
+        };
+        ok("const c: char = APICA::GetCharPressed()\nconst pad: bool! = APICA::IsGamepadConnected(0)\nconst a: bool! = APICA::IsGamepadButtonPressed(0, APICA::GamepadButton.South) || APICA::IsGamepadButtonJustPressed(1, APICA::GamepadButton.DpadUp)\nconst x: float! = APICA::GetGamepadAxis(0, APICA::GamepadAxis.LeftX)\nAPICA::LognInfo(c, pad, a, x)");
+        ok("APICA::SetFullscreen(!APICA::IsFullscreen())\nAPICA::SetCursorVisible(false)\nAPICA::SetClipboardText(\"hi\")\nconst t: string = APICA::GetClipboardText()\nAPICA::LognInfo(t)");
+        ok("const s: builtin<sound>! = APICA::LoadSound(\"a.wav\")\nAPICA::SetSoundPitch(s, 1.5)\nAPICA::PlaySound(s, 1)\nAPICA::StopSound(s)\nconst p: bool! = APICA::IsSoundPlaying(s) || APICA::IsMusicPlaying()\nAPICA::SeekMusic(APICA::GetMusicPosition() + 2)\nAPICA::LognInfo(p)");
+        ok("const r: uint! = APICA::GetColorRed(APICA::ORANGE) + APICA::GetColorGreen(APICA::ORANGE) + APICA::GetColorBlue(APICA::RED) + APICA::GetColorAlpha(APICA::RED)\nconst c: builtin<color>! = APICA::InvertColor(APICA::DarkenColor(APICA::LightenColor(APICA::BLUE, 0.2), 0.5))\nAPICA::LognInfo(r, c)");
+        ok("APICA::DrawPixelAt(1, 2, APICA::WHITE)\nAPICA::DrawPolygonAt([0.0, 0.0, 10.0, 0.0, 5.0, 8.0], APICA::RED)\nAPICA::DrawPolygonOutlineAt([0.0, 0.0, 10.0, 0.0, 5.0, 8.0], 2, APICA::RED)\nAPICA::DrawArcAt(50, 50, 20, 0, APICA::PI, 3, APICA::GREEN)\nAPICA::DrawSectorAt(50, 50, 20, 0, APICA::PI / 2, APICA::BLUE)");
+        ok("const canvas: builtin<canvas>! = APICA::CreateCanvas(64, 64)\nAPICA::BeginCanvas(canvas)\nAPICA::ClearCanvas(canvas, APICA::TRANSPARENT)\nAPICA::EndCanvas()\nAPICA::DrawCanvasAt(canvas, 0, 0)\nAPICA::DrawCanvasExAt(canvas, 0, 0, 128, 128, 0, false, true, APICA::WHITE)\nAPICA::UnloadCanvas(canvas)");
+        ok("const f: float! = APICA::SmoothStep(0, 1, 0.5) + APICA::Fract(1.25) + APICA::Hypot(3, 4) + APICA::Remap(5, 0, 10, 0, 100)\nconst s: string! = APICA::FormatFloat(f, 2)\nconst now: uint! = APICA::GetActualTimestamp()\nconst i: int = \"12\".to_int()\nconst u: uint = \"12\".to_uint()\nconst fl: float = \"1.5\".to_float()\nAPICA::LognInfo(s, now, i, u, fl)");
+
+        let err = |body: &str, expected: &str| {
+            let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("APICA::LognInfo(APICA::IsGamepadButtonPressed(0, APICA::MouseButton.Left))", "button");
+        err("APICA::LognInfo(APICA::GetGamepadAxis(0, 1))", "axis");
+        err("APICA::DrawPolygonAt([\"a\"], APICA::RED)", "points");
+        err("APICA::DrawCanvasAt(APICA::LoadFont(\"f.png\"), 0, 0)", "canvas");
+        err("APICA::LognInfo(3.to_int())", "Method `to_int` is only available on string");
     }
 
     #[test]
@@ -584,8 +728,8 @@ mod tests {
         let kept = program("var g: uint! = 2\nAPICA::LognInfo(APICA::RGBColor(1, g, 3))");
         assert_eq!(calls(&kept, B::RGBColor), 1);
 
-        let alpha = program("APICA::LognInfo(APICA::ColorWithAlpha(0xFF123456, 0x40))");
-        assert_eq!(calls(&alpha, B::ColorWithAlpha), 0);
+        let alpha = program("APICA::LognInfo(APICA::ColorWithAlpha(APICA::HexColor(0xFF123456), 0x40))");
+        assert_eq!(calls(&alpha, B::ColorWithAlpha) + calls(&alpha, B::HexColor), 0);
         assert!(has(&alpha, 0x4012_3456));
     }
 

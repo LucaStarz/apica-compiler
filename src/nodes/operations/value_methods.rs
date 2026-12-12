@@ -9,7 +9,7 @@ use apica_common::values::TypeValue;
 use crate::core::analyzer::Analyzer;
 use crate::nodes::node::{NodeContent, NodeInfo};
 use crate::nodes::operations::binary_op::NodeBinaryOperation;
-use crate::nodes::operations::place_methods::{Expected, check_method_arguments};
+use crate::nodes::operations::place_methods::{Expected, check_method_arguments, is_sortable};
 use crate::utils::position::Position;
 use crate::utils::token::TokenKind;
 
@@ -32,6 +32,31 @@ pub fn is_value_method(method: BuiltinMethodBytecode) -> bool {
             | M::Keys
             | M::Values
             | M::HasKey
+            | M::Serialize
+            | M::Deserialize
+            | M::Join
+            | M::Repeat
+            | M::PadLeft
+            | M::PadRight
+            | M::CharAt
+            | M::Chars
+            | M::Count
+            | M::LastIndexOf
+            | M::IsDigit
+            | M::IsAlpha
+            | M::IsWhitespace
+            | M::TrimStart
+            | M::TrimEnd
+            | M::Slice
+            | M::First
+            | M::Last
+            | M::Sum
+            | M::Min
+            | M::Max
+            | M::Get
+            | M::ToInt
+            | M::ToUint
+            | M::ToFloat
     )
 }
 
@@ -46,9 +71,23 @@ fn signature(receiver: &TypeValue, method: BuiltinMethodBytecode) -> Option<(Vec
     };
     let list_of = |element: TypeValue| TypeValue::with_contained(T::List, false, vec![element]);
     let position = Analyzer::make_simple_type(T::UnsignedInt, true);
+    let nullable = |mut ty: TypeValue| {
+        ty.is_nullable = true;
+        ty
+    };
     Some(match (receiver.kind, method) {
         (T::String, M::Contains | M::StartsWith | M::EndsWith) => (vec![Expected::Text], simple(T::Bool)),
-        (T::String, M::ToUpper | M::ToLower | M::Trim) => (vec![], simple(T::String)),
+        (T::String, M::ToUpper | M::ToLower | M::Trim | M::TrimStart | M::TrimEnd) => (vec![], simple(T::String)),
+        (T::String, M::ToInt) => (vec![], Analyzer::make_simple_type(T::Int, true)),
+        (T::String, M::ToUint) => (vec![], Analyzer::make_simple_type(T::UnsignedInt, true)),
+        (T::String, M::ToFloat) => (vec![], Analyzer::make_simple_type(T::Float, true)),
+        (T::String, M::Repeat) => (vec![Expected::Index], simple(T::String)),
+        (T::String, M::PadLeft | M::PadRight) => (vec![Expected::Index, Expected::Text], simple(T::String)),
+        (T::String, M::CharAt) => (vec![Expected::Index], simple(T::Char)),
+        (T::String, M::Chars) => (vec![], list_of(simple(T::Char))),
+        (T::String, M::Count) => (vec![Expected::Text], simple(T::UnsignedInt)),
+        (T::String, M::LastIndexOf) => (vec![Expected::Text], position),
+        (T::String | T::Char, M::IsDigit | M::IsAlpha | M::IsWhitespace) => (vec![], simple(T::Bool)),
         (T::String, M::Split) => (vec![Expected::Text], list_of(simple(T::String))),
         (T::String, M::Replace) => (vec![Expected::Text, Expected::Text], simple(T::String)),
         (T::String, M::Substring) => (vec![Expected::Index, Expected::Index], simple(T::String)),
@@ -56,6 +95,25 @@ fn signature(receiver: &TypeValue, method: BuiltinMethodBytecode) -> Option<(Vec
         (T::List, M::Contains) => (vec![Expected::Type(contained(0))], simple(T::Bool)),
         (T::List, M::IndexOf) => (vec![Expected::Type(contained(0))], position),
         (T::List, M::RandomChoice) => (vec![], contained(0)),
+        (T::List, M::Count) => (vec![Expected::Type(contained(0))], simple(T::UnsignedInt)),
+        (T::List, M::LastIndexOf) => (vec![Expected::Type(contained(0))], position),
+        (T::List, M::Join) => (vec![Expected::Text], simple(T::String)),
+        (T::List, M::Slice) => {
+            let mut list = receiver.clone();
+            list.is_nullable = false;
+            (vec![Expected::Index, Expected::Index], list)
+        }
+        (T::List, M::First | M::Last | M::Min | M::Max) => (vec![], nullable(contained(0))),
+        (T::List, M::Sum) => {
+            let element = contained(0);
+            if !matches!(element.kind, T::Int | T::UnsignedInt | T::Float | T::Any) {
+                return None;
+            }
+            let is_any = element.kind == T::Any;
+            let mut total = element.without_nominal();
+            total.is_nullable = is_any;
+            (vec![], total)
+        }
         (T::Dict, M::Keys) => {
             let mut key = contained(0);
             key.is_nullable = false;
@@ -63,6 +121,11 @@ fn signature(receiver: &TypeValue, method: BuiltinMethodBytecode) -> Option<(Vec
         }
         (T::Dict, M::Values) => (vec![], list_of(contained(1))),
         (T::Dict, M::HasKey) => (vec![Expected::Type(contained(0))], simple(T::Bool)),
+        (T::Dict, M::Get) => (vec![Expected::Type(contained(0)), Expected::Type(contained(1))], contained(1)),
+        (T::Function | T::Reference | T::Type | T::Error, M::Serialize) => return None,
+        (_, M::Serialize) => (vec![], simple(T::String)),
+        // Any value: `as …` gives it its type back (`text.deserialize() as struct<Save>`).
+        (T::String, M::Deserialize) => (vec![], Analyzer::make_simple_type(T::Any, true)),
         _ => return None,
     })
 }
@@ -105,6 +168,14 @@ impl NodeBinaryOperation {
             info.associated_type = Analyzer::make_simple_type(TypeBytecode::Any, true);
             return Ok(());
         };
+        if matches!(method, BuiltinMethodBytecode::Min | BuiltinMethodBytecode::Max)
+            && !is_sortable(&result)
+        {
+            analyzer.report_error(
+                pos,
+                format!("Method `{name}` cannot order elements of type {}", repr_type(&result)),
+            );
+        }
         check_method_arguments(name, &mut call.parameters, right.position, Some(&expected), analyzer)?;
         result.is_nullable |= conditional;
         info.associated_type = result;

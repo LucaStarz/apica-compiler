@@ -187,10 +187,7 @@ impl Analyzer<'_> {
                 continue;
             };
             let pos = node.position;
-            if TypeBytecode::from_name(&decl.name).is_some()
-                || decl.name == crate::utils::type_spec::ENUM_TYPE_NAME
-                || decl.name == crate::utils::type_spec::STRUCT_TYPE_NAME
-            {
+            if crate::utils::type_spec::is_builtin_type_name(&decl.name) {
                 self.report_error(
                     pos,
                     format!("`{}` is a builtin type name and cannot be used as a structure name", decl.name),

@@ -28,7 +28,7 @@ entry init {
     APICA::SetWindowTitle("Builtins")
     APICA::SetWindowSize(1280, 720)
     APICA::SetWindowResizable(true)
-    APICA::SetWindowClearColor(0, 0, 0)
+    APICA::SetWindowClearColor(APICA::RGBColor(0, 0, 0))
 
     APICA::SetSystemLanguage("en")
     APICA::LognInfo("language: ", APICA::GetSystemLanguage())
@@ -86,7 +86,7 @@ entry init {
     if (APICA::GetWindowWidth() != 1280 || APICA::GetRendererWidth() != 320 || APICA::GetRendererHeight() != 180)
         APICA::LogError("window / renderer size")
     APICA::LognInfo("window: ", APICA::GetWindowHeight(), " fps: ", APICA::GetFPS(), " elapsed: ", APICA::GetElapsedTime())
-    if (APICA::MeasureTextWidth(0, "SCORE", 8) != 40 || APICA::MeasureTextHeight(0, "a\nb", 10) != 22)
+    if (APICA::MeasureTextWidth(APICA::DEFAULT_FONT, "SCORE", 8) != 40 || APICA::MeasureTextHeight(APICA::DEFAULT_FONT, "a\nb", 10) != 22)
         APICA::LogError("measure text")
 
     // Collisions: rectangles from their top-left corner, circles from their centre.
@@ -120,15 +120,15 @@ entry init {
     APICA::UnloadFont(font)
 
     const color = APICA::GetSystemFavoriteColor()
-    APICA::DrawRectangleAt(10, 20, 64.5, 32, 0xFFFF8800)
+    APICA::DrawRectangleAt(10, 20, 64.5, 32, APICA::HexColor(0xFFFF8800))
     APICA::DrawRectangleOutlineAt(10, 20, 64, 32, 2, color)
-    APICA::DrawCircleAt(160, 120, 24, 0xFF3A7BD5)
-    APICA::DrawCircleOutlineAt(160, 120, 30, 1.5, 0xFFFFFFFF)
-    APICA::DrawEllipseAt(80, 200, 40, 12, 0x8000FF00)
-    APICA::DrawEllipseOutlineAt(80, 200, 44, 16, 2, 0xFF000000)
+    APICA::DrawCircleAt(160, 120, 24, APICA::HexColor(0xFF3A7BD5))
+    APICA::DrawCircleOutlineAt(160, 120, 30, 1.5, APICA::HexColor(0xFFFFFFFF))
+    APICA::DrawEllipseAt(80, 200, 40, 12, APICA::HexColor(0x8000FF00))
+    APICA::DrawEllipseOutlineAt(80, 200, 44, 16, 2, APICA::HexColor(0xFF000000))
     APICA::DrawLineAt(0, 0, 320, 240, 3, APICA::RGBColor(255, 0, 0))
     APICA::DrawTriangleAt(10, 10, 50, 10, 30, 40.5, APICA::RGBAColor(0x3A, 0x7B, 0xD5, 128))
-    APICA::DrawTriangleOutlineAt(10, 10, 50, 10, 30, 40, 2, 0xFFFFFFFF)
+    APICA::DrawTriangleOutlineAt(10, 10, 50, 10, 30, 40, 2, APICA::HexColor(0xFFFFFFFF))
 
     // Colours: 0xAARRGGBB.
     if (APICA::RGBColor(0x12, 0x34, 0x56) != 0xFF123456) APICA::LogError("RGBColor")
@@ -143,6 +143,16 @@ entry init {
         refused = true
     }
     if (!refused) APICA::LogError("RGBColor accepted a channel above 255")
+    if (APICA::HexColor(0x80FF8800) != 0x80FF8800) APICA::LogError("HexColor")
+    var too_big: uint! = 0
+    too_big = 0x1_0000_0000
+    var hex_refused = false
+    try {
+        APICA::HexColor(too_big)
+    } catch (e: ArgumentError) {
+        hex_refused = true
+    }
+    if (!hex_refused) APICA::LogError("HexColor accepted a value above 0xFFFFFFFF")
 
     // Camera: the world point (100, 50) at the centre of the screen, twice as big.
     APICA::SetCamera(100, 50, 2)
@@ -156,12 +166,12 @@ entry init {
     }
     APICA::ShakeCamera(6, 0.25)
     APICA::DisplayTextColoredAt(font, "GAME OVER", 40, 60, 16, APICA::HSVColor(0, 1, 1))
-    APICA::DrawRoundedRectangleAt(20, 20, 120, 40, 8, APICA::ColorWithAlpha(0xFF202030, 200))
-    APICA::DrawRoundedRectangleOutlineAt(20, 20, 120, 40, 8, 1.5, 0xFFFFFFFF)
+    APICA::DrawRoundedRectangleAt(20, 20, 120, 40, 8, APICA::ColorWithAlpha(APICA::HexColor(0xFF202030), 200))
+    APICA::DrawRoundedRectangleOutlineAt(20, 20, 120, 40, 8, 1.5, APICA::HexColor(0xFFFFFFFF))
 
     // Colour, animation and maths utilities.
     if (APICA::HSVColor(120, 1, 1) != 0xFF00FF00) APICA::LogError("HSVColor")
-    if (APICA::LerpColor(0xFF000000, 0xFFFFFFFF, 1) != 0xFFFFFFFF) APICA::LogError("LerpColor")
+    if (APICA::LerpColor(APICA::HexColor(0xFF000000), APICA::HexColor(0xFFFFFFFF), 1) != 0xFFFFFFFF) APICA::LogError("LerpColor")
     if (APICA::ColorWithAlpha(APICA::RGBColor(1, 2, 3), 0) != 0x00010203) APICA::LogError("ColorWithAlpha")
     if (APICA::EaseIn(0.5) != 0.125 || APICA::EaseOut(1) != 1.0 || APICA::EaseInOut(0.5) != 0.5) APICA::LogError("easing")
     const wrapped: int! = APICA::Wrap(-1, 0, 4)
@@ -191,6 +201,80 @@ entry init {
         missing_sound = true
     }
     if (!missing_sound) APICA::LogError("LoadSound accepted a missing file")
+
+    // Files: in the directory of the application, removed afterwards.
+    APICA::CreateDirectory("files_test")
+    const save: builtin<file>! = APICA::OpenFile("files_test/save.txt", APICA::FileMode.Overwrite)
+    APICA::WriteLine(save, "first")
+    APICA::WriteFile(save, "second")
+    APICA::CloseFile(save)
+    const appended = APICA::OpenFile("files_test/save.txt", APICA::FileMode.Append)
+    APICA::WriteFile(appended, " line")
+    APICA::CloseFile(appended)
+    const reader = APICA::OpenFile("files_test/save.txt", APICA::FileMode.Read)
+    if (APICA::ReadLine(reader) != "first") APICA::LogError("ReadLine")
+    if (APICA::ReadFile(reader) != "second line") APICA::LogError("ReadFile")
+    if (APICA::ReadLine(reader) != null) APICA::LogError("ReadLine at the end of the file")
+    APICA::CloseFile(reader)
+    const names: list<string!>! = APICA::ListFiles("files_test")
+    if (names.length() != 1 || names[0] != "save.txt") APICA::LogError("ListFiles: ", names)
+    if (!APICA::FileExists("files_test/save.txt") || APICA::FileExists("files_test/other.txt"))
+        APICA::LogError("FileExists")
+    var file_errors = 0
+    try { APICA::OpenFile("../outside.txt", APICA::FileMode.Overwrite) } catch (e: FileError) { file_errors++ }
+    try { APICA::OpenFile("files_test/save.txt", APICA::FileMode.CreateNew) } catch (e: FileError) { file_errors++ }
+    try { APICA::OpenFile("files_test/missing.txt", APICA::FileMode.Read) } catch (e: FileError) { file_errors++ }
+    try { APICA::DeleteFile("functions.apb") } catch (e: FileError) { file_errors++ }
+    try { APICA::DeleteFile("files_test") } catch (e: FileError) { file_errors++ }
+    if (file_errors != 5) APICA::LogError("file errors: ", file_errors, " / 5")
+    APICA::DeleteFile("files_test/save.txt")
+    APICA::DeleteFile("files_test")
+    if (APICA::FileExists("files_test")) APICA::LogError("DeleteFile")
+
+    // Resources are typed: a font is not a sound, and the built-in font has a name.
+    const default_font: builtin<font>! = APICA::DEFAULT_FONT
+    const font_id: uint! = default_font
+    if (font_id != 0 || (font_id as builtin<font>) != APICA::DEFAULT_FONT) APICA::LogError("DEFAULT_FONT")
+
+    // Inputs: nothing typed, no gamepad without a window.
+    if (APICA::GetCharPressed() != null) APICA::LogError("GetCharPressed")
+    if (APICA::IsGamepadConnected(0) || APICA::IsGamepadButtonPressed(0, APICA::GamepadButton.South)) APICA::LogError("gamepad buttons")
+    if (!APICA::IsGamepadButtonReleased(0, APICA::GamepadButton.Start) || APICA::GetGamepadAxis(0, APICA::GamepadAxis.LeftX) != 0.0) APICA::LogError("gamepad axes")
+    APICA::SetFullscreen(true)
+    if (!APICA::IsFullscreen()) APICA::LogError("SetFullscreen")
+    APICA::SetFullscreen(false)
+    APICA::SetCursorVisible(true)
+    APICA::SetClipboardText("copied")
+    if (APICA::GetClipboardText() != "copied") APICA::LogError("clipboard")
+
+    // Colours, read and changed.
+    if (APICA::GetColorRed(APICA::ORANGE) != 255 || APICA::GetColorGreen(APICA::ORANGE) != 165 || APICA::GetColorBlue(APICA::ORANGE) != 0) APICA::LogError("colour channels")
+    if (APICA::GetColorAlpha(APICA::TRANSPARENT) != 0 || APICA::InvertColor(APICA::WHITE) != APICA::BLACK) APICA::LogError("InvertColor")
+    if (APICA::LightenColor(APICA::BLACK, 1) != APICA::WHITE || APICA::DarkenColor(APICA::RED, 0.5) != APICA::HexColor(0xFF800000)) APICA::LogError("LightenColor / DarkenColor")
+
+    // Drawing: shapes, then a canvas drawn on the screen.
+    APICA::DrawPixelAt(1, 1, APICA::WHITE)
+    APICA::DrawPolygonAt([0.0, 0.0, 40.0, 0.0, 40.0, 40.0, 20.0, 20.0, 0.0, 40.0], APICA::CYAN)
+    APICA::DrawPolygonOutlineAt([0.0, 0.0, 40.0, 0.0, 20.0, 30.0], 2, APICA::YELLOW)
+    APICA::DrawArcAt(100, 100, 30, 0, APICA::PI, 4, APICA::GREEN)
+    APICA::DrawSectorAt(100, 100, 20, -APICA::PI / 2, 0, APICA::PINK)
+    var bad_polygon = false
+    try { APICA::DrawPolygonAt([0.0, 0.0, 10.0, 10.0, 10.0, 0.0, 0.0, 10.0], APICA::RED) } catch (e: ArgumentError) { bad_polygon = true }
+    if (!bad_polygon) APICA::LogError("a polygon crossing itself")
+    const canvas: builtin<canvas>! = APICA::CreateCanvas(32, 32)
+    APICA::BeginCanvas(canvas)
+    APICA::ClearCanvas(canvas, APICA::TRANSPARENT)
+    APICA::DrawCircleAt(16, 16, 12, APICA::PURPLE)
+    APICA::EndCanvas()
+    APICA::DrawCanvasAt(canvas, 0, 0)
+    APICA::DrawCanvasExAt(canvas, 50, 50, 64, 64, APICA::PI / 4, true, false, APICA::WHITE)
+    APICA::UnloadCanvas(canvas)
+
+    // Maths, text and time.
+    if (APICA::SmoothStep(0, 1, 0.5) != 0.5 || APICA::Fract(2.25) != 0.25 || APICA::Hypot(3, 4) != 5.0) APICA::LogError("SmoothStep / Fract / Hypot")
+    if (APICA::Remap(5, 0, 10, 0, 100) != 50.0 || APICA::FormatFloat(1.005, 1) != "1.0" || APICA::FormatFloat(12, 2) != "12.00") APICA::LogError("Remap / FormatFloat")
+    if (APICA::GetActualTimestamp() != APICA::GetActualMilliTimestamp() / 1000 && APICA::GetActualTimestamp() < 1700000000) APICA::LogError("GetActualTimestamp")
+    if ("42".to_int() != 42 || "-1".to_uint() != null || " 2.5 ".to_float() != 2.5 || "x".to_int() != null) APICA::LogError("to_int / to_uint / to_float")
 }
 
 entry update {

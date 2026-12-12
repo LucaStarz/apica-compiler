@@ -108,6 +108,16 @@ entry init {
     ages.clear()
     assert_true(ages.is_empty(), "clear on a dict")
 
+    // Extending, filling, merging.
+    var grown: list<float!>! = [1.0]
+    grown.extend([2.5, 3.0])
+    assert_true(grown as string == "[1.0, 2.5, 3.0]", "extend")
+    grown.fill(0.0)
+    assert_true(grown as string == "[0.0, 0.0, 0.0]", "fill")
+    var stock: dict<string!, int!>! = ["a": 1, "b": 2]
+    stock.merge(["b": 20, "c": 30])
+    assert_true(stock.length() == 3 && stock["b"] == 20 && stock["c"] == 30, "merge")
+
     // A long loop keeps the stack balanced.
     var many: list<uint!>! = []
     for (var i: uint! = 0; i < 20000; i++) many.push(i)

@@ -1,6 +1,6 @@
 use apica_common::bytecodes::{BuiltinFunctionBytecode, TypeBytecode};
 use apica_common::constants::app_info::APP_INFO_STRUCT_NAME;
-use apica_common::values::TypeValue;
+use apica_common::values::{HandleType, TypeValue};
 
 #[derive(Debug, Clone, Copy)]
 pub struct BuiltinParamInfo {
@@ -10,14 +10,24 @@ pub struct BuiltinParamInfo {
     pub is_variadic: bool,
     /// Enumeration whose values the parameter takes (`APICA::Key` for the keys).
     pub enum_name: Option<&'static str>,
+    /// Resource the parameter designates (`font`, `file`…), a `uint` at runtime.
+    pub handle: Option<HandleType>,
+    /// Type of the elements of a non-null list parameter (`param_type` is `list`).
+    pub element: Option<TypeBytecode>,
 }
 
 impl BuiltinParamInfo {
     /// Type of the arguments the parameter accepts.
     pub fn type_value(&self) -> TypeValue {
-        match self.enum_name {
-            Some(name) => TypeValue::enumeration(name, self.is_nullable),
-            None => TypeValue::new(self.param_type, self.is_nullable),
+        match (self.enum_name, self.handle, self.element) {
+            (Some(name), _, _) => TypeValue::enumeration(name, self.is_nullable),
+            (None, Some(handle), _) => TypeValue::handle(handle, self.is_nullable),
+            (None, None, Some(element)) => TypeValue::with_contained(
+                self.param_type,
+                self.is_nullable,
+                vec![TypeValue::new(element, false)],
+            ),
+            (None, None, None) => TypeValue::new(self.param_type, self.is_nullable),
         }
     }
 }
@@ -41,6 +51,11 @@ pub enum ReturnDetail {
     Enumeration(&'static str),
     /// A list of non-null instances of this structure: `return_type` is `list`.
     StructList(&'static str),
+    /// A resource (`font`, `file`…): the type is the handle, `return_type` (`uint`)
+    /// its runtime value.
+    Handle(HandleType),
+    /// A list of non-null strings: `return_type` is `list`.
+    StringList,
     /// Numeric builtin (`APICA::Abs`, `APICA::Min`…): every parameter takes a non-null
     /// `int`, `uint` or `float`, and the result is a `float` if an argument is a
     /// float, else an `int` if one is an int, else a `uint`. `return_type` (`any`) is
@@ -56,6 +71,12 @@ impl BuiltinFunctionInfo {
                 TypeValue::new(self.return_type, self.is_nullable)
             }
             ReturnDetail::Enumeration(name) => TypeValue::enumeration(name, self.is_nullable),
+            ReturnDetail::Handle(handle) => TypeValue::handle(handle, self.is_nullable),
+            ReturnDetail::StringList => TypeValue::with_contained(
+                self.return_type,
+                self.is_nullable,
+                vec![TypeValue::new(TypeBytecode::String, false)],
+            ),
             ReturnDetail::StructList(name) => TypeValue::with_contained(
                 self.return_type,
                 self.is_nullable,
@@ -71,6 +92,8 @@ const P_PATH: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     is_nullable: false,
     is_variadic: false,
     enum_name: None,
+    handle: None,
+    element: None,
 }];
 const P_APP_NAME: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "app_name",
@@ -78,6 +101,8 @@ const P_APP_NAME: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     is_nullable: false,
     is_variadic: false,
     enum_name: None,
+    handle: None,
+    element: None,
 }];
 const P_VAR_ANY: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "args",
@@ -85,6 +110,8 @@ const P_VAR_ANY: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     is_nullable: true,
     is_variadic: true,
     enum_name: None,
+    handle: None,
+    element: None,
 }];
 const P_TITLE: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "title",
@@ -92,6 +119,8 @@ const P_TITLE: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     is_nullable: false,
     is_variadic: false,
     enum_name: None,
+    handle: None,
+    element: None,
 }];
 const P_RESIZABLE: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "resizable",
@@ -99,15 +128,12 @@ const P_RESIZABLE: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     is_nullable: false,
     is_variadic: false,
     enum_name: None,
+    handle: None,
+    element: None,
 }];
-const P_RGB: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "r", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "g", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "b", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
-];
 const P_SIZE: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "width", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "height", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "width", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "height", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
 ];
 const P_KEY: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "key",
@@ -115,11 +141,13 @@ const P_KEY: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     is_nullable: false,
     is_variadic: false,
     enum_name: Some(crate::core::analyzer::KEY_ENUM_NAME),
+    handle: None,
+    element: None,
 }];
 const P_LOAD_SHEET: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "path", param_type: TypeBytecode::String, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "columns", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "rows", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "path", param_type: TypeBytecode::String, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "columns", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "rows", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
 ];
 const P_SHEET: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "spritesheet",
@@ -127,71 +155,73 @@ const P_SHEET: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     is_nullable: false,
     is_variadic: false,
     enum_name: None,
+    handle: Some(HandleType::Spritesheet),
+    element: None,
 }];
 const P_DRAW_SPRITE: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "spritesheet", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "frame", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "spritesheet", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None, handle: Some(HandleType::Spritesheet), element: None },
+    BuiltinParamInfo { name: "frame", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
 ];
 const P_DRAW_RECT: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "width", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "height", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "color", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "width", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "height", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "color", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None, handle: Some(HandleType::Color), element: None },
 ];
 const P_DRAW_RECT_OUTLINE: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "width", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "height", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "thickness", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "color", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "width", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "height", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "thickness", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "color", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None, handle: Some(HandleType::Color), element: None },
 ];
 const P_DRAW_CIRCLE: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "radius", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "color", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "radius", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "color", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None, handle: Some(HandleType::Color), element: None },
 ];
 const P_DRAW_CIRCLE_OUTLINE: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "radius", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "thickness", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "color", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "radius", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "thickness", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "color", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None, handle: Some(HandleType::Color), element: None },
 ];
 const P_DRAW_ELLIPSE: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "radius_x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "radius_y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "color", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "radius_x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "radius_y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "color", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None, handle: Some(HandleType::Color), element: None },
 ];
 const P_DRAW_ELLIPSE_OUTLINE: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "radius_x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "radius_y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "thickness", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "color", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "radius_x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "radius_y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "thickness", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "color", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None, handle: Some(HandleType::Color), element: None },
 ];
 const P_DRAW_LINE: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "x1", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "y1", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "x2", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "y2", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "thickness", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "color", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "x1", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "y1", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "x2", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "y2", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "thickness", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "color", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None, handle: Some(HandleType::Color), element: None },
 ];
 const P_DRAW_SPRITE_SCALED: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "spritesheet", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "frame", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "width", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "height", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "spritesheet", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None, handle: Some(HandleType::Spritesheet), element: None },
+    BuiltinParamInfo { name: "frame", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "width", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "height", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
 ];
 const P_LANG: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "language",
@@ -199,6 +229,8 @@ const P_LANG: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     is_nullable: false,
     is_variadic: false,
     enum_name: None,
+    handle: None,
+    element: None,
 }];
 const P_BIRTHDAY: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "birthday",
@@ -206,6 +238,8 @@ const P_BIRTHDAY: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     is_nullable: false,
     is_variadic: false,
     enum_name: None,
+    handle: None,
+    element: None,
 }];
 const P_HOUR_FORMAT: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "hour_format",
@@ -213,6 +247,8 @@ const P_HOUR_FORMAT: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     is_nullable: false,
     is_variadic: false,
     enum_name: Some(crate::core::analyzer::HOUR_FORMAT_ENUM_NAME),
+    handle: None,
+    element: None,
 }];
 const P_COLOR: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "color",
@@ -220,10 +256,12 @@ const P_COLOR: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     is_nullable: false,
     is_variadic: false,
     enum_name: None,
+    handle: Some(HandleType::Color),
+    element: None,
 }];
 const P_FMT_DT: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "timestamp", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "format", param_type: TypeBytecode::String, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "timestamp", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "format", param_type: TypeBytecode::String, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
 ];
 const P_FMT: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "format",
@@ -231,6 +269,8 @@ const P_FMT: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     is_nullable: false,
     is_variadic: false,
     enum_name: None,
+    handle: None,
+    element: None,
 }];
 const P_FONT: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "font",
@@ -238,17 +278,19 @@ const P_FONT: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     is_nullable: false,
     is_variadic: false,
     enum_name: None,
+    handle: Some(HandleType::Font),
+    element: None,
 }];
 const P_DISPLAY_TEXT: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "font", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "text", param_type: TypeBytecode::String, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "size", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "font", param_type: TypeBytecode::UnsignedInt, is_nullable: false, is_variadic: false, enum_name: None, handle: Some(HandleType::Font), element: None },
+    BuiltinParamInfo { name: "text", param_type: TypeBytecode::String, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "x", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "y", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "size", param_type: TypeBytecode::Float, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None },
 ];
 const P_LOAD_SHADER: &[BuiltinParamInfo] = &[
-    BuiltinParamInfo { name: "vertex_path", param_type: TypeBytecode::String, is_nullable: true, is_variadic: false, enum_name: None },
-    BuiltinParamInfo { name: "fragment_path", param_type: TypeBytecode::String, is_nullable: true, is_variadic: false, enum_name: None },
+    BuiltinParamInfo { name: "vertex_path", param_type: TypeBytecode::String, is_nullable: true, is_variadic: false, enum_name: None, handle: None, element: None },
+    BuiltinParamInfo { name: "fragment_path", param_type: TypeBytecode::String, is_nullable: true, is_variadic: false, enum_name: None, handle: None, element: None },
 ];
 const P_SHADER: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "shader",
@@ -256,11 +298,36 @@ const P_SHADER: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     is_nullable: false,
     is_variadic: false,
     enum_name: None,
+    handle: Some(HandleType::Shader),
+    element: None,
 }];
 
 /// Non-null parameter `name` of type `param_type`.
 const fn param(name: &'static str, param_type: TypeBytecode) -> BuiltinParamInfo {
-    BuiltinParamInfo { name, param_type, is_nullable: false, is_variadic: false, enum_name: None }
+    BuiltinParamInfo { name, param_type, is_nullable: false, is_variadic: false, enum_name: None, handle: None, element: None }
+}
+
+/// Non-null parameter `name` designating a resource of type `handle`.
+const fn handle(name: &'static str, handle: HandleType) -> BuiltinParamInfo {
+    BuiltinParamInfo {
+        name,
+        param_type: TypeBytecode::UnsignedInt,
+        is_nullable: false,
+        is_variadic: false,
+        enum_name: None,
+        handle: Some(handle),
+        element: None,
+    }
+}
+
+/// Non-null parameter `name` taking a value of the builtin enumeration `enum_name`.
+const fn member(name: &'static str, enum_name: &'static str) -> BuiltinParamInfo {
+    BuiltinParamInfo { enum_name: Some(enum_name), ..param(name, TypeBytecode::UnsignedInt) }
+}
+
+/// Non-null parameter `name` taking a non-null list of non-null `element`s.
+const fn list_of(name: &'static str, element: TypeBytecode) -> BuiltinParamInfo {
+    BuiltinParamInfo { element: Some(element), ..param(name, TypeBytecode::List) }
 }
 
 /// Parameter of a numeric builtin (`ReturnDetail::Numeric`): any non-null number.
@@ -291,7 +358,7 @@ const P_POINTS: &[BuiltinParamInfo] = &[
 ];
 const P_TEXT: &[BuiltinParamInfo] = &[param("text", TypeBytecode::String)];
 const P_MEASURE_TEXT: &[BuiltinParamInfo] = &[
-    param("font", TypeBytecode::UnsignedInt),
+    handle("font", HandleType::Font),
     param("text", TypeBytecode::String),
     param("size", TypeBytecode::Float),
 ];
@@ -338,7 +405,7 @@ const P_POINT_CIRCLE: &[BuiltinParamInfo] = &[
     param("radius", TypeBytecode::Float),
 ];
 const P_DRAW_SPRITE_EX: &[BuiltinParamInfo] = &[
-    param("spritesheet", TypeBytecode::UnsignedInt),
+    handle("spritesheet", HandleType::Spritesheet),
     param("frame", TypeBytecode::UnsignedInt),
     param("x", TypeBytecode::Float),
     param("y", TypeBytecode::Float),
@@ -347,7 +414,7 @@ const P_DRAW_SPRITE_EX: &[BuiltinParamInfo] = &[
     param("rotation", TypeBytecode::Float),
     param("flip_x", TypeBytecode::Bool),
     param("flip_y", TypeBytecode::Bool),
-    param("tint", TypeBytecode::UnsignedInt),
+    handle("tint", HandleType::Color),
 ];
 const P_DRAW_TRIANGLE: &[BuiltinParamInfo] = &[
     param("x1", TypeBytecode::Float),
@@ -356,7 +423,7 @@ const P_DRAW_TRIANGLE: &[BuiltinParamInfo] = &[
     param("y2", TypeBytecode::Float),
     param("x3", TypeBytecode::Float),
     param("y3", TypeBytecode::Float),
-    param("color", TypeBytecode::UnsignedInt),
+    handle("color", HandleType::Color),
 ];
 const P_DRAW_TRIANGLE_OUTLINE: &[BuiltinParamInfo] = &[
     param("x1", TypeBytecode::Float),
@@ -366,7 +433,7 @@ const P_DRAW_TRIANGLE_OUTLINE: &[BuiltinParamInfo] = &[
     param("x3", TypeBytecode::Float),
     param("y3", TypeBytecode::Float),
     param("thickness", TypeBytecode::Float),
-    param("color", TypeBytecode::UnsignedInt),
+    handle("color", HandleType::Color),
 ];
 const P_CAMERA: &[BuiltinParamInfo] =
     &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("zoom", TypeBytecode::Float)];
@@ -381,11 +448,11 @@ const P_RGBA: &[BuiltinParamInfo] = &[
     param("blue", TypeBytecode::UnsignedInt),
     param("alpha", TypeBytecode::UnsignedInt),
 ];
-const P_SOUND: &[BuiltinParamInfo] = &[param("sound", TypeBytecode::UnsignedInt)];
+const P_SOUND: &[BuiltinParamInfo] = &[handle("sound", HandleType::Sound)];
 const P_PLAY_SOUND: &[BuiltinParamInfo] =
-    &[param("sound", TypeBytecode::UnsignedInt), param("volume", TypeBytecode::Float)];
+    &[handle("sound", HandleType::Sound), param("volume", TypeBytecode::Float)];
 const P_PLAY_MUSIC: &[BuiltinParamInfo] = &[
-    param("sound", TypeBytecode::UnsignedInt),
+    handle("sound", HandleType::Sound),
     param("looping", TypeBytecode::Bool),
     param("volume", TypeBytecode::Float),
 ];
@@ -396,12 +463,13 @@ const P_HSV: &[BuiltinParamInfo] = &[
     param("value", TypeBytecode::Float),
 ];
 const P_LERP_COLOR: &[BuiltinParamInfo] = &[
-    param("from", TypeBytecode::UnsignedInt),
-    param("to", TypeBytecode::UnsignedInt),
+    handle("from", HandleType::Color),
+    handle("to", HandleType::Color),
     param("t", TypeBytecode::Float),
 ];
 const P_COLOR_ALPHA: &[BuiltinParamInfo] =
-    &[param("color", TypeBytecode::UnsignedInt), param("alpha", TypeBytecode::UnsignedInt)];
+    &[handle("color", HandleType::Color), param("alpha", TypeBytecode::UnsignedInt)];
+const P_ARGB: &[BuiltinParamInfo] = &[param("argb", TypeBytecode::UnsignedInt)];
 const P_EASE: &[BuiltinParamInfo] = &[param("t", TypeBytecode::Float)];
 const P_MOVE_TOWARDS: &[BuiltinParamInfo] = &[
     param("current", TypeBytecode::Float),
@@ -416,12 +484,12 @@ const P_NOISE: &[BuiltinParamInfo] = &[
 const P_SHAKE: &[BuiltinParamInfo] =
     &[param("intensity", TypeBytecode::Float), param("duration", TypeBytecode::Float)];
 const P_DISPLAY_TEXT_COLORED: &[BuiltinParamInfo] = &[
-    param("font", TypeBytecode::UnsignedInt),
+    handle("font", HandleType::Font),
     param("text", TypeBytecode::String),
     param("x", TypeBytecode::Float),
     param("y", TypeBytecode::Float),
     param("size", TypeBytecode::Float),
-    param("color", TypeBytecode::UnsignedInt),
+    handle("color", HandleType::Color),
 ];
 const P_DRAW_ROUNDED: &[BuiltinParamInfo] = &[
     param("x", TypeBytecode::Float),
@@ -429,7 +497,7 @@ const P_DRAW_ROUNDED: &[BuiltinParamInfo] = &[
     param("width", TypeBytecode::Float),
     param("height", TypeBytecode::Float),
     param("radius", TypeBytecode::Float),
-    param("color", TypeBytecode::UnsignedInt),
+    handle("color", HandleType::Color),
 ];
 const P_DRAW_ROUNDED_OUTLINE: &[BuiltinParamInfo] = &[
     param("x", TypeBytecode::Float),
@@ -438,15 +506,98 @@ const P_DRAW_ROUNDED_OUTLINE: &[BuiltinParamInfo] = &[
     param("height", TypeBytecode::Float),
     param("radius", TypeBytecode::Float),
     param("thickness", TypeBytecode::Float),
-    param("color", TypeBytecode::UnsignedInt),
+    handle("color", HandleType::Color),
 ];
+const P_OPEN_FILE: &[BuiltinParamInfo] = &[
+    param("path", TypeBytecode::String),
+    BuiltinParamInfo {
+        name: "mode",
+        param_type: TypeBytecode::UnsignedInt,
+        is_nullable: false,
+        is_variadic: false,
+        enum_name: Some(crate::core::analyzer::FILE_MODE_ENUM_NAME),
+        handle: None,
+        element: None,
+    },
+];
+const P_FILE: &[BuiltinParamInfo] = &[handle("file", HandleType::File)];
+const P_WRITE_FILE: &[BuiltinParamInfo] = &[handle("file", HandleType::File), param("text", TypeBytecode::String)];
+const P_DIRECTORY: &[BuiltinParamInfo] = &[param("directory", TypeBytecode::String)];
 const P_MOUSE_BUTTON: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     name: "button",
     param_type: TypeBytecode::UnsignedInt,
     is_nullable: false,
     is_variadic: false,
     enum_name: Some(crate::core::analyzer::MOUSE_BUTTON_ENUM_NAME),
+    handle: None,
+    element: None,
 }];
+
+const P_GAMEPAD: &[BuiltinParamInfo] = &[param("gamepad", TypeBytecode::UnsignedInt)];
+const P_GAMEPAD_BUTTON: &[BuiltinParamInfo] = &[
+    param("gamepad", TypeBytecode::UnsignedInt),
+    member("button", crate::core::analyzer::GAMEPAD_BUTTON_ENUM_NAME),
+];
+const P_GAMEPAD_AXIS: &[BuiltinParamInfo] = &[
+    param("gamepad", TypeBytecode::UnsignedInt),
+    member("axis", crate::core::analyzer::GAMEPAD_AXIS_ENUM_NAME),
+];
+const P_FULLSCREEN: &[BuiltinParamInfo] = &[param("fullscreen", TypeBytecode::Bool)];
+const P_VISIBLE: &[BuiltinParamInfo] = &[param("visible", TypeBytecode::Bool)];
+const P_SOUND_PITCH: &[BuiltinParamInfo] = &[handle("sound", HandleType::Sound), param("pitch", TypeBytecode::Float)];
+const P_SECONDS: &[BuiltinParamInfo] = &[param("seconds", TypeBytecode::Float)];
+const P_COLOR_AMOUNT: &[BuiltinParamInfo] = &[handle("color", HandleType::Color), param("amount", TypeBytecode::Float)];
+const P_DRAW_PIXEL: &[BuiltinParamInfo] =
+    &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), handle("color", HandleType::Color)];
+const P_DRAW_POLYGON: &[BuiltinParamInfo] = &[list_of("points", TypeBytecode::Float), handle("color", HandleType::Color)];
+const P_DRAW_POLYGON_OUTLINE: &[BuiltinParamInfo] = &[
+    list_of("points", TypeBytecode::Float),
+    param("thickness", TypeBytecode::Float),
+    handle("color", HandleType::Color),
+];
+const P_DRAW_ARC: &[BuiltinParamInfo] = &[
+    param("x", TypeBytecode::Float),
+    param("y", TypeBytecode::Float),
+    param("radius", TypeBytecode::Float),
+    param("start_angle", TypeBytecode::Float),
+    param("end_angle", TypeBytecode::Float),
+    param("thickness", TypeBytecode::Float),
+    handle("color", HandleType::Color),
+];
+const P_DRAW_SECTOR: &[BuiltinParamInfo] = &[
+    param("x", TypeBytecode::Float),
+    param("y", TypeBytecode::Float),
+    param("radius", TypeBytecode::Float),
+    param("start_angle", TypeBytecode::Float),
+    param("end_angle", TypeBytecode::Float),
+    handle("color", HandleType::Color),
+];
+const P_CANVAS: &[BuiltinParamInfo] = &[handle("canvas", HandleType::Canvas)];
+const P_CLEAR_CANVAS: &[BuiltinParamInfo] = &[handle("canvas", HandleType::Canvas), handle("color", HandleType::Color)];
+const P_DRAW_CANVAS: &[BuiltinParamInfo] =
+    &[handle("canvas", HandleType::Canvas), param("x", TypeBytecode::Float), param("y", TypeBytecode::Float)];
+const P_DRAW_CANVAS_EX: &[BuiltinParamInfo] = &[
+    handle("canvas", HandleType::Canvas),
+    param("x", TypeBytecode::Float),
+    param("y", TypeBytecode::Float),
+    param("width", TypeBytecode::Float),
+    param("height", TypeBytecode::Float),
+    param("rotation", TypeBytecode::Float),
+    param("flip_x", TypeBytecode::Bool),
+    param("flip_y", TypeBytecode::Bool),
+    handle("tint", HandleType::Color),
+];
+const P_SMOOTH_STEP: &[BuiltinParamInfo] =
+    &[param("edge0", TypeBytecode::Float), param("edge1", TypeBytecode::Float), param("x", TypeBytecode::Float)];
+const P_HYPOT: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float)];
+const P_REMAP: &[BuiltinParamInfo] = &[
+    param("value", TypeBytecode::Float),
+    param("from_min", TypeBytecode::Float),
+    param("from_max", TypeBytecode::Float),
+    param("to_min", TypeBytecode::Float),
+    param("to_max", TypeBytecode::Float),
+];
+const P_FORMAT_FLOAT: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("decimals", TypeBytecode::UnsignedInt)];
 
 pub fn lookup_builtin_function(name: &str) -> Option<BuiltinFunctionInfo> {
     use BuiltinFunctionBytecode as B;
@@ -457,7 +608,7 @@ pub fn lookup_builtin_function(name: &str) -> Option<BuiltinFunctionInfo> {
         "LoadApp" => BuiltinFunctionInfo { bytecode: B::LoadApplication, return_type: T::Null, is_nullable: true, params: P_PATH, return_detail: R::Plain },
         "LoadNewApicaDistribuable" => BuiltinFunctionInfo { bytecode: B::LoadNewApicaDistribuable, return_type: T::String, is_nullable: true, params: &[], return_detail: R::Plain },
         "GetInstalledApps" => BuiltinFunctionInfo { bytecode: B::GetInstalledApps, return_type: T::List, is_nullable: false, params: &[], return_detail: R::StructList(APP_INFO_STRUCT_NAME) },
-        "LoadAppIcon" => BuiltinFunctionInfo { bytecode: B::LoadAppIcon, return_type: T::UnsignedInt, is_nullable: true, params: P_APP_NAME, return_detail: R::Plain },
+        "LoadAppIcon" => BuiltinFunctionInfo { bytecode: B::LoadAppIcon, return_type: T::UnsignedInt, is_nullable: true, params: P_APP_NAME, return_detail: R::Handle(HandleType::Spritesheet) },
         "GetAppVersion" => BuiltinFunctionInfo { bytecode: B::GetAppVersion, return_type: T::String, is_nullable: true, params: P_APP_NAME, return_detail: R::Plain },
 
         "LogInfo" => BuiltinFunctionInfo { bytecode: B::LogInfo, return_type: T::Null, is_nullable: true, params: P_VAR_ANY, return_detail: R::Plain },
@@ -471,7 +622,7 @@ pub fn lookup_builtin_function(name: &str) -> Option<BuiltinFunctionInfo> {
 
         "SetWindowTitle" => BuiltinFunctionInfo { bytecode: B::SetWindowTitle, return_type: T::Null, is_nullable: true, params: P_TITLE, return_detail: R::Plain },
         "SetWindowResizable" => BuiltinFunctionInfo { bytecode: B::SetWindowResizable, return_type: T::Null, is_nullable: true, params: P_RESIZABLE, return_detail: R::Plain },
-        "SetWindowClearColor" => BuiltinFunctionInfo { bytecode: B::SetWindowClearColor, return_type: T::Null, is_nullable: true, params: P_RGB, return_detail: R::Plain },
+        "SetWindowClearColor" => BuiltinFunctionInfo { bytecode: B::SetWindowClearColor, return_type: T::Null, is_nullable: true, params: P_COLOR, return_detail: R::Plain },
         "SetWindowSize" => BuiltinFunctionInfo { bytecode: B::SetWindowSize, return_type: T::Null, is_nullable: true, params: P_SIZE, return_detail: R::Plain },
 
         "IsKeyJustReleased" => BuiltinFunctionInfo { bytecode: B::IsKeyJustReleased, return_type: T::Bool, is_nullable: false, params: P_KEY, return_detail: R::Plain },
@@ -479,7 +630,7 @@ pub fn lookup_builtin_function(name: &str) -> Option<BuiltinFunctionInfo> {
         "IsKeyJustPressed" => BuiltinFunctionInfo { bytecode: B::IsKeyJustPressed, return_type: T::Bool, is_nullable: false, params: P_KEY, return_detail: R::Plain },
         "IsKeyPressed" => BuiltinFunctionInfo { bytecode: B::IsKeyPressed, return_type: T::Bool, is_nullable: false, params: P_KEY, return_detail: R::Plain },
 
-        "LoadSpritesheet2D" => BuiltinFunctionInfo { bytecode: B::LoadSpritesheet2D, return_type: T::UnsignedInt, is_nullable: false, params: P_LOAD_SHEET, return_detail: R::Plain },
+        "LoadSpritesheet2D" => BuiltinFunctionInfo { bytecode: B::LoadSpritesheet2D, return_type: T::UnsignedInt, is_nullable: false, params: P_LOAD_SHEET, return_detail: R::Handle(HandleType::Spritesheet) },
         "UnloadSpritesheet2D" => BuiltinFunctionInfo { bytecode: B::UnloadSpritesheet2D, return_type: T::Null, is_nullable: true, params: P_SHEET, return_detail: R::Plain },
         "DrawSprite2DAt" => BuiltinFunctionInfo { bytecode: B::DrawSprite2DAt, return_type: T::Null, is_nullable: true, params: P_DRAW_SPRITE, return_detail: R::Plain },
         "DrawRectangleAt" => BuiltinFunctionInfo { bytecode: B::DrawRectangleAt, return_type: T::Null, is_nullable: true, params: P_DRAW_RECT, return_detail: R::Plain },
@@ -501,18 +652,18 @@ pub fn lookup_builtin_function(name: &str) -> Option<BuiltinFunctionInfo> {
         "SetSystemHourFormat" => BuiltinFunctionInfo { bytecode: B::SetSystemHourFormat, return_type: T::Null, is_nullable: true, params: P_HOUR_FORMAT, return_detail: R::Plain },
         "GetSystemHourFormat" => BuiltinFunctionInfo { bytecode: B::GetSystemHourFormat, return_type: T::UnsignedInt, is_nullable: false, params: &[], return_detail: R::Enumeration(crate::core::analyzer::HOUR_FORMAT_ENUM_NAME) },
         "SetSystemFavoriteColor" => BuiltinFunctionInfo { bytecode: B::SetSystemFavoriteColor, return_type: T::Null, is_nullable: true, params: P_COLOR, return_detail: R::Plain },
-        "GetSystemFavoriteColor" => BuiltinFunctionInfo { bytecode: B::GetSystemFavoriteColor, return_type: T::UnsignedInt, is_nullable: false, params: &[], return_detail: R::Plain },
+        "GetSystemFavoriteColor" => resource(B::GetSystemFavoriteColor, HandleType::Color, &[]),
 
         "GetDeltaTime" => BuiltinFunctionInfo { bytecode: B::GetDeltaTime, return_type: T::Float, is_nullable: false, params: &[], return_detail: R::Plain },
         "GetFormattedDateTime" => BuiltinFunctionInfo { bytecode: B::GetFormattedDateTime, return_type: T::String, is_nullable: false, params: P_FMT_DT, return_detail: R::Plain },
         "GetActualFormattedDateTime" => BuiltinFunctionInfo { bytecode: B::GetActualFormattedDateTime, return_type: T::String, is_nullable: false, params: P_FMT, return_detail: R::Plain },
         "GetActualMilliTimestamp" => BuiltinFunctionInfo { bytecode: B::GetActualMilliTimestamp, return_type: T::UnsignedInt, is_nullable: false, params: &[], return_detail: R::Plain },
 
-        "LoadFont" => BuiltinFunctionInfo { bytecode: B::LoadFont, return_type: T::UnsignedInt, is_nullable: false, params: P_PATH, return_detail: R::Plain },
+        "LoadFont" => BuiltinFunctionInfo { bytecode: B::LoadFont, return_type: T::UnsignedInt, is_nullable: false, params: P_PATH, return_detail: R::Handle(HandleType::Font) },
         "UnloadFont" => BuiltinFunctionInfo { bytecode: B::UnloadFont, return_type: T::Null, is_nullable: true, params: P_FONT, return_detail: R::Plain },
         "DisplayTextAt" => BuiltinFunctionInfo { bytecode: B::DisplayTextAt, return_type: T::Null, is_nullable: true, params: P_DISPLAY_TEXT, return_detail: R::Plain },
 
-        "LoadShader" => BuiltinFunctionInfo { bytecode: B::LoadShader, return_type: T::UnsignedInt, is_nullable: false, params: P_LOAD_SHADER, return_detail: R::Plain },
+        "LoadShader" => BuiltinFunctionInfo { bytecode: B::LoadShader, return_type: T::UnsignedInt, is_nullable: false, params: P_LOAD_SHADER, return_detail: R::Handle(HandleType::Shader) },
         "UnloadShader" => BuiltinFunctionInfo { bytecode: B::UnloadShader, return_type: T::Null, is_nullable: true, params: P_SHADER, return_detail: R::Plain },
         "UseShader" => BuiltinFunctionInfo { bytecode: B::UseShader, return_type: T::Null, is_nullable: true, params: P_SHADER, return_detail: R::Plain },
 
@@ -578,10 +729,10 @@ pub fn lookup_builtin_function(name: &str) -> Option<BuiltinFunctionInfo> {
         "ResetCamera" => plain(B::ResetCamera, T::Null, true, &[]),
         "GetMouseWorldX" => plain(B::GetMouseWorldX, T::Float, false, &[]),
         "GetMouseWorldY" => plain(B::GetMouseWorldY, T::Float, false, &[]),
-        "RGBColor" => plain(B::RGBColor, T::UnsignedInt, false, P_RGB_COLOR),
-        "RGBAColor" => plain(B::RGBAColor, T::UnsignedInt, false, P_RGBA),
+        "RGBColor" => resource(B::RGBColor, HandleType::Color, P_RGB_COLOR),
+        "RGBAColor" => resource(B::RGBAColor, HandleType::Color, P_RGBA),
 
-        "LoadSound" => plain(B::LoadSound, T::UnsignedInt, false, P_PATH),
+        "LoadSound" => resource(B::LoadSound, HandleType::Sound, P_PATH),
         "UnloadSound" => plain(B::UnloadSound, T::Null, true, P_SOUND),
         "PlaySound" => plain(B::PlaySound, T::Null, true, P_PLAY_SOUND),
         "PlayMusic" => plain(B::PlayMusic, T::Null, true, P_PLAY_MUSIC),
@@ -592,9 +743,10 @@ pub fn lookup_builtin_function(name: &str) -> Option<BuiltinFunctionInfo> {
         "SetMasterVolume" => plain(B::SetMasterVolume, T::Null, true, P_VOLUME),
         "GetMasterVolume" => plain(B::GetMasterVolume, T::Float, false, &[]),
 
-        "HSVColor" => plain(B::HSVColor, T::UnsignedInt, false, P_HSV),
-        "LerpColor" => plain(B::LerpColor, T::UnsignedInt, false, P_LERP_COLOR),
-        "ColorWithAlpha" => plain(B::ColorWithAlpha, T::UnsignedInt, false, P_COLOR_ALPHA),
+        "HSVColor" => resource(B::HSVColor, HandleType::Color, P_HSV),
+        "LerpColor" => resource(B::LerpColor, HandleType::Color, P_LERP_COLOR),
+        "ColorWithAlpha" => resource(B::ColorWithAlpha, HandleType::Color, P_COLOR_ALPHA),
+        "HexColor" => resource(B::HexColor, HandleType::Color, P_ARGB),
         "EaseIn" => plain(B::EaseIn, T::Float, false, P_EASE),
         "EaseOut" => plain(B::EaseOut, T::Float, false, P_EASE),
         "EaseInOut" => plain(B::EaseInOut, T::Float, false, P_EASE),
@@ -612,6 +764,71 @@ pub fn lookup_builtin_function(name: &str) -> Option<BuiltinFunctionInfo> {
         "DrawRoundedRectangleOutlineAt" => {
             plain(B::DrawRoundedRectangleOutlineAt, T::Null, true, P_DRAW_ROUNDED_OUTLINE)
         }
+
+        "OpenFile" => resource(B::OpenFile, HandleType::File, P_OPEN_FILE),
+        "CloseFile" => plain(B::CloseFile, T::Null, true, P_FILE),
+        "ReadFile" => plain(B::ReadFile, T::String, false, P_FILE),
+        "ReadLine" => plain(B::ReadLine, T::String, true, P_FILE),
+        "WriteFile" => plain(B::WriteFile, T::Null, true, P_WRITE_FILE),
+        "WriteLine" => plain(B::WriteLine, T::Null, true, P_WRITE_FILE),
+        "FileExists" => plain(B::FileExists, T::Bool, false, P_PATH),
+        "DeleteFile" => plain(B::DeleteFile, T::Null, true, P_PATH),
+        "ListFiles" => BuiltinFunctionInfo {
+            bytecode: B::ListFiles,
+            return_type: T::List,
+            is_nullable: false,
+            params: P_DIRECTORY,
+            return_detail: R::StringList,
+        },
+        "CreateDirectory" => plain(B::CreateDirectory, T::Null, true, P_PATH),
+
+        "GetCharPressed" => plain(B::GetCharPressed, T::Char, true, &[]),
+        "IsGamepadConnected" => plain(B::IsGamepadConnected, T::Bool, false, P_GAMEPAD),
+        "IsGamepadButtonPressed" => plain(B::IsGamepadButtonPressed, T::Bool, false, P_GAMEPAD_BUTTON),
+        "IsGamepadButtonJustPressed" => plain(B::IsGamepadButtonJustPressed, T::Bool, false, P_GAMEPAD_BUTTON),
+        "IsGamepadButtonJustReleased" => plain(B::IsGamepadButtonJustReleased, T::Bool, false, P_GAMEPAD_BUTTON),
+        "IsGamepadButtonReleased" => plain(B::IsGamepadButtonReleased, T::Bool, false, P_GAMEPAD_BUTTON),
+        "GetGamepadAxis" => plain(B::GetGamepadAxis, T::Float, false, P_GAMEPAD_AXIS),
+        "SetFullscreen" => plain(B::SetFullscreen, T::Null, true, P_FULLSCREEN),
+        "IsFullscreen" => plain(B::IsFullscreen, T::Bool, false, &[]),
+        "SetCursorVisible" => plain(B::SetCursorVisible, T::Null, true, P_VISIBLE),
+        "GetClipboardText" => plain(B::GetClipboardText, T::String, true, &[]),
+        "SetClipboardText" => plain(B::SetClipboardText, T::Null, true, P_TEXT),
+
+        "StopSound" => plain(B::StopSound, T::Null, true, P_SOUND),
+        "SetSoundPitch" => plain(B::SetSoundPitch, T::Null, true, P_SOUND_PITCH),
+        "IsSoundPlaying" => plain(B::IsSoundPlaying, T::Bool, false, P_SOUND),
+        "IsMusicPlaying" => plain(B::IsMusicPlaying, T::Bool, false, &[]),
+        "GetMusicPosition" => plain(B::GetMusicPosition, T::Float, false, &[]),
+        "SeekMusic" => plain(B::SeekMusic, T::Null, true, P_SECONDS),
+
+        "GetColorRed" => plain(B::GetColorRed, T::UnsignedInt, false, P_COLOR),
+        "GetColorGreen" => plain(B::GetColorGreen, T::UnsignedInt, false, P_COLOR),
+        "GetColorBlue" => plain(B::GetColorBlue, T::UnsignedInt, false, P_COLOR),
+        "GetColorAlpha" => plain(B::GetColorAlpha, T::UnsignedInt, false, P_COLOR),
+        "LightenColor" => resource(B::LightenColor, HandleType::Color, P_COLOR_AMOUNT),
+        "DarkenColor" => resource(B::DarkenColor, HandleType::Color, P_COLOR_AMOUNT),
+        "InvertColor" => resource(B::InvertColor, HandleType::Color, P_COLOR),
+
+        "DrawPixelAt" => plain(B::DrawPixelAt, T::Null, true, P_DRAW_PIXEL),
+        "DrawPolygonAt" => plain(B::DrawPolygonAt, T::Null, true, P_DRAW_POLYGON),
+        "DrawPolygonOutlineAt" => plain(B::DrawPolygonOutlineAt, T::Null, true, P_DRAW_POLYGON_OUTLINE),
+        "DrawArcAt" => plain(B::DrawArcAt, T::Null, true, P_DRAW_ARC),
+        "DrawSectorAt" => plain(B::DrawSectorAt, T::Null, true, P_DRAW_SECTOR),
+        "CreateCanvas" => resource(B::CreateCanvas, HandleType::Canvas, P_SIZE),
+        "UnloadCanvas" => plain(B::UnloadCanvas, T::Null, true, P_CANVAS),
+        "BeginCanvas" => plain(B::BeginCanvas, T::Null, true, P_CANVAS),
+        "EndCanvas" => plain(B::EndCanvas, T::Null, true, &[]),
+        "ClearCanvas" => plain(B::ClearCanvas, T::Null, true, P_CLEAR_CANVAS),
+        "DrawCanvasAt" => plain(B::DrawCanvasAt, T::Null, true, P_DRAW_CANVAS),
+        "DrawCanvasExAt" => plain(B::DrawCanvasExAt, T::Null, true, P_DRAW_CANVAS_EX),
+
+        "SmoothStep" => plain(B::SmoothStep, T::Float, false, P_SMOOTH_STEP),
+        "Fract" => plain(B::Fract, T::Float, false, P_FLOAT),
+        "Hypot" => plain(B::Hypot, T::Float, false, P_HYPOT),
+        "Remap" => plain(B::Remap, T::Float, false, P_REMAP),
+        "FormatFloat" => plain(B::FormatFloat, T::String, false, P_FORMAT_FLOAT),
+        "GetActualTimestamp" => plain(B::GetActualTimestamp, T::UnsignedInt, false, &[]),
         _ => return None,
     };
     Some(info)
@@ -626,6 +843,21 @@ const fn plain(
     BuiltinFunctionInfo { bytecode, return_type, is_nullable, params, return_detail: ReturnDetail::Plain }
 }
 
+/// A function giving a non-null value of the builtin type `handle`.
+const fn resource(
+    bytecode: BuiltinFunctionBytecode,
+    handle: HandleType,
+    params: &'static [BuiltinParamInfo],
+) -> BuiltinFunctionInfo {
+    BuiltinFunctionInfo {
+        bytecode,
+        return_type: TypeBytecode::UnsignedInt,
+        is_nullable: false,
+        params,
+        return_detail: ReturnDetail::Handle(handle),
+    }
+}
+
 const fn numeric(bytecode: BuiltinFunctionBytecode, params: &'static [BuiltinParamInfo]) -> BuiltinFunctionInfo {
     BuiltinFunctionInfo {
         bytecode,
@@ -636,13 +868,66 @@ const fn numeric(bytecode: BuiltinFunctionBytecode, params: &'static [BuiltinPar
     }
 }
 
+/// Value of a builtin constant.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BuiltinConstant {
+    Float(f64),
+    /// A resource given by the system (`APICA::DEFAULT_FONT`).
+    Handle(HandleType, u64),
+}
+
+impl BuiltinConstant {
+    pub fn value(self) -> apica_common::values::Value {
+        use apica_common::values::Value;
+        match self {
+            Self::Float(f) => Value::Float(Some(f)),
+            Self::Handle(_, id) => Value::UnsignedInteger(Some(id)),
+        }
+    }
+
+    pub fn type_value(self) -> TypeValue {
+        match self {
+            Self::Float(_) => TypeValue::new(TypeBytecode::Float, false),
+            Self::Handle(handle, _) => TypeValue::handle(handle, false),
+        }
+    }
+
+    /// The value as written in source code.
+    pub fn repr(self) -> String {
+        match self {
+            Self::Float(f) => f.to_string(),
+            Self::Handle(HandleType::Color, argb) => format!("0x{argb:08X}"),
+            Self::Handle(_, id) => id.to_string(),
+        }
+    }
+}
+
 /// Builtin constants, `APICA::PI`: replaced by their value at compile time.
-pub const BUILTIN_CONSTANTS: &[(&str, f64)] = &[
-    ("PI", std::f64::consts::PI),
-    ("TAU", std::f64::consts::TAU),
+pub const BUILTIN_CONSTANTS: &[(&str, BuiltinConstant)] = &[
+    ("PI", BuiltinConstant::Float(std::f64::consts::PI)),
+    ("TAU", BuiltinConstant::Float(std::f64::consts::TAU)),
+    // The built-in 8×8 font: the renderer draws any unknown font with it.
+    ("DEFAULT_FONT", BuiltinConstant::Handle(HandleType::Font, 0)),
+    // Colours, `0xAARRGGBB`.
+    ("WHITE", BuiltinConstant::Handle(HandleType::Color, 0xFFFF_FFFF)),
+    ("BLACK", BuiltinConstant::Handle(HandleType::Color, 0xFF00_0000)),
+    ("TRANSPARENT", BuiltinConstant::Handle(HandleType::Color, 0x0000_0000)),
+    ("GRAY", BuiltinConstant::Handle(HandleType::Color, 0xFF80_8080)),
+    ("LIGHT_GRAY", BuiltinConstant::Handle(HandleType::Color, 0xFFC0_C0C0)),
+    ("DARK_GRAY", BuiltinConstant::Handle(HandleType::Color, 0xFF40_4040)),
+    ("RED", BuiltinConstant::Handle(HandleType::Color, 0xFFFF_0000)),
+    ("GREEN", BuiltinConstant::Handle(HandleType::Color, 0xFF00_FF00)),
+    ("BLUE", BuiltinConstant::Handle(HandleType::Color, 0xFF00_00FF)),
+    ("YELLOW", BuiltinConstant::Handle(HandleType::Color, 0xFFFF_FF00)),
+    ("CYAN", BuiltinConstant::Handle(HandleType::Color, 0xFF00_FFFF)),
+    ("MAGENTA", BuiltinConstant::Handle(HandleType::Color, 0xFFFF_00FF)),
+    ("ORANGE", BuiltinConstant::Handle(HandleType::Color, 0xFFFF_A500)),
+    ("PURPLE", BuiltinConstant::Handle(HandleType::Color, 0xFF80_0080)),
+    ("PINK", BuiltinConstant::Handle(HandleType::Color, 0xFFFF_C0CB)),
+    ("BROWN", BuiltinConstant::Handle(HandleType::Color, 0xFF8B_4513)),
 ];
 
-pub fn lookup_builtin_constant(name: &str) -> Option<f64> {
+pub fn lookup_builtin_constant(name: &str) -> Option<BuiltinConstant> {
     BUILTIN_CONSTANTS.iter().find(|(n, _)| *n == name).map(|&(_, v)| v)
 }
 
@@ -786,6 +1071,60 @@ pub const ALL_BUILTIN_NAMES: &[&str] = &[
     "DisplayTextColoredAt",
     "DrawRoundedRectangleAt",
     "DrawRoundedRectangleOutlineAt",
+    "OpenFile",
+    "CloseFile",
+    "ReadFile",
+    "ReadLine",
+    "WriteFile",
+    "WriteLine",
+    "FileExists",
+    "DeleteFile",
+    "ListFiles",
+    "CreateDirectory",
+    "HexColor",
+    "GetCharPressed",
+    "IsGamepadConnected",
+    "IsGamepadButtonPressed",
+    "IsGamepadButtonJustPressed",
+    "IsGamepadButtonJustReleased",
+    "IsGamepadButtonReleased",
+    "GetGamepadAxis",
+    "SetFullscreen",
+    "IsFullscreen",
+    "SetCursorVisible",
+    "GetClipboardText",
+    "SetClipboardText",
+    "StopSound",
+    "SetSoundPitch",
+    "IsSoundPlaying",
+    "IsMusicPlaying",
+    "GetMusicPosition",
+    "SeekMusic",
+    "GetColorRed",
+    "GetColorGreen",
+    "GetColorBlue",
+    "GetColorAlpha",
+    "LightenColor",
+    "DarkenColor",
+    "InvertColor",
+    "DrawPixelAt",
+    "DrawPolygonAt",
+    "DrawPolygonOutlineAt",
+    "DrawArcAt",
+    "DrawSectorAt",
+    "CreateCanvas",
+    "UnloadCanvas",
+    "BeginCanvas",
+    "EndCanvas",
+    "ClearCanvas",
+    "DrawCanvasAt",
+    "DrawCanvasExAt",
+    "SmoothStep",
+    "Fract",
+    "Hypot",
+    "Remap",
+    "FormatFloat",
+    "GetActualTimestamp",
 ];
 
 /// Name of the builtin error constructor: `error(name: string!, details: string = null): error!`.

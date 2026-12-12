@@ -51,8 +51,21 @@ pub const KEY_ENUM_NAME: &str = "APICA::Key";
 pub const HOUR_FORMAT_ENUM_NAME: &str = "APICA::HourFormat";
 /// Name of the builtin enumeration of mouse buttons, `enum<APICA::MouseButton>`.
 pub const MOUSE_BUTTON_ENUM_NAME: &str = "APICA::MouseButton";
+/// Name of the builtin enumeration of file modes, `enum<APICA::FileMode>`.
+pub const FILE_MODE_ENUM_NAME: &str = "APICA::FileMode";
+/// Name of the builtin enumeration of gamepad buttons, `enum<APICA::GamepadButton>`.
+pub const GAMEPAD_BUTTON_ENUM_NAME: &str = "APICA::GamepadButton";
+/// Name of the builtin enumeration of gamepad axes, `enum<APICA::GamepadAxis>`.
+pub const GAMEPAD_AXIS_ENUM_NAME: &str = "APICA::GamepadAxis";
 /// Every builtin enumeration.
-pub const BUILTIN_ENUM_NAMES: &[&str] = &[KEY_ENUM_NAME, HOUR_FORMAT_ENUM_NAME, MOUSE_BUTTON_ENUM_NAME];
+pub const BUILTIN_ENUM_NAMES: &[&str] = &[
+    KEY_ENUM_NAME,
+    HOUR_FORMAT_ENUM_NAME,
+    MOUSE_BUTTON_ENUM_NAME,
+    FILE_MODE_ENUM_NAME,
+    GAMEPAD_BUTTON_ENUM_NAME,
+    GAMEPAD_AXIS_ENUM_NAME,
+];
 
 #[derive(Debug, Clone)]
 pub struct EnumMemberSymbol {
@@ -128,9 +141,58 @@ impl EnumSymbol {
         }
     }
 
+    /// `APICA::FileMode`: `Read`, `Overwrite`, `Append`, `CreateNew` and `ReadWrite`.
+    pub fn builtin_file_modes() -> Self {
+        Self {
+            name: FILE_MODE_ENUM_NAME.to_string(),
+            position: None,
+            members: apica_common::constants::file_mode::ALL_FILE_MODES
+                .iter()
+                .map(|&mode| EnumMemberSymbol {
+                    name: format!("{mode:?}"),
+                    value: mode as u64,
+                    position: None,
+                })
+                .collect(),
+        }
+    }
+
+    /// `APICA::GamepadButton`: `South`, `East`, `West`, `North`, the bumpers, triggers,
+    /// sticks and the directional pad.
+    pub fn builtin_gamepad_buttons() -> Self {
+        Self {
+            name: GAMEPAD_BUTTON_ENUM_NAME.to_string(),
+            position: None,
+            members: apica_common::constants::gamepad::ALL_GAMEPAD_BUTTONS
+                .iter()
+                .map(|&button| EnumMemberSymbol { name: format!("{button:?}"), value: button as u64, position: None })
+                .collect(),
+        }
+    }
+
+    /// `APICA::GamepadAxis`: `LeftX`, `LeftY`, `RightX`, `RightY`, `LeftTrigger` and
+    /// `RightTrigger`.
+    pub fn builtin_gamepad_axes() -> Self {
+        Self {
+            name: GAMEPAD_AXIS_ENUM_NAME.to_string(),
+            position: None,
+            members: apica_common::constants::gamepad::ALL_GAMEPAD_AXES
+                .iter()
+                .map(|&axis| EnumMemberSymbol { name: format!("{axis:?}"), value: axis as u64, position: None })
+                .collect(),
+        }
+    }
+
     /// Every builtin enumeration, by name.
     pub fn builtins() -> HashMap<String, Self> {
-        [Self::builtin_keys(), Self::builtin_hour_formats(), Self::builtin_mouse_buttons()]
+        [
+            Self::builtin_keys(),
+            Self::builtin_hour_formats(),
+            Self::builtin_mouse_buttons(),
+            Self::builtin_file_modes(),
+            Self::builtin_gamepad_buttons(),
+            Self::builtin_gamepad_axes(),
+        ]
             .into_iter()
             .map(|e| (e.name.clone(), e))
             .collect()
@@ -777,9 +839,7 @@ impl<'a> Analyzer<'a> {
         pos: Position,
         decl: &mut NodeEnumDeclaration,
     ) -> Result<(), InternalError> {
-        if TypeBytecode::from_name(&decl.name).is_some()
-            || decl.name == crate::utils::type_spec::ENUM_TYPE_NAME
-        {
+        if crate::utils::type_spec::is_builtin_type_name(&decl.name) {
             self.report_error(
                 pos,
                 format!("`{}` is a builtin type name and cannot be used as an enumeration name", decl.name),
@@ -899,7 +959,7 @@ impl<'a> Analyzer<'a> {
         pos: Position,
         decl: &mut NodeFunctionDeclaration,
     ) -> Result<bool, InternalError> {
-        if TypeBytecode::from_name(&decl.name).is_some() {
+        if crate::utils::type_spec::is_builtin_type_name(&decl.name) {
             self.report_error(
                 pos,
                 format!("`{}` is a builtin type name and cannot be used as a function name", decl.name),
@@ -1411,8 +1471,9 @@ impl<'a> Analyzer<'a> {
         if target.can_collect(source) {
             return true;
         }
-        // Only a value of the same enumeration (or `as enum<…>`) fits an enumeration.
-        if !target.is_nullable && source.is_nullable || target.enum_name.is_some() {
+        // Only a value of the same enumeration (or `as enum<…>`) fits an enumeration,
+        // and only a handle of the same kind (or `as font`…) fits a handle.
+        if !target.is_nullable && source.is_nullable || target.enum_name.is_some() || target.handle.is_some() {
             return false;
         }
         match target.kind {
@@ -1463,11 +1524,10 @@ impl<'a> Analyzer<'a> {
         )
     }
 
-    /// Type of `left op right`. Arithmetic on enumeration values gives plain numbers.
+    /// Type of `left op right`. Arithmetic on enumeration values or handles gives plain
+    /// numbers.
     pub fn infer_binary_type(op: TokenKind, left: TypeValue, right: TypeValue) -> TypeValue {
-        let mut result = Self::infer_binary_kind(op, left, right);
-        result.enum_name = None;
-        result
+        Self::infer_binary_kind(op, left, right).without_nominal()
     }
 
     fn infer_binary_kind(op: TokenKind, left: TypeValue, right: TypeValue) -> TypeValue {

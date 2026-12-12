@@ -182,10 +182,8 @@ impl NodeUnaryOperation {
                 }
             }
             TokenKind::Minus | TokenKind::Tilde => {
-                // Arithmetic on an enumeration value gives a plain number.
-                let mut result = eff_op.info.associated_type;
-                result.enum_name = None;
-                result
+                // Arithmetic on an enumeration value or a handle gives a plain number.
+                eff_op.info.associated_type.without_nominal()
             }
             _ => eff_op.info.associated_type,
         };

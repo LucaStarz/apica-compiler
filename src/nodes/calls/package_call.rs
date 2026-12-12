@@ -220,15 +220,15 @@ impl NodePackageCall {
             }
 
             if let NodeContent::VarConstCall(vc) = &self.next.content {
-                if let Some(value) = lookup_builtin_constant(&vc.name) {
-                    let float_type = Analyzer::make_simple_type(TypeBytecode::Float, false);
+                if let Some(constant) = lookup_builtin_constant(&vc.name) {
+                    let constant_type = constant.type_value();
                     let mut lit_node = Node::create(
-                        NodeContent::Literal(NodeLiteral { value: Value::Float(Some(value)) }),
+                        NodeContent::Literal(NodeLiteral { value: constant.value() }),
                         next_pos,
                     );
-                    lit_node.info.associated_type = float_type.clone();
+                    lit_node.info.associated_type = constant_type.clone();
                     lit_node.info.optimized_modifier = OptimizedResultModifier::LITERAL;
-                    info.associated_type = float_type;
+                    info.associated_type = constant_type;
                     info.optimized_result = Some(Box::new(lit_node));
                     return Ok(());
                 }
@@ -265,11 +265,12 @@ impl NodePackageCall {
     }
 }
 
-/// A non-null `int`, `uint` or `float` (not an enumeration), what the numeric
+/// A non-null `int`, `uint` or `float` (not an enumeration nor a handle), what the numeric
 /// builtins take.
 fn is_number(t: &TypeValue) -> bool {
     !t.is_nullable
         && t.enum_name.is_none()
+        && t.handle.is_none()
         && matches!(t.kind, TypeBytecode::Int | TypeBytecode::UnsignedInt | TypeBytecode::Float)
 }
 
@@ -295,9 +296,9 @@ fn numeric_result_type(parameters: &[Node]) -> TypeValue {
     Analyzer::make_simple_type(kind, false)
 }
 
-/// `APICA::RGBColor`, `APICA::RGBAColor` and `APICA::ColorWithAlpha` with literal
-/// arguments: each channel is checked to be at most 255, and the colour is computed now
-/// when all the arguments are known.
+/// `APICA::RGBColor`, `APICA::RGBAColor`, `APICA::ColorWithAlpha` and `APICA::HexColor`
+/// with literal arguments: each channel is checked to be at most 255 (a colour at most
+/// `0xFFFFFFFF`), and the colour is computed now when all the arguments are known.
 fn fold_color(
     bytecode: BuiltinFunctionBytecode,
     parameters: &[Node],
@@ -308,7 +309,7 @@ fn fold_color(
     // Index of the first channel argument (`ColorWithAlpha` starts with a colour).
     let first_channel = match bytecode {
         B::RGBColor | B::RGBAColor => 0,
-        B::ColorWithAlpha => 1,
+        B::ColorWithAlpha | B::HexColor => 1,
         _ => return None,
     };
     let mut values = Vec::with_capacity(parameters.len());
@@ -343,6 +344,7 @@ fn fold_color(
         (B::RGBColor, &[r, g, b]) => (r, g, b, 0xFF),
         (B::RGBAColor, &[r, g, b, a]) => (r, g, b, a),
         (B::ColorWithAlpha, &[color, a]) => (color >> 16 & 0xFF, color >> 8 & 0xFF, color & 0xFF, a),
+        (B::HexColor, &[color]) => return Some(color),
         _ => return None,
     };
     Some(a << 24 | r << 16 | g << 8 | b)

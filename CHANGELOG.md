@@ -7,6 +7,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0]
+
+Requires `apica-common` 0.10.0 (bytecode version 4).
+
+### Added
+
+- Resource types `builtin<spritesheet>`, `builtin<font>`, `builtin<shader>`,
+  `builtin<sound>` and `builtin<file>`: what `LoadSpritesheet2D`, `LoadAppIcon`,
+  `LoadFont`, `LoadShader`, `LoadSound` and `OpenFile` return, and what the builtins
+  using them expect. They compile to `uint!` but only accept their own kind; a resource
+  fits a `uint`, and `x as builtin<font>` turns a number into one.
+- Builtin constant `APICA::DEFAULT_FONT`, the built-in font (`builtin<font>!`).
+- Colour type `builtin<color>`: what `RGBColor`, `RGBAColor`, `HSVColor`, `LerpColor`,
+  `ColorWithAlpha`, `GetSystemFavoriteColor` and the new `HexColor(argb)` return, and
+  what every builtin taking a colour expects. `HexColor` with a literal is computed at
+  compile time, and a value above `0xFFFFFFFF` is then an error.
+- File builtins: `OpenFile(path, mode)` with the builtin enumeration `APICA::FileMode`,
+  `CloseFile`, `ReadFile`, `ReadLine`, `WriteFile`, `WriteLine`, `FileExists`,
+  `DeleteFile`, `ListFiles` and `CreateDirectory`.
+- Methods `value.serialize()` (any value but a function, a reference, a type or an
+  error, structure instances included) and `text.deserialize()` (gives `any`).
+- String methods `repeat`, `pad_left`, `pad_right`, `char_at`, `chars`, `count`,
+  `last_index_of`, `trim_start`, `trim_end`, and `is_digit`, `is_alpha`,
+  `is_whitespace` (also on a `char`).
+- List methods `join`, `slice`, `first`, `last`, `min`, `max`, `sum` (lists of
+  numbers), `count`, `last_index_of`, and `extend`, `fill` (modifying the list);
+  dictionary methods `get(key, default)` and `merge` (modifying the dictionary). They
+  are typed after their receiver.
+- Colour constants `APICA::WHITE`, `BLACK`, `TRANSPARENT`, `GRAY`, `LIGHT_GRAY`,
+  `DARK_GRAY`, `RED`, `GREEN`, `BLUE`, `YELLOW`, `CYAN`, `MAGENTA`, `ORANGE`, `PURPLE`,
+  `PINK` and `BROWN` (`builtin<color>!`).
+- Input and window builtins: `GetCharPressed()` (the next character typed, `char`,
+  null when none), gamepads `IsGamepadConnected`, `IsGamepadButtonPressed`,
+  `IsGamepadButtonJustPressed`, `IsGamepadButtonJustReleased`, `IsGamepadButtonReleased`
+  and `GetGamepadAxis` with the builtin enumerations `APICA::GamepadButton` and
+  `APICA::GamepadAxis`, `SetFullscreen`, `IsFullscreen`, `SetCursorVisible`,
+  `GetClipboardText` and `SetClipboardText`.
+- Audio builtins `StopSound`, `SetSoundPitch`, `IsSoundPlaying`, `IsMusicPlaying`,
+  `GetMusicPosition` and `SeekMusic`; colour builtins `GetColorRed`, `GetColorGreen`,
+  `GetColorBlue`, `GetColorAlpha`, `LightenColor`, `DarkenColor` and `InvertColor`.
+- Drawing builtins `DrawPixelAt`, `DrawPolygonAt(points, color)` and
+  `DrawPolygonOutlineAt` (`points` is a `list<float!>` of x, y pairs), `DrawArcAt`
+  and `DrawSectorAt`; canvases, of the new type `builtin<canvas>`: `CreateCanvas`,
+  `UnloadCanvas`, `BeginCanvas`, `EndCanvas`, `ClearCanvas`, `DrawCanvasAt` and
+  `DrawCanvasExAt`.
+- Utility builtins `SmoothStep`, `Fract`, `Hypot`, `Remap`, `FormatFloat(x, decimals)`
+  and `GetActualTimestamp()` (seconds); string methods `to_int`, `to_uint` and
+  `to_float` (null when the text is not a number).
+- `x as struct<Name>` casts directly, like `as enum<…>`.
+- Language server: the resource types (completion, hover, highlighting), the file
+  builtins, `FileMode`, `GamepadButton`, `GamepadAxis`, `DEFAULT_FONT`, the new
+  builtins and methods, the element type of list parameters (`list<float!>`), and `FileError`,
+  `SerializationError` and `DistribuableInstallError` among the error names.
+
+### Changed
+
+- `SetWindowClearColor(color)` takes a `builtin<color>` instead of three channels.
+- Passing a plain number where a resource or a colour is expected is now an error: write
+  `APICA::DEFAULT_FONT` instead of `0` for the built-in font. `builtin` can no longer
+  name a function, a structure or an enumeration.
+
 ## [0.9.0]
 
 Requires `apica-common` 0.9.0 (bytecode version 3).

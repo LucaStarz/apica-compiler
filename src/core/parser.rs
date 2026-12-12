@@ -1956,16 +1956,18 @@ impl<'a> Parser<'a> {
         self.tokens[(self.index - 1).min(self.tokens.len() - 1)].position.end
     }
 
-    /// Whether `token` names a builtin type (`int`, `list`, `enum`…), so it can follow
-    /// `as` directly.
+    /// Whether `token` names a builtin type (`int`, `list`, `enum`, `struct`, `builtin`…),
+    /// so it can follow `as` directly.
     fn is_builtin_type_name(&self, token: Token) -> bool {
-        token.kind == TokenKind::Enum
+        matches!(token.kind, TokenKind::Enum | TokenKind::Struct)
             || token.kind == TokenKind::Identifier
             && self
                 .context
                 .source
                 .text_from(token.position)
-                .is_some_and(|name| TypeBytecode::from_name(name).is_some())
+                .is_some_and(|name| {
+                    TypeBytecode::from_name(name).is_some() || name == apica_common::values::BUILTIN_TYPE_NAME
+                })
     }
 
     /// Parses `$"text {expr} text"` into a chain of string concatenations.

@@ -80,6 +80,14 @@ impl NodeBinaryOperation {
             (TypeBytecode::List, M::RemoveAt) => Some((vec![Expected::Index], element(0))),
             (TypeBytecode::List | TypeBytecode::String | TypeBytecode::Dict, M::Clear) => Some((vec![], nothing)),
             (TypeBytecode::List, M::Reverse | M::Shuffle) => Some((vec![], nothing)),
+            (TypeBytecode::List | TypeBytecode::Dict, M::Extend | M::Merge)
+                if (receiver.kind == TypeBytecode::List) == (method == M::Extend) =>
+            {
+                let mut other = receiver.clone();
+                other.is_nullable = false;
+                Some((vec![Expected::Type(other)], nothing))
+            }
+            (TypeBytecode::List, M::Fill) => Some((vec![Expected::Type(element(0))], nothing)),
             (TypeBytecode::List, M::Sort) => {
                 let element = element(0);
                 if !is_sortable(&element) {
@@ -174,7 +182,7 @@ impl NodeBinaryOperation {
 }
 
 /// Whether `sort` orders a list of `element`: numbers, strings, characters, booleans.
-fn is_sortable(element: &TypeValue) -> bool {
+pub(crate) fn is_sortable(element: &TypeValue) -> bool {
     matches!(
         element.kind,
         TypeBytecode::Int

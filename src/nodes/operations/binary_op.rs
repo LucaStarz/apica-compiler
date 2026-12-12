@@ -21,6 +21,18 @@ pub struct NodeBinaryOperation {
 }
 
 impl NodeBinaryOperation {
+    /// Whether `right` calls a builtin method that every value has (`serialize`) on an
+    /// instance of `struct_key` that declares no method of that name.
+    fn is_builtin_struct_method(struct_key: &str, right: &Node, analyzer: &Analyzer) -> bool {
+        let NodeContent::FunctionCall(call) = &right.content else {
+            return false;
+        };
+        call.callee.is_none()
+            && crate::utils::constants::lookup_builtin_method(&call.name)
+                .is_some_and(|m| m.bytecode == apica_common::bytecodes::BuiltinMethodBytecode::Serialize)
+            && analyzer.structs.get(struct_key).is_some_and(|s| s.method(&call.name).is_none())
+    }
+
     pub(crate) fn extract_root_var_name(node: &Node) -> Option<&str> {
         let mut curr = node.effective();
         while let NodeContent::BinaryOp(op) = &curr.content {
@@ -617,6 +629,7 @@ impl NodeBinaryOperation {
 
         if matches!(self.operator, TokenKind::Dot | TokenKind::QuestionDot)
             && let Some(struct_key) = Analyzer::struct_of_type(&eff_left.info.associated_type)
+            && !Self::is_builtin_struct_method(struct_key, right_node, analyzer)
         {
             let struct_key = struct_key.to_string();
             return self.analyze_struct_member(&struct_key, pos, info, analyzer);

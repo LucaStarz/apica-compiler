@@ -1,6 +1,6 @@
 use apica_common::bytecodes::TypeBytecode;
 use apica_common::utils::InternalError;
-use apica_common::values::TypeValue;
+use apica_common::values::{BUILTIN_TYPE_NAME, HandleType, TypeValue};
 use std::io::Write;
 
 /// Written as the return type of `function<…>` for a function that returns nothing.
@@ -9,6 +9,15 @@ pub const NULL_TYPE_NAME: &str = "null";
 pub const ENUM_TYPE_NAME: &str = "enum";
 /// `struct<Name>`: an instance of the structure `Name`.
 pub const STRUCT_TYPE_NAME: &str = "struct";
+
+/// Whether `name` is the name of a builtin type (`int`, `enum`, `builtin`…): no
+/// enumeration, structure or function can take it.
+pub fn is_builtin_type_name(name: &str) -> bool {
+    TypeBytecode::from_name(name).is_some()
+        || name == ENUM_TYPE_NAME
+        || name == STRUCT_TYPE_NAME
+        || name == BUILTIN_TYPE_NAME
+}
 
 /// Give the internal names of enumerations and structures.
 struct Resolvers<'r> {
@@ -60,6 +69,17 @@ impl TypeSpec {
                 return None;
             }
             return Some(TypeValue::structure((names.struct_key)(&inner.name)?, self.is_nullable));
+        }
+
+        if self.name == BUILTIN_TYPE_NAME {
+            // `builtin<font>`: a resource of the system.
+            let [inner] = self.contained.as_slice() else {
+                return None;
+            };
+            if !inner.contained.is_empty() || !inner.is_nullable {
+                return None;
+            }
+            return Some(TypeValue::handle(HandleType::from_name(&inner.name)?, self.is_nullable));
         }
 
         let kind = TypeBytecode::from_name(&self.name)?;
