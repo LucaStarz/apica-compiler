@@ -4,8 +4,10 @@ use apica_common::operations::repr_type;
 use apica_common::utils::InternalError;
 use apica_common::values::{TypeValue, Value};
 use crate::core::analyzer::{Analyzer, Symbol};
+use crate::core::fused::InlineOperand;
 use crate::core::emitter::{Emitter, VariableEntry};
 use crate::core::structures::PlaceRoot;
+use crate::core::walk::span;
 use crate::nodes::node::{Node, NodeContent, NodeInfo};
 use crate::utils::indent::calculate_indent;
 use crate::utils::position::Position;
@@ -51,6 +53,10 @@ impl NodeForeach {
     }
 
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
+        if self.is_known_empty() {
+            emitter.skip_dead_code(&self.body);
+            return Ok(());
+        }
         if let Some(end) = &self.range_end {
             return self.emit_range(end, emitter);
         }
@@ -61,6 +67,7 @@ impl NodeForeach {
         emitter.write_enter_scope()?;
         let iterator = emitter.store_temporary()?;
 
+        let hoisted = emitter.hoist_constants(&[&self.body])?;
         let loop_start = emitter.current_offset();
         emitter.push_loop(loop_start);
         emitter.write_op(ApicaBytecode::NextElement)?;
@@ -79,6 +86,7 @@ impl NodeForeach {
 
         emitter.emit_loop_back(loop_start)?;
         emitter.patch_jump(exit_patch)?;
+        emitter.end_hoisting(hoisted);
         emitter.pop_loop()?;
         emitter.write_exit_scope()
     }
@@ -95,13 +103,11 @@ impl NodeForeach {
         let last = emitter.store_temporary()?;
         let counter = emitter.store_temporary()?;
 
+        let hoisted = emitter.hoist_constants(&[&self.body])?;
         let loop_start = emitter.current_offset();
         emitter.push_loop_with_deferred_continue();
-        load(counter, emitter)?;
-        load(last, emitter)?;
-        emitter.write_op(ApicaBytecode::LessThan)?;
-        emitter.write_op(ApicaBytecode::JumpIfFalse)?;
-        let exit_patch = emitter.emit_jump_placeholder()?;
+        let operands = (InlineOperand::variable(counter), InlineOperand::variable(last));
+        let exit_patch = emitter.write_jump_on_operation(ApicaBytecode::LessThan, operands.0, operands.1, false)?;
 
         for variable in &self.variables {
             load(counter, emitter)?;
@@ -113,20 +119,44 @@ impl NodeForeach {
         emitter.emit_statement(&self.body)?;
 
         emitter.set_loop_continue_target()?;
-        load(counter, emitter)?;
-        emitter.write_value(&if Self::is_signed_range(&self.collection, end) {
+        let one = emitter.inline_constant(&if Self::is_signed_range(&self.collection, end) {
             Value::Integer(Some(1))
         } else {
             Value::UnsignedInteger(Some(1))
-        })?;
-        emitter.write_op(ApicaBytecode::Add)?;
-        emitter.write_op(if counter.is_global { ApicaBytecode::StoreGlobal } else { ApicaBytecode::StoreVar })?;
-        emitter.write_u16(counter.slot)?;
+        });
+        if let Some(one) = one {
+            emitter.write_update(ApicaBytecode::Add, counter, one)?;
+        }
 
         emitter.emit_loop_back(loop_start)?;
         emitter.patch_jump(exit_patch)?;
+        emitter.end_hoisting(hoisted);
         emitter.pop_loop()?;
         emitter.write_exit_scope()
+    }
+
+    /// Whether the range or the collection is known at compile time to hold nothing.
+    pub fn is_known_empty(&self) -> bool {
+        let collection = &self.collection.effective().content;
+        let Some(end) = &self.range_end else {
+            return match collection {
+                NodeContent::ListLiteral(list) => list.items.is_empty(),
+                NodeContent::DictLiteral(dict) => dict.entries.is_empty(),
+                NodeContent::Literal(literal) => {
+                    matches!(&literal.value, Value::String(Some(text)) if text.is_empty())
+                }
+                _ => false,
+            };
+        };
+        let bound = |content: &NodeContent| match content {
+            NodeContent::Literal(literal) => match literal.value {
+                Value::Integer(Some(value)) => Some(value),
+                Value::UnsignedInteger(Some(value)) => i64::try_from(value).ok(),
+                _ => None,
+            },
+            _ => None,
+        };
+        matches!((bound(collection), bound(&end.effective().content)), (Some(start), Some(end)) if start >= end)
     }
 
     /// Whether a range goes through `int` values: one of its bounds is an `int`.
@@ -263,6 +293,7 @@ impl NodeForeach {
                     is_parameter: false,
                     var_type,
                     const_value: None,
+                    known_content: None,
                     position: variable.position,
                     // The syntax imposes the variables: an unused one is not a mistake.
                     used: true,
@@ -270,8 +301,17 @@ impl NodeForeach {
                 },
             );
         }
-        self.body.analyze(analyzer)?;
+        analyzer.analyze_statement(&mut self.body)?;
         analyzer.pop_scope();
+
+        if self.is_known_empty() {
+            analyzer.mark_unused_code(span(&self.body));
+            let what = if self.range_end.is_some() { "range" } else { "collection" };
+            analyzer.report_warning(
+                self.collection.position,
+                format!("This {what} is always empty: the loop never runs and is not compiled"),
+            );
+        }
 
         info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
         Ok(())

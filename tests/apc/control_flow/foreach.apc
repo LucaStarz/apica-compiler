@@ -51,6 +51,8 @@ func next_list(): list<int!>! {
     return [1, 2, 3]
 }
 
+func trace_of(text: string!): string! { return text }
+
 func first_above(values: list<int!>!, limit: int!): int {
     foreach (const value in values) {
         if (value > limit) return value
@@ -131,17 +133,15 @@ func by_reference() {
         }
     } catch (e: IndexOutOfBoundsError) { caught = "removed" }
     assert_true(caught == "removed", "removed element")
-    const fixed: list<int!>! = [1]
-    try { scale(&fixed, 2) } catch (e: ConstantMutationError) { caught = "constant" }
-    assert_true(caught == "constant" && fixed[0] == 1, $"constant list: {fixed}")
 }
 
 func ranges() {
+    const three: int! = next_list()[2]
     var seen: string! = ""
     foreach (const i in 0..4) seen += $"{i} "
     foreach (const i in -2..1) seen += $"{i} "
-    foreach (const i in 3..3) seen += "empty"
-    foreach (const i in 3..0) seen += "backwards"
+    foreach (const i in 3..three) seen += "empty"
+    foreach (const i in three..0) seen += "backwards"
     assert_true(seen == "0 1 2 3 -2 -1 0 ", $"ranges: {seen}")
 
     // The bounds are evaluated once.
@@ -198,9 +198,11 @@ entry init {
     foreach (const value in growing) growing.push(value * 10)
     assert_true((growing as string) == "[1, 2, 3, 10, 20, 30]", "changed in the loop")
 
-    foreach (const value in []) assert_true(false, "empty list")
-    foreach (const key, value in [:]) assert_true(false, "empty dict")
-    foreach (const c in "") assert_true(false, "empty string")
+    const no_list: list<int!>! = []
+    foreach (const value in no_list) assert_true(false, "empty list")
+    const no_dict: dict<string!, int!>! = [:]
+    foreach (const key, value in no_dict) assert_true(false, "empty dict")
+    foreach (const c in trace_of("")) assert_true(false, "empty string")
 
     // `break`, `continue` and nested loops.
     var trace: string! = ""

@@ -1,0 +1,126 @@
+specs {
+    id: "test_fused_instructions",
+    title: "Test fused instructions",
+    version: "1.0.0",
+    logger: true,
+}
+
+// Operations on variables and constants, comparisons that jump, updates of a variable, and
+// reads of an element or an attribute without copying what holds it.
+
+struct Point {
+    public var x: int!
+    public var name: string!
+    public var tags: list<string!>!
+    public constructor(x: int!, name: string!) { this.x = x
+        this.name = name
+        this.tags = ["a", name] }
+}
+
+var counter: int! = 0
+var words: list<string!>! = ["zero", "one", "two"]
+var grid: list<list<int!>!>! = [[1, 2], [3, 4]]
+const ages: dict<string!, int!>! = ["ann": 30, "bob": 40]
+
+func assert_true(condition: bool!, message: string!) {
+    if (!condition) APICA::LognError("ASSERT FAILED: ", message)
+}
+
+func bump(): int! {
+    counter += 10
+    return counter
+}
+
+func change_words(): uint! {
+    words = ["changed", "changed", "changed"]
+    return 1
+}
+
+func between(x: int!, low: int!, high: int!): string! {
+    if (x < low || x > high) return "out"
+    if (!(x != low && x != high)) return "edge"
+    return ? x > low && x < high : "in" : "never"
+}
+
+func fails(divider: int!): string! {
+    var value: int! = 10
+    try {
+        if (value % divider == 0) return "divisible"
+        value /= divider
+        return "done"
+    } catch (e: ZeroDivisionError) {
+        return "caught"
+    }
+}
+
+entry init {
+    var i: int! = 5
+    var f: float! = 1.5
+    var u: uint! = 3
+    var s: string! = "a"
+    i += 2
+    i -= 1
+    i *= 3
+    i %= 10
+    assert_true(i == 8, "updates of an int")
+    i = i + 1
+    i = 10 - i
+    assert_true(i == 1, "assignments of an operation on the same variable")
+    i++
+    ++i
+    i--
+    assert_true(i == 2, "steps")
+    f += 1
+    f = f * 2
+    assert_true(f == 5.0, "updates of a float")
+    u += 2
+    u <<= 2
+    assert_true(u == 20, "updates of a uint")
+    s += "b"
+    s += 1 as string!
+    s = s + "c"
+    assert_true(s == "ab1c", "updates of a text")
+
+    // The left operand is read before the function changes it.
+    counter = 1
+    assert_true(counter + bump() == 12, "the left operand first")
+    counter = 1
+    counter += bump()
+    assert_true(counter == 12, "an update with a function that changes the variable")
+    assert_true(words[change_words()] == "one", "the collection first")
+    assert_true(words[1] == "changed", "the collection changed")
+
+    assert_true(between(0, 1, 5) == "out" && between(6, 1, 5) == "out", "||")
+    assert_true(between(1, 1, 5) == "edge" && between(5, 1, 5) == "edge", "! and &&")
+    assert_true(between(3, 1, 5) == "in", "ternary")
+    assert_true(fails(0) == "caught" && fails(5) == "divisible" && fails(3) == "done", "errors")
+
+    const y: uint! = u % 2
+    assert_true(grid[y][1] == 2 && grid[y + 1][y] == 3, "elements of elements")
+    grid[1][0] += 5
+    assert_true(grid[1][0] == 8, "an element updated")
+    assert_true(ages["bob"] == 40 && ages.hasKey("ann") && !ages.hasKey("zoe"), "dicts")
+    var missing: bool! = false
+    try { APICA::LognInfo(grid[y][7]) } catch (e: IndexOutOfBoundsError) { missing = true }
+    assert_true(missing, "an element out of bounds")
+
+    var p = Point(4, "p")
+    p.x += 2
+    p.x++
+    assert_true(p.x == 7 && p.name == "p", "attributes")
+    assert_true(p.tags.length == 2 && p.tags[1] == "p" && p.tags.contains("a"), "a list in an attribute")
+    p.tags.push("z")
+    assert_true(p.tags[p.tags.length - 1] == "z" && p.tags[-1][0] == 'z', "the last element")
+
+    var text: string! = null ?? "t"
+    switch (text) {
+        case "a", "b": text = "wrong"
+        case "t": text = "right"
+        default: text = "default"
+    }
+    assert_true(text == "right", "switch on texts")
+}
+
+entry update { APICA::QuitApp() }
+
+entry quit {}

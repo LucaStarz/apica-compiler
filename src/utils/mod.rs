@@ -7,5 +7,6 @@ pub mod optimized;
 pub mod options;
 pub mod position;
 pub mod source;
+pub mod suggest;
 pub mod token;
 pub mod type_spec;

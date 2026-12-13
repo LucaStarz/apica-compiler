@@ -74,8 +74,11 @@ entry init {
     var countdown: string! = ""
     for (var i: int! = 3; i > 0; i--) countdown += i as string
     assert_true(countdown == "321", "counting down")
-    for (var i: int! = 0; i < 0; i++) assert_true(false, "for that never runs")
-    while (countdown.is_empty()) assert_true(false, "while that never runs")
+    for (var i: int! = 3; i < countdown.length() as int!; i++) assert_true(false, "for that never runs")
+    while (countdown.isEmpty()) {
+        countdown += "."
+        assert_true(false, "while that never runs")
+    }
 
     // Bubble sort, against `sort`.
     var values: list<int!>! = [5, -2, 9, 0, 5, 1]

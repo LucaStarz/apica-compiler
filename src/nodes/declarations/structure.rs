@@ -13,14 +13,16 @@ pub const MEMBER_SEPARATOR: char = '@';
 pub const CONSTRUCTOR_KEYWORD: &str = "constructor";
 pub const PUBLIC_KEYWORD: &str = "public";
 pub const PRIVATE_KEYWORD: &str = "private";
+/// Marks a member that belongs to the structure itself: `Vector2.zero()`.
+pub const STATIC_KEYWORD: &str = "static";
 /// The instance a method or a constructor works on.
 pub const THIS_NAME: &str = "this";
 /// Hidden local holding the instance a constructor builds.
 pub const INSTANCE_SLOT_NAME: &str = "@instance";
 
-/// Internal function name of the method `method` of `structure`.
-pub fn method_function_name(structure: &str, method: &str) -> String {
-    format!("{structure}{MEMBER_SEPARATOR}{method}")
+/// Internal name of the method or of the static member `member` of `structure`.
+pub fn member_name(structure: &str, member: &str) -> String {
+    format!("{structure}{MEMBER_SEPARATOR}{member}")
 }
 
 /// Internal function name of the constructor of `structure` taking `arity` parameters.
@@ -28,8 +30,8 @@ pub fn constructor_function_name(structure: &str, arity: usize) -> String {
     format!("{structure}{MEMBER_SEPARATOR}{arity}")
 }
 
-/// `Vector2.add` for the internal name `Vector2@add`, `Vector2(…)` for a constructor.
-pub fn display_function_name(name: &str) -> String {
+/// Internal name as it is written: `Vector2.add` for `Vector2@add`.
+pub fn display_name(name: &str) -> String {
     let plain = name.rsplit("::").next().unwrap_or(name);
     match plain.split_once(MEMBER_SEPARATOR) {
         Some((structure, member)) if member.starts_with(|c: char| c.is_ascii_digit()) => {
@@ -92,6 +94,17 @@ impl NodeStructDeclaration {
 pub enum MemberKind {
     Constructor,
     Method,
+    /// A function or a variable of the structure itself, without `this`.
+    Static,
+}
+
+/// Marks the global variable generated for a `static` attribute of a structure.
+#[derive(Debug, Clone)]
+pub struct StaticInfo {
+    /// Name of the structure, as written in its declaration.
+    pub struct_name: String,
+    pub is_public: bool,
+    pub member_name: String,
 }
 
 /// How a constructor builds its instance: the internal name of the structure and the

@@ -7,6 +7,96 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0]
+
+Requires `apica-common` 0.13.0. The bytecode changes: the applications need `apica-system` 0.13.0.
+
+### Added
+
+- `apic doc [-i main.apc] [-o doc.html]`: writes the documentation of a program and of the files
+  it imports into one HTML page, with its own style, a search field and links between the items.
+- Doxygen comments: `/** … */`, `/*! … */`, `///`, `//!`, their trailing forms (`///<`,
+  `/**< … */`…) and the commands `@brief`, `@param`, `@return`, `@throws`, `@note`, `@code`…,
+  also written with `\`.
+- `apic lsp`: the documentation is formatted in the hover, and shown for the parameters, the
+  completion of members and of imported items, the hover of `Alias::item` and each parameter of
+  the signature help.
+- `apic lsp`: completion of the commands and of the names of the parameters inside a
+  documentation comment.
+- Warnings about the code that never runs because a condition is known at compile time: a branch
+  of an `if`, of a ternary or of a `switch`, a `while` or `for` that is false from the start, a
+  `foreach` over something empty.
+- Errors, for what can only be a mistake:
+  - a function or a lambda whose return type is not nullable and that can end without `return`;
+  - an operation that always fails: a division or a modulo by zero, a negative shift, an
+    operand that is null, an element missing from a literal or from a constant list or dict;
+  - a `switch` on an enumeration that has no `default` and does not handle every member (and
+    `null`, if the value can be null);
+  - a reference to a constant given to a function that can modify it, or stored: the constant
+    could be modified through it;
+  - a function that calls itself on every path.
+- Warnings about the code after a `return`, `throw`, `break`, `continue` or endless loop, about
+  `=` in a condition, about an expression whose value is not used (`x == 3` on its own line) and
+  about a key repeated in a dict literal.
+- Warnings about:
+  - the parameters and the `private` attributes and methods that nothing uses, unless their name
+    starts with `_`;
+  - the comparisons whose result is known: `x == x`, `x >= 0` on a `uint`, `null` compared with a
+    type that is never null, `x > 5 && x < 2`;
+  - the identical branches of an `if`, and a condition already tested by a previous `if`;
+  - `x = x`, an `if` with an empty body, and an empty `catch`, unless its variable starts with `_`;
+  - a loop whose condition depends on nothing that the loop changes;
+  - `==` and `!=` on a computed float, and the overflows between integer constants.
+- `apic lsp`: the code that never runs is faded out.
+- Static members of the structures: `public static const MAX_LIFE: int! = 10`,
+  `private static var alive`, `public static func wave(…)`, reached by `Enemy.MAX_LIFE` and
+  `Enemy.wave(3)`.
+- `do { … } while (condition)`. A condition that is false from the start (the loop runs only
+  once) or never tested is a warning.
+- The errors on an unknown name suggest the closest one: variables, functions, types, builtins,
+  attributes, methods, members of an enumeration, parameters and imports.
+- Builtins: `After`, `Every`, `Tween`, `CancelTimer` and `IsTimerActive`, with the enumeration
+  `APICA::Easing`; `ParticleConfig`, `EmitParticles`, `DrawParticles`, `ClearParticles` and
+  `GetParticleCount`; `FindPath`; `BindAction` and `IsActionPressed`, `IsActionJustPressed`,
+  `IsActionReleased` and `IsActionJustReleased`.
+- List methods `reduce`, `zip`, `groupBy` and `distinct`.
+
+### Changed
+
+- **Breaking**: the builtin methods have camelCase names, like the rest of the language:
+  `to_upper` is now `toUpper`, `is_empty` is `isEmpty`, `remove_at` is `removeAt`, `stack_trace`
+  is `stackTrace`, `bin_repr` is `binRepr`… The error on an old name gives the new one. The
+  applications already compiled still run.
+- A property (`text.length`) is compiled like the call of the method, by number instead of by name.
+- The code of these warnings is not compiled, in `for`, `foreach` and `switch` too and whatever
+  the type of the condition (`if (0)`, `if (null)`): only `if` and `while` on a boolean were
+  simplified. `while (true)` and `for (;true;)` no longer test their condition, and
+  `false && x` and `true || x` are constants.
+- Neither are the code after a jump, the expressions that do nothing, the values replaced by a
+  repeated key, the comparisons of the last `case` of a `switch` that handles every member of an
+  enumeration, and the jumps and returns that nothing reaches.
+- A call to a short function or method that only returns an expression is replaced with this
+  expression: about 15 times faster in a loop that does little else.
+- The constant lists and dicts used at each turn of a loop are built once, before it.
+- The functions that only code that never runs calls are not compiled, nor are `x * 1`, `x + 0`,
+  `!!b` and `b == true`, replaced with their operand when it has the same type.
+- A constructor can assign an attribute in a `switch` that handles every member of an
+  enumeration, without `default`.
+- `apic lsp`: nothing else is completed inside a comment.
+- The builtin functions and the reading methods called with constants are computed by the
+  compiler (`APICA::Sqrt(2)`, `"a".toUpper()`, `LIST.length`). Conditions that depend on them
+  are then known, and can be reported as always false.
+- The calculations that give the same result at each turn of a loop are done once, before it.
+- Each text is written once in the bytecode, and the operations on variables and constants, the
+  comparisons that jump, the updates of a variable and the reads of an element are single
+  instructions: loops run two to three times faster, and reading the elements of a list in a
+  variable no longer copies the list.
+
+### Fixed
+
+- The value of an assignment to an element (`x = (list[i] = 3)`, `if (list[i] = 3)`) stopped the
+  program with a `StackUnderflow`.
+
 ## [0.12.0]
 
 Requires `apica-common` 0.12.0.
@@ -505,7 +595,8 @@ nodes are reorganised by category.
   and the old `nodes::specials` nodes.
 - The previous `ci-cd.yml` workflow (replaced by `release.yml`).
 
-[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.13.0
 [0.12.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.12.0
 [0.11.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.11.0
 [0.10.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.10.0

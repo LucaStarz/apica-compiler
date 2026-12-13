@@ -1,0 +1,168 @@
+// Small functions are replaced with the expression they return, and the constant lists and
+// dicts of a loop are built before it: neither can be seen from the program.
+specs {
+    id: "test_inlining",
+    title: "Test Inlining",
+    version: "1.0.0",
+    logger: true,
+}
+
+import "tests/modules/maths/utils.apc" as MathUtils
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LogError("ASSERT FAILED: ", msg)
+}
+
+enum Side { Left, Right }
+
+struct Box {
+    public var width: float!
+    private var tags: list<string!>! = ["a", "b"]
+
+    public constructor(width: float!) { this.width = width }
+
+    public func area(height: float! = 2.0): float! { return this.width * height }
+    public func is_wide(): bool! { return this.width > 10.0 }
+    public func widen(by: float!) { this.width += by }
+    public func tag_count(): uint! { return this.tags.length }
+    public func twice_area(): float! { return this.area() + this.area(2.0) }
+}
+
+const OFFSET: int! = 100
+var calls: int! = 0
+
+func double(x: int!): int! { return x * 2 }
+func difference(a: int!, b: int! = 1): int! { return a - b }
+func shifted(x: int!): int! { return x + OFFSET }
+func counted(): int! { return calls }
+func side_name(side: enum<Side>!): string! { return ? side == Side.Left : "left" : "right" }
+func half(x: float!): float! { return x / 2 }
+func is_between(x: int!, low: int!, high: int!): bool! { return x >= low && x <= high }
+func constant(): string! { return "constant" }
+func maybe(x: int): bool! { return x == null }
+func next(): int! {
+    calls++
+    return calls
+}
+
+// Called to compute a global: a real call.
+var start: int! = double(21)
+
+func functions() {
+    // The names of the parameters do not hide those of the caller.
+    const a: int! = 1
+    const b: int! = 10
+    const x: int! = 5
+    assert_true(difference(b, a) == 9 && difference(a, b) == -9 && difference(x) == 4, "arguments")
+    assert_true(a == 1 && b == 10 && x == 5, "the variables of the caller")
+    assert_true(double(double(double(x))) == 40, "nested calls")
+    assert_true(difference(double(difference(b, a)), double(a)) == 16, "nested calls as arguments")
+    assert_true(shifted(1) == 101 && start == 42, "globals")
+    assert_true(side_name(Side.Left) + side_name(Side.Right) == "leftright", "ternary")
+    assert_true(half(5) == 2.5, "converted argument")
+    assert_true(constant() == "constant", "no parameter")
+    assert_true(maybe(null) && !maybe(1), "null argument")
+    calls = 50
+    assert_true(MathUtils::calls_count() == 0 && MathUtils::double(4) == 8, "imported functions")
+    assert_true(MathUtils::calls_count() == 1 && counted() == 50, "globals with the same name")
+    start = 43
+    assert_true(start == 43, "changed global")
+
+    // Each argument is computed once, in order.
+    calls = 0
+    assert_true(difference(next(), next()) == -1 && calls == 2, "arguments with effects")
+    assert_true(is_between(next(), 3, 3) && calls == 3, "argument used twice")
+    assert_true(counted() == 3, "global read by a function")
+
+    const f: function<int!, int!>! = double
+    assert_true(f(4) == 8 && double(4) == 8, "function value")
+    assert_true([1, 2, 3].map(lambda(value: int!): int! { return double(value) + OFFSET }) as string == "[102, 104, 106]", "lambda")
+}
+
+func methods() {
+    var box = Box(3.0)
+    assert_true(box.area() == 6.0 && box.area(3.0) == 9.0 && !box.is_wide(), "attributes")
+    box.widen(half(16))
+    assert_true(box.is_wide() && box.twice_area() == 44.0, "method calling methods")
+    assert_true(box.tag_count() == 2, "property of an attribute")
+    const boxes: list<struct<Box>!>! = [Box(1.0), Box(20.0)]
+    var wide: int! = 0
+    foreach (const item in boxes) if (item.is_wide()) wide++
+    assert_true(wide == 1 && boxes[1].area(half(1)) == 10.0, "element of a list")
+    assert_true(Box(4.0).area() == 8.0, "temporary instance")
+    const reference = &box
+    assert_true(reference.area(1.0) == 11.0, "through a reference")
+}
+
+func loops() {
+    // A list built before the loop is the same at each turn, even when a copy is modified.
+    var trace: string! = ""
+    for (var i: int! = 0; i < 3; i++) {
+        var steps: list<int!>! = [1, 2]
+        steps.push(double(i))
+        steps[0] = 9
+        const names: dict<string!, list<int!>!>! = ["a": [1], "b": [2, 3]]
+        trace += $"{steps}{names["b"][1]}{[1, 2]}"
+    }
+    assert_true(trace == "[9, 2, 0]3[1, 2][9, 2, 2]3[1, 2][9, 2, 4]3[1, 2]", $"copies: {trace}")
+
+    var count: int! = 0
+    foreach (const i in 0..2) {
+        foreach (const j in [10, 20]) {
+            foreach (const k in [10, 20]) count += k + j as int! + i as int!
+        }
+    }
+    assert_true(count == 244, $"nested loops: {count}")
+
+    // The same values with another type.
+    var total: float! = 0.0
+    var index: int! = 0
+    while (index < 2) {
+        const whole: list<int!>! = [1, 2]
+        const decimal: list<float!>! = [1, 2]
+        const any_value: list<any!>! = [1, 2]
+        total += decimal[index] / 2 + whole[index] as float!
+        assert_true(any_value.length() == 2, "list of any")
+        index++
+    }
+    assert_true(total == 4.5, $"types: {total}")
+
+    // Left by a jump, or by an error.
+    var caught: int! = 0
+    for (var turn: int! = 0; turn < 4; turn++) {
+        try {
+            if (turn == 1) continue
+            if ([5, 6][turn] == 5) caught += 10
+        } catch (e: IndexOutOfBoundsError) {
+            caught++
+            if ([7, 8].contains(turn + 5)) break
+        }
+    }
+    assert_true(caught == 11, $"jumps: {caught}")
+}
+
+func simplifications() {
+    const n: int! = next()
+    const u: uint! = n as uint!
+    const yes: bool! = n > 0
+    assert_true(n * 1 == n && 1 * n == n && n + 0 == n && 0 + n == n && n - 0 == n && n / 1 == n, "int")
+    assert_true(0 - n == -n && u * 1 == u && u + 0 == u, "negation and uint")
+    const decimal: list<float!>! = [u * 1.0, u + 0.0]
+    assert_true(decimal[0] / 2 == 0.5 * u, "the type of the result")
+    assert_true(!!yes && yes == true && yes != false && !(yes == false) && !(yes != true), "booleans")
+    const unknown: bool = null
+    assert_true(!(unknown == true) && !(unknown == false) && unknown != true, "null booleans")
+}
+
+entry init {
+    functions()
+    methods()
+    loops()
+    simplifications()
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

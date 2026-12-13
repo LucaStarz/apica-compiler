@@ -46,7 +46,7 @@ func grow(x: int!): int! {
     board.push(x)
     return x
 }
-func sort_through(values: reference<list<int!>!>!) { values.sort_by(negate) }
+func sort_through(values: reference<list<int!>!>!) { values.sortBy(negate) }
 
 entry init {
     const numbers: list<int!>! = [1, 2, 3, 4]
@@ -59,7 +59,7 @@ entry init {
     assert_true(numbers.filter(is_even) as string == "[2, 4]", "filter")
     assert_true(numbers.find(is_even) == 2 && [1, 3].find(is_even) == null, "find")
     const none: list<int!>! = []
-    assert_true(none.map(double).is_empty() && none.filter(is_even).is_empty() && none.find(is_even) == null, "an empty list")
+    assert_true(none.map(double).isEmpty() && none.filter(is_even).isEmpty() && none.find(is_even) == null, "an empty list")
     assert_true(numbers as string == "[1, 2, 3, 4]", "the list does not change")
 
     // any and all stop as soon as they know.
@@ -76,22 +76,22 @@ entry init {
     assert_true([[1, 3], [5, 6]].map(first_even) as string == "[null, 6]", "nullable results")
     var enemies: list<struct<Enemy>!>! = [Enemy("orc", 5), Enemy("bat", 0), Enemy("rat", 1)]
     assert_true(enemies.filter(alive).map(name_of).join(",") == "orc,rat", "structures")
-    enemies.sort_by(life_of)
-    assert_true(enemies.map(name_of).join(",") == "bat,rat,orc", "sort_by a number")
-    enemies.sort_by(name_of)
-    assert_true(enemies[0].name == "bat" && enemies[2].name == "rat", "sort_by a string")
+    enemies.sortBy(life_of)
+    assert_true(enemies.map(name_of).join(",") == "bat,rat,orc", "sortBy a number")
+    enemies.sortBy(name_of)
+    assert_true(enemies[0].name == "bat" && enemies[2].name == "rat", "sortBy a string")
 
-    // sort_by keeps the order of equal keys, and works through a reference.
+    // sortBy keeps the order of equal keys, and works through a reference.
     var values: list<int!>! = [4, 1, 3, 2]
-    values.sort_by(lambda(x: int!): bool! { return x % 2 == 0 })
-    assert_true(values as string == "[1, 3, 4, 2]", "sort_by is stable")
+    values.sortBy(lambda(x: int!): bool! { return x % 2 == 0 })
+    assert_true(values as string == "[1, 3, 4, 2]", "sortBy is stable")
     sort_through(&values)
-    assert_true(values as string == "[4, 3, 2, 1]", "sort_by through a reference")
+    assert_true(values as string == "[4, 3, 2, 1]", "sortBy through a reference")
 
     // The functions throw like anywhere else, and the list is left as it was.
     var caught: string! = ""
     try {
-        values.sort_by(checked)
+        values.sortBy(checked)
     } catch (e: TooBigError) {
         caught = e.details() as string!
     }
@@ -102,7 +102,6 @@ entry init {
         } catch (e: TooBigError) {
             return -1
         }
-        return 0
     })
     assert_true(outer as string == "[3, -1, -1, -1]", "an exception in a nested call")
     var null_result = false
@@ -114,7 +113,7 @@ entry init {
     assert_true(null_result, "a condition must not be null")
     var changed = false
     try {
-        board.sort_by(grow)
+        board.sortBy(grow)
     } catch (e: MethodError) {
         changed = true
     }

@@ -37,8 +37,8 @@ entry init {
     const expected: list<int!>! = [0, 1, 5, 2]
     assert_true(numbers == expected, "push and insert")
     assert_true(numbers.pop() == 2, "pop returns the last element")
-    assert_true(numbers.remove_at(1) == 1, "remove_at returns the element")
-    assert_true(numbers.length() == 2 && numbers[0] == 0 && numbers[1] == 5, "after pop and remove_at")
+    assert_true(numbers.removeAt(1) == 1, "removeAt returns the element")
+    assert_true(numbers.length() == 2 && numbers[0] == 0 && numbers[1] == 5, "after pop and removeAt")
 
     var floats: list<float!>! = [0.5]
     floats.push(2)
@@ -51,7 +51,7 @@ entry init {
     assert_true(numbers == filled, "push through a reference")
     const r = &numbers
     r.clear()
-    assert_true(numbers.is_empty(), "clear through a reference")
+    assert_true(numbers.isEmpty(), "clear through a reference")
 
     // Globals, attributes and `this`.
     record("a")
@@ -106,7 +106,7 @@ entry init {
     assert_true(ages.remove("ana") == null, "remove of a missing key")
     assert_true(ages.length() == 1, "dict after remove")
     ages.clear()
-    assert_true(ages.is_empty(), "clear on a dict")
+    assert_true(ages.isEmpty(), "clear on a dict")
 
     // Extending, filling, merging.
     var grown: list<float!>! = [1.0]

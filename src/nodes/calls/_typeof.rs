@@ -42,8 +42,9 @@ impl NodeTypeof {
             analyzer.report_error(
                 pos,
                 format!(
-                    "Invalid or unknown type {} in typeof",
-                    self.target_type.repr()
+                    "Invalid or unknown type {} in typeof{}",
+                    self.target_type.repr(),
+                    analyzer.type_hint(&self.target_type)
                 ),
             );
         }

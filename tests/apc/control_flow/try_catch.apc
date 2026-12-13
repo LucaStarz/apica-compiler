@@ -50,7 +50,8 @@ entry init {
 
     var which: string! = ""
     try {
-        const values: list<int!>! = [1, 2, 3]
+        var values: list<int!>! = [1, 2, 3]
+        values.push(4)
         APICA::LognInfo(values[10])
     } catch (e: KeyError) {
         which = "key"

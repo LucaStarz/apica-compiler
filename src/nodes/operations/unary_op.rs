@@ -4,6 +4,8 @@ use apica_common::utils::InternalError;
 use apica_common::values::TypeValue;
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
+use crate::core::lints::constant_references::ConstantReference;
+use crate::core::structures::PlaceRoot;
 use crate::nodes::operations::binary_op::NodeBinaryOperation;
 use crate::nodes::literals::literal::NodeLiteral;
 use crate::nodes::node::{Node, NodeContent, NodeInfo};
@@ -65,6 +67,17 @@ impl NodeUnaryOperation {
                 && index_op.emit_index_step(emitter, increment, false)? {
                     return Ok(());
                 }
+        }
+
+        // `!!ready`
+        if self.operator == TokenKind::Bang
+            && let NodeContent::UnaryOp(inner) = &self.operand.content
+            && inner.operator == TokenKind::Bang
+        {
+            let ty = &inner.operand.effective().info.associated_type;
+            if ty.kind == TypeBytecode::Bool && !ty.is_nullable {
+                return inner.operand.emit(emitter);
+            }
         }
 
         self.operand.emit(emitter)?;
@@ -195,6 +208,16 @@ impl NodeUnaryOperation {
                 if let NodeContent::VarConstCall(vc) = &eff_op.content {
                     vc.reject_function_target(pos, analyzer);
                     analyzer.mark_symbol_mutated(&vc.name);
+                }
+                if let PlaceRoot::Variable { name, is_const } = analyzer.place_info(&self.operand).root {
+                    if let Some(symbol) = analyzer.lookup_symbol(&name) {
+                        let declaration = symbol.position;
+                        analyzer.referenced_symbols.insert(declaration);
+                    }
+                    if is_const {
+                        let module = analyzer.current_module;
+                        analyzer.constant_references.push(ConstantReference { module, position: pos, name });
+                    }
                 }
                 TypeValue::with_contained(
                     TypeBytecode::Reference,

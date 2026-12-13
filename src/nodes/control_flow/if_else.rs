@@ -1,13 +1,13 @@
 use std::io::Write;
 use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
 use apica_common::utils::InternalError;
-use apica_common::values::Value;
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
-use crate::nodes::literals::literal::NodeLiteral;
-use crate::nodes::node::{Node, NodeContent, NodeInfo};
+use crate::core::flow;
+use crate::core::lints::branches;
+use crate::core::walk::span;
+use crate::nodes::node::{Node, NodeInfo};
 use crate::utils::indent::calculate_indent;
-use crate::utils::position::Position;
 
 #[derive(Debug, Clone)]
 pub struct NodeIfElse {
@@ -30,47 +30,70 @@ impl NodeIfElse {
     }
 
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
-        self.condition.emit(emitter)?;
-        emitter.write_op(ApicaBytecode::JumpIfFalse)?;
-        let else_patch = emitter.emit_jump_placeholder()?;
+        if let Some(truth) = self.condition.known_truth() {
+            let (live, dead) = if truth {
+                (Some(&self.if_body), self.else_body.as_ref())
+            } else {
+                (self.else_body.as_ref(), Some(&self.if_body))
+            };
+            if let Some(body) = dead {
+                emitter.skip_dead_code(body);
+            }
+            return live.map_or(Ok(()), |body| emitter.emit_statement(body));
+        }
+
+        let else_patches = emitter.emit_jumps(&self.condition, false)?;
 
         emitter.emit_statement(&self.if_body)?;
         if let Some(eb) = &self.else_body {
-            emitter.write_op(ApicaBytecode::Jump)?;
-            let end_patch = emitter.emit_jump_placeholder()?;
-            emitter.patch_jump(else_patch)?;
+            let end_patch = if flow::completes(&self.if_body) {
+                emitter.write_op(ApicaBytecode::Jump)?;
+                Some(emitter.emit_jump_placeholder()?)
+            } else {
+                None
+            };
+            emitter.patch_jumps(else_patches)?;
             emitter.emit_statement(eb)?;
-            emitter.patch_jump(end_patch)?;
+            if let Some(patch) = end_patch {
+                emitter.patch_jump(patch)?;
+            }
         } else {
-            emitter.patch_jump(else_patch)?;
+            emitter.patch_jumps(else_patches)?;
         }
         Ok(())
     }
 
     pub fn analyze(
         &mut self,
-        pos: Position,
         info: &mut NodeInfo,
         analyzer: &mut Analyzer,
     ) -> Result<(), InternalError> {
-        self.condition.analyze(analyzer)?;
-        self.if_body.analyze(analyzer)?;
+        analyzer.analyze_condition(&mut self.condition)?;
+        let truth = self.condition.known_truth();
+        analyzer.analyze_branch(truth == Some(false), |analyzer| analyzer.analyze_statement(&mut self.if_body))?;
         if let Some(eb) = &mut self.else_body {
-            eb.analyze(analyzer)?;
+            analyzer.analyze_branch(truth == Some(true), |analyzer| analyzer.analyze_statement(eb))?;
         }
 
-        let eff_cond = self.condition.effective();
-        if let NodeContent::Literal(NodeLiteral {
-                                        value: Value::Boolean(Some(b)),
-                                    }) = &eff_cond.content
-        {
-            if *b {
-                info.optimized_result = Some(Box::new(self.if_body.effective().clone()));
-            } else if let Some(eb) = &self.else_body {
-                info.optimized_result = Some(Box::new(eb.effective().clone()));
-            } else {
-                info.optimized_result = Some(Node::boxed(NodeContent::NoOp, pos));
-            }
+        branches::check_if(self, analyzer);
+        let dead = match truth {
+            Some(true) => self.else_body.as_deref(),
+            Some(false) => Some(&*self.if_body),
+            None => None,
+        };
+        if let Some(code) = dead.map(span) {
+            analyzer.mark_unused_code(code);
+        }
+        match truth {
+            Some(false) => analyzer.report_warning(
+                self.condition.position,
+                "This condition is always false: the `if` branch never runs and is not compiled",
+            ),
+            Some(true) if self.else_body.is_some() => analyzer.report_warning(
+                self.condition.position,
+                "This condition is always true: the `else` branch never runs and is not compiled",
+            ),
+            _ => {}
         }
         info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
         Ok(())

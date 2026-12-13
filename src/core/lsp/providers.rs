@@ -6,7 +6,10 @@ use super::json::{escape_json, extract_json_string};
 use super::navigation::document_and_offset;
 use super::position::{byte_offset_to_utf16_pos, position_to_lsp_range_json};
 use crate::core::analyzer::{Analyzer, BUILTIN_ENUM_NAMES, EnumSymbol, ExportKind, ExportedItem, FunctionSymbol, Symbol};
-use crate::nodes::declarations::structure::{CONSTRUCTOR_KEYWORD, PRIVATE_KEYWORD, PUBLIC_KEYWORD, THIS_NAME};
+use crate::core::docs::comment::{BLOCK_COMMANDS, DocComment, blocks_to_markdown};
+use crate::nodes::declarations::structure::{
+    CONSTRUCTOR_KEYWORD, MEMBER_SEPARATOR, PRIVATE_KEYWORD, PUBLIC_KEYWORD, STATIC_KEYWORD, THIS_NAME, display_name,
+};
 use crate::nodes::node::NodeContent;
 use crate::utils::constants::{
     ALL_BUILTIN_METHOD_NAMES, ALL_BUILTIN_NAMES, BUILTIN_CONSTANTS, ERROR_CONSTRUCTOR_NAME,
@@ -65,6 +68,7 @@ const KEYWORD_SNIPPETS: &[(&str, &str)] = &[
     ("constructor", "constructor(${1}) {\n\t${0}\n}"),
     ("public", "public "),
     ("private", "private "),
+    ("static", "static "),
     ("this", "this"),
     ("import", "import (\n\t\"${1:src/file.apc}\" as ${2:Name},\n)"),
     ("export", "export "),
@@ -76,6 +80,7 @@ const KEYWORD_SNIPPETS: &[(&str, &str)] = &[
     ("case", "case ${1}:\n\t${0}"),
     ("default", "default:\n\t${0}"),
     ("while", "while (${1}) {\n\t${0}\n}"),
+    ("do", "do {\n\t${0}\n} while (${1})"),
     ("for", "for (var ${1:i}: int! = 0; ${1:i} < ${2}; ${1:i}++) {\n\t${0}\n}"),
     ("foreach", "foreach (const ${1:item} in ${2:collection}) {\n\t${0}\n}"),
     ("break", "break"),
@@ -121,30 +126,6 @@ struct Signature {
     last_is_variadic: bool,
 }
 
-/// `enum<APICA::Key>` for an enumeration, `builtin<font>` for a handle, the name of
-/// `kind` otherwise.
-fn builtin_type_repr(kind: TypeBytecode, enum_name: Option<&str>, handle: Option<HandleType>) -> String {
-    match (enum_name, handle) {
-        (Some(name), _) => format!("enum<{name}>"),
-        (None, Some(handle)) => TypeValue::handle(handle, true).to_string(),
-        (None, None) => kind.repr().to_string(),
-    }
-}
-
-/// Returned type of a builtin function, `list<string!>` included.
-fn builtin_return_repr(info: &BuiltinFunctionInfo) -> String {
-    match info.return_detail {
-        ReturnDetail::Plain => info.return_type.repr().to_string(),
-        ReturnDetail::Enumeration(name) => format!("enum<{name}>"),
-        ReturnDetail::Handle(handle) => TypeValue::handle(handle, true).to_string(),
-        ReturnDetail::StringList => format!("{}<string!>", info.return_type.repr()),
-        ReturnDetail::Structure(name) => format!("struct<{name}>"),
-        ReturnDetail::StructList(name) => format!("{}<struct<{name}>!>", info.return_type.repr()),
-        // `int`, `uint` or `float`, after the arguments.
-        ReturnDetail::Numeric => NUMBER_REPR.to_string(),
-    }
-}
-
 /// `.split(separator): list!`: the parameters of a builtin method, typed after its
 /// receiver by the analyzer.
 fn builtin_method_signature(name: &str, info: &BuiltinMethodInfo) -> Signature {
@@ -182,21 +163,23 @@ fn builtin_signature(name: &str, info: &BuiltinFunctionInfo) -> Signature {
         if p.is_variadic {
             label.push_str(&format!("{}<{}>", p.name, p.param_type.repr()));
         } else {
-            let bang = if p.is_nullable { "" } else { "!" };
             let repr = if info.return_detail == ReturnDetail::Numeric {
-                NUMBER_REPR.to_string()
+                format!("{NUMBER_REPR}!")
+            } else if p.param_type == TypeBytecode::Reference {
+                format!("reference<{NUMBER_REPR}!>!")
             } else {
-                match p.element {
-                    Some(element) => format!("{}<{}!>", p.param_type.repr(), element.repr()),
-                    None => builtin_type_repr(p.param_type, p.enum_name, p.handle),
-                }
+                p.type_value().to_string()
             };
-            label.push_str(&format!("{}: {repr}{bang}", p.name));
+            label.push_str(&format!("{}: {repr}", p.name));
         }
         params.push((start, label.len()));
     }
-    let ret_bang = if info.is_nullable { "" } else { "!" };
-    label.push_str(&format!("): {}{ret_bang}", builtin_return_repr(info)));
+    let returned = match info.return_detail {
+        // `int`, `uint` or `float`, after the arguments.
+        ReturnDetail::Numeric => format!("{NUMBER_REPR}!"),
+        _ => info.return_type_value().to_string(),
+    };
+    label.push_str(&format!("): {returned}"));
     Signature {
         label,
         params,
@@ -205,7 +188,7 @@ fn builtin_signature(name: &str, info: &BuiltinFunctionInfo) -> Signature {
 }
 
 fn user_signature(func: &FunctionSymbol, source: &SourceText) -> Signature {
-    let mut label = format!("{}(", crate::nodes::declarations::structure::display_function_name(&func.name));
+    let mut label = format!("{}(", display_name(&func.name));
     let mut params = Vec::new();
     for (i, p) in func.params.iter().enumerate() {
         if i > 0 {
@@ -279,22 +262,23 @@ fn error_constructor_signature(source: &SourceText) -> Signature {
     user_signature(&Analyzer::error_constructor(), source)
 }
 
-/// `//` comment lines placed right above the line holding `position`.
-fn doc_comment(source: &SourceText, position: Position) -> Option<String> {
-    let line = source.line_at_offset(position.start);
-    let mut lines = Vec::new();
-    for l in (0..line).rev() {
-        let text = source.line_text(l)?.trim();
-        let Some(comment) = text.strip_prefix("//") else {
-            break;
-        };
-        lines.push(comment.trim().to_string());
-    }
-    if lines.is_empty() {
-        return None;
-    }
-    lines.reverse();
-    Some(lines.join("\n"))
+/// Documentation of the declaration at `position`, in Markdown. The one of a parameter can be
+/// next to it or in the `@param` of its function.
+fn doc_comment(doc: &DocumentState, position: Position) -> Option<String> {
+    doc.documentation(position).map(|d| d.to_markdown())
+}
+
+fn parameter_doc(doc: &DocumentState, function: Option<&DocComment>, name: &str, position: Position) -> Option<String> {
+    let in_function = function
+        .and_then(|d| d.param(name))
+        .map(|p| blocks_to_markdown(&p.text))
+        .filter(|text| !text.is_empty());
+    in_function.or_else(|| doc_comment(doc, position))
+}
+
+/// Documentation of `alias::name`, declared in an imported file.
+fn imported_doc(doc: &DocumentState, alias: &str, name: &str) -> Option<String> {
+    doc.imported_docs.get(alias)?.get(name).cloned()
 }
 
 fn code_block(code: &str) -> String {
@@ -313,8 +297,12 @@ fn symbol_label(sym: &Symbol) -> String {
         return format!("(parameter) {}: {}", sym.name, sym.var_type);
     }
     let kw = if sym.is_const { "const" } else { "var" };
-    let scope = if sym.is_global { "global " } else { "" };
-    let mut label = format!("{scope}{kw} {}: {}", sym.name, sym.var_type);
+    let scope = match sym.is_global {
+        true if sym.name.contains(MEMBER_SEPARATOR) => "static ",
+        true => "global ",
+        false => "",
+    };
+    let mut label = format!("{scope}{kw} {}: {}", display_name(&sym.name), sym.var_type);
     if let Some(value) = &sym.const_value {
         let repr = apica_common::operations::repr_value(value);
         match value {
@@ -338,9 +326,15 @@ pub fn compute_hover(documents: &HashMap<String, DocumentState>, payload: &str) 
         let markdown = if reference.is_function {
             let func = doc.function_declared_at(reference.declaration)?;
             let sig = user_signature(func, &doc.source);
-            with_doc(format!("func {}", sig.label), doc_comment(&doc.source, func.position))
+            with_doc(format!("func {}", sig.label), doc_comment(doc, func.position))
         } else if let Some(sym) = doc.symbol_declared_at(reference.declaration) {
-            with_doc(symbol_label(sym), doc_comment(&doc.source, sym.position))
+            let documentation = if sym.is_parameter {
+                let function = doc.function_of_parameter(sym.position).and_then(|f| doc.documentation(f.position));
+                parameter_doc(doc, function.as_ref(), &sym.name, sym.position)
+            } else {
+                doc_comment(doc, sym.position)
+            };
+            with_doc(symbol_label(sym), documentation)
         } else {
             enum_hover_at(doc, reference.declaration)
                 .or_else(|| struct_hover_at(doc, reference.declaration))?
@@ -349,7 +343,9 @@ pub fn compute_hover(documents: &HashMap<String, DocumentState>, payload: &str) 
     } else {
         let tok = doc.token_at(offset)?;
         let text = doc.source.text_from(tok.position)?;
-        (hover_markdown_for_token(doc, tok.kind, text)?, tok.position)
+        let markdown = imported_item_hover(doc, tok.position, text)
+            .or_else(|| hover_markdown_for_token(doc, tok.kind, text))?;
+        (markdown, tok.position)
     };
 
     Some(format!(
@@ -357,6 +353,14 @@ pub fn compute_hover(documents: &HashMap<String, DocumentState>, payload: &str) 
         escape_json(&markdown),
         position_to_lsp_range_json(&doc.source, range)
     ))
+}
+
+/// Hover of `name` in `Alias::name`.
+fn imported_item_hover(doc: &DocumentState, position: Position, name: &str) -> Option<String> {
+    let before = doc.source.text_from(Position::init(0, position.start))?;
+    let alias = trailing_word(before.strip_suffix("::")?);
+    let item = doc.imported_items.get(alias)?.iter().find(|i| i.name == name)?;
+    Some(with_doc(item.detail.clone(), imported_doc(doc, alias, name)))
 }
 
 /// Full name of the builtin enumeration written `short` inside the `APICA` package
@@ -396,6 +400,12 @@ fn struct_label(doc: &DocumentState, symbol: &crate::core::structures::StructSym
             )
         })
         .collect();
+    for member in symbol.statics.iter().filter(|member| !member.is_function) {
+        if let Some(value_type) = &member.value_type {
+            let keyword = if member.is_const { "const" } else { "var" };
+            lines.push(format!("    {} static {keyword} {}: {value_type}", visibility(member.is_public), member.name));
+        }
+    }
     for ctor in &symbol.constructors {
         if let Some(func) = doc.functions.get(&ctor.function_key) {
             let sig = user_signature(func, &doc.source).label;
@@ -403,11 +413,13 @@ fn struct_label(doc: &DocumentState, symbol: &crate::core::structures::StructSym
             lines.push(format!("    constructor({}", params.trim_end_matches(|c| c != ')')));
         }
     }
-    for method in &symbol.methods {
-        if let Some(func) = doc.functions.get(&method.function_key) {
+    let statics = symbol.statics.iter().map(|m| (&m.key, m.is_public, "static func", &m.name));
+    let methods = symbol.methods.iter().map(|m| (&m.function_key, m.is_public, "func", &m.name));
+    for (key, is_public, keyword, name) in statics.chain(methods) {
+        if let Some(func) = doc.functions.get(key) {
             let sig = user_signature(func, &doc.source).label;
             let rest = sig.split_once('(').map_or("", |(_, rest)| rest);
-            lines.push(format!("    {} func {}({rest}", visibility(method.is_public), method.name));
+            lines.push(format!("    {} {keyword} {name}({rest}", visibility(is_public)));
         }
     }
     format!("struct {} {{\n{}\n}}", symbol.plain_name(), lines.join("\n"))
@@ -420,12 +432,12 @@ fn struct_hover_at(doc: &DocumentState, declaration: Position) -> Option<String>
             continue;
         }
         if symbol.position == declaration {
-            return Some(with_doc(struct_label(doc, symbol), doc_comment(&doc.source, declaration)));
+            return Some(with_doc(struct_label(doc, symbol), doc_comment(doc, declaration)));
         }
         if let Some(field) = symbol.fields.iter().find(|f| f.position == declaration) {
             return Some(with_doc(
                 format!("{}.{}: {}", symbol.plain_name(), field.name, field.field_type),
-                doc_comment(&doc.source, declaration),
+                doc_comment(doc, declaration),
             ));
         }
     }
@@ -436,12 +448,12 @@ fn struct_hover_at(doc: &DocumentState, declaration: Position) -> Option<String>
 fn enum_hover_at(doc: &DocumentState, declaration: Position) -> Option<String> {
     for enumeration in doc.enums.values() {
         if enumeration.position == Some(declaration) {
-            return Some(with_doc(enum_label(enumeration), doc_comment(&doc.source, declaration)));
+            return Some(with_doc(enum_label(enumeration), doc_comment(doc, declaration)));
         }
         if let Some(member) = enumeration.members.iter().find(|m| m.position == Some(declaration)) {
             return Some(with_doc(
                 format!("{}.{}: enum<{}>! = {}", enumeration.name, member.name, enumeration.name, member.value),
-                doc_comment(&doc.source, declaration),
+                doc_comment(doc, declaration),
             ));
         }
     }
@@ -456,7 +468,7 @@ fn hover_markdown_for_token(doc: &DocumentState, kind: TokenKind, text: &str) ->
     if let Some(enumeration) = doc.enums.get(text).or_else(|| {
         builtin_enum_name(text).and_then(|name| doc.enums.get(name))
     }) {
-        let doc_text = enumeration.position.and_then(|p| doc_comment(&doc.source, p));
+        let doc_text = enumeration.position.and_then(|p| doc_comment(doc, p));
         return Some(with_doc(enum_label(enumeration), doc_text));
     }
     if let Some(info) = lookup_builtin_function(text) {
@@ -467,7 +479,7 @@ fn hover_markdown_for_token(doc: &DocumentState, kind: TokenKind, text: &str) ->
     }
     if let Some(func) = doc.functions.get(text) {
         let sig = user_signature(func, &doc.source);
-        return Some(with_doc(format!("func {}", sig.label), doc_comment(&doc.source, func.position)));
+        return Some(with_doc(format!("func {}", sig.label), doc_comment(doc, func.position)));
     }
     if let Some(m_info) = lookup_builtin_method(text) {
         return Some(code_block(&format!("method {}", builtin_method_signature(text, &m_info).label)));
@@ -599,6 +611,9 @@ enum CompletionContext {
     /// After `instance.`: the attributes and methods of a structure, private ones
     /// included when the instance is `this`.
     StructMember(String, bool),
+    /// After `Name.` where `Name` is a structure: its static members, private ones included
+    /// inside the structure.
+    StaticMember(String, bool),
     /// After `:` in a declaration, `<` of a generic, or `as`.
     Type,
     /// After `builtin<`: the resources of the system.
@@ -639,6 +654,10 @@ fn detect_context(doc: &DocumentState, before: &str, offset: u32) -> CompletionC
             && let Some(key) = Analyzer::struct_of_type(&sym.var_type)
         {
             return CompletionContext::StructMember(key.to_string(), owner == "this");
+        }
+        if let Some(key) = written_structure(doc, owner_text) {
+            let is_inside = doc.enclosing_item(offset).is_some_and(|item| item.name == owner);
+            return CompletionContext::StaticMember(key, is_inside);
         }
         let prev = head[..head.len() - 1].bytes().last();
         if !prev.is_some_and(|c| c.is_ascii_digit()) {
@@ -687,6 +706,19 @@ fn detect_context(doc: &DocumentState, before: &str, offset: u32) -> CompletionC
     CompletionContext::General
 }
 
+/// Internal name of the structure whose name ends `text`: `Enemy`, or `Alias::Enemy`.
+fn written_structure(doc: &DocumentState, text: &str) -> Option<String> {
+    let name = trailing_word(text);
+    let key = match text[..text.len() - name.len()].strip_suffix("::") {
+        Some(before) => {
+            let path = doc.import_paths.get(trailing_word(before))?;
+            format!("{}::{name}", path.strip_suffix(".apc").unwrap_or(path))
+        }
+        None => name.to_string(),
+    };
+    doc.structs.contains_key(&key).then_some(key)
+}
+
 fn in_specs_block(doc: &DocumentState, offset: u32) -> bool {
     doc.outline.iter().any(|item| {
         item.name == "specs" && item.selection.end < offset && offset < item.range.end
@@ -727,13 +759,14 @@ fn imported_item_completion(item: &ExportedItem) -> Completion {
     }
 }
 
-fn enum_member_items(items: &mut Vec<Completion>, enumeration: &EnumSymbol) {
+fn enum_member_items(items: &mut Vec<Completion>, doc: &DocumentState, enumeration: &EnumSymbol) {
     for member in &enumeration.members {
         items.push(Completion::new(
             &member.name,
             CK_ENUM_MEMBER,
             format!("enum<{}>! = {}", enumeration.name, member.value),
-        ));
+        )
+        .documentation(member.position.and_then(|p| doc_comment(doc, p))));
     }
 }
 
@@ -743,18 +776,46 @@ fn struct_member_items(
     symbol: &crate::core::structures::StructSymbol,
     with_private: bool,
 ) {
+    // The positions of an imported structure are those of another file.
+    let is_imported = symbol.name.contains("::");
+    let field_doc = |position| if is_imported { None } else { doc_comment(doc, position) };
     for field in symbol.fields.iter().filter(|f| f.is_public || with_private) {
-        items.push(Completion::new(&field.name, CK_PROPERTY, field.field_type.to_string()));
+        items.push(
+            Completion::new(&field.name, CK_PROPERTY, field.field_type.to_string())
+                .documentation(field_doc(field.position)),
+        );
     }
     for method in symbol.methods.iter().filter(|m| m.is_public || with_private) {
-        let detail = doc
-            .functions
-            .get(&method.function_key)
+        let function = doc.functions.get(&method.function_key);
+        let detail = function
             .map(|f| user_signature(f, &doc.source).label)
             .unwrap_or_default();
         items.push(
-            Completion::new(&method.name, CK_METHOD, detail).snippet(format!("{}(${{0}})", method.name)),
+            Completion::new(&method.name, CK_METHOD, detail)
+                .documentation(function.and_then(|f| field_doc(f.position)))
+                .snippet(format!("{}(${{0}})", method.name)),
         );
+    }
+}
+
+fn static_member_items(
+    items: &mut Vec<Completion>,
+    doc: &DocumentState,
+    symbol: &crate::core::structures::StructSymbol,
+    with_private: bool,
+) {
+    for member in symbol.statics.iter().filter(|m| m.is_public || with_private) {
+        let documentation = if symbol.name.contains("::") { None } else { doc_comment(doc, member.position) };
+        let item = if member.is_function {
+            let function = doc.functions.get(&member.key);
+            let detail = function.map(|f| user_signature(f, &doc.source).label).unwrap_or_default();
+            Completion::new(&member.name, CK_METHOD, detail).snippet(format!("{}(${{0}})", member.name))
+        } else {
+            let kind = if member.is_const { CK_CONSTANT } else { CK_PROPERTY };
+            let detail = member.value_type.as_ref().map(|ty| ty.to_string()).unwrap_or_default();
+            Completion::new(&member.name, kind, detail)
+        };
+        items.push(item.documentation(documentation));
     }
 }
 
@@ -869,7 +930,7 @@ fn general_items(items: &mut Vec<Completion>, doc: Option<&DocumentState>, offse
     let mut functions: Vec<&FunctionSymbol> = doc
         .functions
         .values()
-        .filter(|f| !f.name.contains(crate::nodes::declarations::structure::MEMBER_SEPARATOR))
+        .filter(|f| !f.name.contains(MEMBER_SEPARATOR))
         .collect();
     functions.sort_by_key(|f| f.position.start);
     for func in functions {
@@ -877,16 +938,66 @@ fn general_items(items: &mut Vec<Completion>, doc: Option<&DocumentState>, offse
         let sig = user_signature(func, &doc.source);
         items.push(
             Completion::new(&func.name, CK_FUNCTION, sig.label)
-                .documentation(doc_comment(&doc.source, func.position))
+                .documentation(doc_comment(doc, func.position))
                 .snippet(format!("{}(${{0}})", func.name)),
         );
     }
     for sym in visible_symbols(doc, offset) {
-        if !seen.insert(sym.name.as_str()) {
+        if sym.name.contains(MEMBER_SEPARATOR) || !seen.insert(sym.name.as_str()) {
             continue;
         }
         let kind = if sym.is_const { CK_CONSTANT } else { CK_VARIABLE };
-        items.push(Completion::new(&sym.name, kind, sym.var_type.to_string()));
+        items.push(
+            Completion::new(&sym.name, kind, sym.var_type.to_string()).documentation(doc_comment(doc, sym.position)),
+        );
+    }
+}
+
+/// Completion inside a comment: the commands after `@` or `\\`, and the parameters of the
+/// documented function after `@param`.
+fn doc_comment_items(items: &mut Vec<Completion>, doc: &DocumentState, comment: Position, offset: u32) {
+    let before = doc.source.text_from(Position::init(comment.start, offset)).unwrap_or("");
+    let line = before.rsplit('\n').next().unwrap_or("");
+    let head = &line[..line.len() - trailing_word(line).len()];
+
+    if let Some(marker) = head.chars().next_back().filter(|c| matches!(c, '@' | '\\')) {
+        // `me@example.com` is not a command.
+        if head[..head.len() - 1].ends_with(|c: char| !c.is_whitespace() && !matches!(c, '*' | '/' | '!' | '<')) {
+            return;
+        }
+        // The lines a snippet adds stay in the comment.
+        let margin = if before.starts_with("//") {
+            format!("\n{} ", &before[..3])
+        } else if line.trim_start().starts_with("/*") {
+            "\n * ".to_string()
+        } else if line.trim_start().starts_with('*') {
+            "\n* ".to_string()
+        } else {
+            "\n".to_string()
+        };
+        for &(name, snippet, description) in BLOCK_COMMANDS {
+            let snippet = snippet.replace('\n', &margin).replace('@', if marker == '@' { "@" } else { "\\\\" });
+            items.push(Completion::new(name, CK_KEYWORD, description).snippet(snippet));
+        }
+        return;
+    }
+
+    let command = head.trim_end();
+    let command = command.strip_suffix(']').and_then(|c| c.rsplit_once('[')).map_or(command, |(c, _)| c);
+    if command.len() == head.len() || !(command.ends_with("@param") || command.ends_with("\\param")) {
+        return;
+    }
+    let Some(function) =
+        doc.own_functions().filter(|f| f.position.start >= comment.end).min_by_key(|f| f.position.start)
+    else {
+        return;
+    };
+    let gap = doc.source.text_from(Position::init(comment.end, function.position.start)).unwrap_or("");
+    if gap.contains(['{', '}', '=']) {
+        return;
+    }
+    for param in &function.params {
+        items.push(Completion::new(&param.name, CK_VARIABLE, param.param_type.to_string()));
     }
 }
 
@@ -900,22 +1011,34 @@ pub fn compute_completion(documents: &HashMap<String, DocumentState>, payload: &
                 .source
                 .text_from(Position::init(0, offset))
                 .unwrap_or("");
+            let comments = doc.comments();
+            if comments.comment_at(offset).is_some() || before.ends_with(['@', '\\']) {
+                if let Some(comment) = comments.doc_comment_at(offset) {
+                    doc_comment_items(&mut items, doc, comment, offset);
+                }
+                return completion_json(&items);
+            }
             match detect_context(doc, before, offset) {
                 CompletionContext::Package => package_items(&mut items),
                 CompletionContext::Import(alias) => {
                     for item in doc.imported_items.get(&alias).into_iter().flatten() {
-                        items.push(imported_item_completion(item));
+                        items.push(imported_item_completion(item).documentation(imported_doc(doc, &alias, &item.name)));
                     }
                 }
                 CompletionContext::Method => method_items(&mut items),
                 CompletionContext::EnumMember(name) => {
                     if let Some(enumeration) = doc.enums.get(&name) {
-                        enum_member_items(&mut items, enumeration);
+                        enum_member_items(&mut items, doc, enumeration);
                     }
                 }
                 CompletionContext::StructMember(key, with_private) => {
                     if let Some(symbol) = doc.structs.get(&key) {
                         struct_member_items(&mut items, doc, symbol, with_private);
+                    }
+                }
+                CompletionContext::StaticMember(key, with_private) => {
+                    if let Some(symbol) = doc.structs.get(&key) {
+                        static_member_items(&mut items, doc, symbol, with_private);
                     }
                 }
                 CompletionContext::Type => type_items(&mut items, Some(doc)),
@@ -936,6 +1059,10 @@ pub fn compute_completion(documents: &HashMap<String, DocumentState>, payload: &
         }
     }
 
+    completion_json(&items)
+}
+
+fn completion_json(items: &[Completion]) -> String {
     let json: Vec<String> = items.iter().map(Completion::to_json).collect();
     format!("[{}]", json.join(","))
 }
@@ -943,6 +1070,11 @@ pub fn compute_completion(documents: &HashMap<String, DocumentState>, payload: &
 // ---------------------------------------------------------------------------
 // Signature help
 // ---------------------------------------------------------------------------
+
+fn documentation_json(text: Option<&str>) -> String {
+    text.map(|d| format!(r#","documentation":{{"kind":"markdown","value":"{}"}}"#, escape_json(d)))
+        .unwrap_or_default()
+}
 
 fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
@@ -996,12 +1128,22 @@ pub fn compute_signature_help(
     let name = doc.source.text_from(name_tok.position)?;
     let before = open_idx.checked_sub(2).and_then(|i| tokens.get(i)).map(|t| t.kind);
 
+    let mut param_docs: Vec<Option<String>> = Vec::new();
     let (sig, documentation) = if before == Some(TokenKind::DoubleColon) {
         let info = lookup_builtin_function(name)?;
         (builtin_signature(name, &info), None)
     } else if before == Some(TokenKind::Dot) {
-        let info = lookup_builtin_method(name)?;
-        (builtin_method_signature(name, &info), None)
+        // `Structure.function(`
+        let start = tokens[open_idx - 2].position.start;
+        let owner = doc.source.text_from(Position::init(0, start)).and_then(|text| written_structure(doc, text));
+        let member = owner.and_then(|key| doc.structs.get(&key)).and_then(|symbol| symbol.static_member(name));
+        if let Some(function) = member.and_then(|member| doc.functions.get(&member.key)) {
+            let is_imported = function.name.contains("::");
+            (user_signature(function, &doc.source), if is_imported { None } else { doc_comment(doc, function.position) })
+        } else {
+            let info = lookup_builtin_method(name)?;
+            (builtin_method_signature(name, &info), None)
+        }
     } else if name == ERROR_CONSTRUCTOR_NAME {
         (
             error_constructor_signature(&doc.source),
@@ -1017,13 +1159,25 @@ pub fn compute_signature_help(
         }
         (
             function_value_signature(name, &sym.var_type)?,
-            doc_comment(&doc.source, sym.position),
+            doc_comment(doc, sym.position),
         )
     } else {
         let func = doc.functions.get(name)?;
+        let documentation = doc.documentation(func.position);
+        param_docs = func
+            .params
+            .iter()
+            .map(|p| {
+                documentation
+                    .as_ref()
+                    .and_then(|d| d.param(&p.name))
+                    .map(|p| blocks_to_markdown(&p.text))
+                    .filter(|text| !text.is_empty())
+            })
+            .collect();
         (
             user_signature(func, &doc.source),
-            doc_comment(&doc.source, func.position),
+            documentation.map(|d| d.to_markdown_without_params()).filter(|d| !d.is_empty()),
         )
     };
 
@@ -1035,15 +1189,15 @@ pub fn compute_signature_help(
     let params: Vec<String> = sig
         .params
         .iter()
-        .map(|&(start, end)| {
+        .enumerate()
+        .map(|(i, &(start, end))| {
             let s = utf16_len(&sig.label[..start]);
             let e = utf16_len(&sig.label[..end]);
-            format!(r#"{{"label":[{s},{e}]}}"#)
+            let documentation = documentation_json(param_docs.get(i).and_then(|d| d.as_deref()));
+            format!(r#"{{"label":[{s},{e}]{documentation}}}"#)
         })
         .collect();
-    let documentation = documentation
-        .map(|d| format!(r#","documentation":{{"kind":"markdown","value":"{}"}}"#, escape_json(&d)))
-        .unwrap_or_default();
+    let documentation = documentation_json(documentation.as_deref());
 
     Some(format!(
         r#"{{"signatures":[{{"label":"{}"{documentation},"parameters":[{}]}}],"activeSignature":0,"activeParameter":{active}}}"#,
@@ -1135,7 +1289,11 @@ pub fn compute_semantic_tokens(
                 Some((ST_FUNCTION, declaration))
             }
         } else if let Some(sym) = doc.symbol_declared_at(r.declaration) {
-            let ty = if sym.is_parameter { ST_PARAMETER } else { ST_VARIABLE };
+            let ty = match sym.is_parameter {
+                true => ST_PARAMETER,
+                false if sym.name.contains(MEMBER_SEPARATOR) => ST_PROPERTY,
+                false => ST_VARIABLE,
+            };
             let readonly = if sym.is_const { MOD_READONLY } else { 0 };
             Some((ty, declaration | readonly))
         } else {
@@ -1229,7 +1387,10 @@ pub fn compute_semantic_tokens(
         {
             Some((ST_PROPERTY, 0))
         } else if (text == PUBLIC_KEYWORD || text == PRIVATE_KEYWORD)
-            && matches!(next_kind, Some(TokenKind::Var | TokenKind::Const | TokenKind::Func))
+            && (matches!(next_kind, Some(TokenKind::Var | TokenKind::Const | TokenKind::Func))
+                || doc.tokens.get(idx + 1).and_then(|t| doc.source.text_from(t.position)) == Some(STATIC_KEYWORD))
+            || text == STATIC_KEYWORD
+                && matches!(next_kind, Some(TokenKind::Var | TokenKind::Const | TokenKind::Func))
         {
             // Visibility of a structure member.
             Some((ST_KEYWORD, 0))

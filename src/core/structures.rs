@@ -5,13 +5,14 @@ use std::collections::{HashMap, HashSet};
 use apica_common::bytecodes::TypeBytecode;
 use apica_common::constants::app_info::{APP_INFO_FIELDS, APP_INFO_STRUCT_NAME};
 use apica_common::constants::move_result::{MOVE_RESULT_FIELDS, MOVE_RESULT_STRUCT_NAME};
+use apica_common::constants::particles::{PARTICLE_CONFIG_FIELDS, PARTICLE_CONFIG_STRUCT_NAME};
 use apica_common::operations::repr_type;
 use apica_common::utils::InternalError;
 use apica_common::values::TypeValue;
 use crate::core::analyzer::Analyzer;
 use crate::nodes::declarations::func_decl::NodeFunctionDeclaration;
 use crate::nodes::declarations::structure::{
-    InstanceLayout, MemberKind, NodeStructDeclaration, THIS_NAME, display_function_name,
+    InstanceLayout, MemberKind, NodeStructDeclaration, THIS_NAME, display_name,
 };
 use crate::nodes::node::{Node, NodeContent};
 use crate::utils::position::Position;
@@ -38,6 +39,21 @@ pub struct StructMethodSymbol {
     pub position: Position,
 }
 
+/// A member of the structure itself (`Enemy.MAX_LIFE`, `Vector2.zero()`).
+#[derive(Debug, Clone)]
+pub struct StructStaticSymbol {
+    pub name: String,
+    /// Internal name of the function or of the global variable behind it.
+    pub key: String,
+    pub is_public: bool,
+    pub is_function: bool,
+    /// Of a `static const` attribute.
+    pub is_const: bool,
+    /// Type of an attribute, known once its declaration is analyzed.
+    pub value_type: Option<TypeValue>,
+    pub position: Position,
+}
+
 #[derive(Debug, Clone)]
 pub struct StructConstructorSymbol {
     pub function_key: String,
@@ -55,12 +71,17 @@ pub struct StructSymbol {
     pub fields: Vec<StructFieldSymbol>,
     pub methods: Vec<StructMethodSymbol>,
     pub constructors: Vec<StructConstructorSymbol>,
+    pub statics: Vec<StructStaticSymbol>,
 }
 
 impl StructSymbol {
-    /// The builtin structure `name`: read-only public attributes (name and type), no
-    /// constructor (only the system builds instances).
-    fn builtin(name: &str, fields: impl Iterator<Item = (&'static str, TypeValue)>) -> Self {
+    /// The builtin structure `name`: public attributes (name and type), read-only unless
+    /// `is_modifiable`, no constructor (only the system builds instances).
+    fn builtin(
+        name: &str,
+        is_modifiable: bool,
+        fields: impl Iterator<Item = (&'static str, TypeValue)>,
+    ) -> Self {
         Self {
             name: name.to_string(),
             position: Position::empty(),
@@ -69,7 +90,7 @@ impl StructSymbol {
                     name: name.to_string(),
                     position: Position::empty(),
                     is_public: true,
-                    is_const: true,
+                    is_const: !is_modifiable,
                     field_type,
                     default_value: None,
                     has_default: false,
@@ -77,6 +98,7 @@ impl StructSymbol {
                 .collect(),
             methods: Vec::new(),
             constructors: Vec::new(),
+            statics: Vec::new(),
         }
     }
 
@@ -86,10 +108,21 @@ impl StructSymbol {
             .iter()
             .map(|field| (field.name, TypeValue::new(field.field_type, field.spec.is_some())));
         let move_result = MOVE_RESULT_FIELDS.iter().map(|&(name, kind)| (name, TypeValue::new(kind, false)));
-        [Self::builtin(APP_INFO_STRUCT_NAME, app_info), Self::builtin(MOVE_RESULT_STRUCT_NAME, move_result)]
-            .into_iter()
-            .map(|symbol| (symbol.name.clone(), symbol))
-            .collect()
+        let particles = PARTICLE_CONFIG_FIELDS.iter().map(|field| {
+            let ty = match field.handle {
+                Some(handle) => TypeValue::handle(handle, false),
+                None => TypeValue::new(field.kind, false),
+            };
+            (field.name, ty)
+        });
+        [
+            Self::builtin(APP_INFO_STRUCT_NAME, false, app_info),
+            Self::builtin(MOVE_RESULT_STRUCT_NAME, false, move_result),
+            Self::builtin(PARTICLE_CONFIG_STRUCT_NAME, true, particles),
+        ]
+        .into_iter()
+        .map(|symbol| (symbol.name.clone(), symbol))
+        .collect()
     }
 
     pub fn field(&self, name: &str) -> Option<(usize, &StructFieldSymbol)> {
@@ -98,6 +131,15 @@ impl StructSymbol {
 
     pub fn method(&self, name: &str) -> Option<&StructMethodSymbol> {
         self.methods.iter().find(|m| m.name == name)
+    }
+
+    pub fn static_member(&self, name: &str) -> Option<&StructStaticSymbol> {
+        self.statics.iter().find(|member| member.name == name)
+    }
+
+    /// Whether a member of any kind is named `name`.
+    fn has_member(&self, name: &str) -> bool {
+        self.field(name).is_some() || self.method(name).is_some() || self.static_member(name).is_some()
     }
 
     pub fn plain_name(&self) -> &str {
@@ -113,6 +155,18 @@ pub struct CurrentMember {
     pub function_key: String,
     /// Constant attributes assigned so far by the constructor being analyzed.
     pub const_assignments: HashMap<String, usize>,
+}
+
+impl CurrentMember {
+    /// Code of the structure `struct_key` that has no instance: the value of an attribute.
+    pub fn of_structure(struct_key: String) -> Self {
+        Self {
+            struct_key,
+            kind: MemberKind::Static,
+            function_key: String::new(),
+            const_assignments: HashMap::new(),
+        }
+    }
 }
 
 /// What a method does to its instance, found while its body is analyzed.
@@ -217,6 +271,7 @@ impl Analyzer<'_> {
                     fields: Vec::new(),
                     methods: Vec::new(),
                     constructors: Vec::new(),
+                    statics: Vec::new(),
                 },
             );
         }
@@ -245,10 +300,11 @@ impl Analyzer<'_> {
                     self.report_error(
                         field.position,
                         format!(
-                            "Invalid type {} for attribute `{}` of `{}`",
+                            "Invalid type {} for attribute `{}` of `{}`{}",
                             field.field_type.repr(),
                             field.name,
-                            decl.name
+                            decl.name,
+                            self.type_hint(&field.field_type)
                         ),
                     );
                     Self::make_simple_type(TypeBytecode::Any, true)
@@ -308,18 +364,24 @@ impl Analyzer<'_> {
                     });
                 }
             }
-            MemberKind::Method => {
-                if symbol.field(&member.member_name).is_some() || symbol.method(&member.member_name).is_some() {
-                    self.report_error(
-                        pos,
-                        format!(
-                            "`{}` already has a member named `{}`",
-                            member.struct_name, member.member_name
-                        ),
-                    );
+            MemberKind::Method | MemberKind::Static => {
+                if symbol.has_member(&member.member_name) {
+                    self.report_duplicate_member(pos, &member.struct_name, &member.member_name);
                     return;
                 }
                 if let Some(symbol) = self.structs.get_mut(&struct_key) {
+                    if member.kind == MemberKind::Static {
+                        symbol.statics.push(StructStaticSymbol {
+                            name: member.member_name.clone(),
+                            key: function_key,
+                            is_public: member.is_public,
+                            is_function: true,
+                            is_const: false,
+                            value_type: None,
+                            position: pos,
+                        });
+                        return;
+                    }
                     symbol.methods.push(StructMethodSymbol {
                         name: member.member_name.clone(),
                         function_key,
@@ -329,6 +391,74 @@ impl Analyzer<'_> {
                 }
             }
         }
+    }
+
+    fn report_duplicate_member(&mut self, pos: Position, structure: &str, member: &str) {
+        self.report_error(pos, format!("`{structure}` already has a member named `{member}`"));
+    }
+
+    /// Adds the static attributes of the current module to their structures.
+    pub(crate) fn register_static_attributes(&mut self, root: &[Node]) {
+        for node in root {
+            let NodeContent::VarConstDecl(decl) = &node.content else {
+                continue;
+            };
+            let Some(member) = &decl.member else {
+                continue;
+            };
+            let struct_key = self.qualify(&member.struct_name);
+            let key = self.qualify(&decl.name);
+            let Some(symbol) = self.structs.get_mut(&struct_key) else {
+                continue;
+            };
+            if symbol.has_member(&member.member_name) {
+                self.report_duplicate_member(node.position, &member.struct_name, &member.member_name);
+                continue;
+            }
+            symbol.statics.push(StructStaticSymbol {
+                name: member.member_name.clone(),
+                key,
+                is_public: member.is_public,
+                is_function: false,
+                is_const: decl.is_const,
+                value_type: None,
+                position: node.position,
+            });
+        }
+    }
+
+    /// Records the type of the static attribute whose internal name is `name`.
+    pub fn set_static_type(&mut self, structure: &str, name: &str, value_type: &TypeValue) {
+        let (struct_key, key) = (self.qualify(structure), self.qualify(name));
+        if let Some(symbol) = self.structs.get_mut(&struct_key)
+            && let Some(member) = symbol.statics.iter_mut().find(|member| member.key == key)
+        {
+            member.value_type = Some(value_type.clone());
+        }
+    }
+
+    /// Structure named by `node` when it is the left side of `Name.member`, not shadowed by a
+    /// variable.
+    pub fn struct_access_target(&self, node: &Node) -> Option<String> {
+        match &node.content {
+            NodeContent::VarConstCall(call) if self.lookup_symbol(&call.name).is_none() => {
+                self.resolve_struct_name(&call.name)
+            }
+            NodeContent::PackageCall(package) => {
+                let (path, inner) = package.flatten();
+                let NodeContent::VarConstCall(call) = &inner.content else {
+                    return None;
+                };
+                self.resolve_struct_name(&format!("{}::{}", path.join("::"), call.name))
+            }
+            _ => None,
+        }
+    }
+
+    /// Name of `key` in the current module: without the prefix of the module if it is its own.
+    pub fn name_here(&self, key: &str) -> String {
+        let plain = Self::plain_name(key);
+        if self.qualify(plain) == key { plain.to_string() } else { key.to_string() }
     }
 
     /// Reports the structures of the current module that have no constructor.
@@ -361,7 +491,10 @@ impl Analyzer<'_> {
             let Some((_, field_symbol)) = symbol.field(&field.name) else {
                 continue;
             };
-            expr.analyze(self)?;
+            let outer_member = self.current_member.replace(CurrentMember::of_structure(key.clone()));
+            let result = expr.analyze(self);
+            self.current_member = outer_member;
+            result?;
             let actual = expr.effective().info.associated_type.clone();
             if expr.effective().info.is_void {
                 self.report_error(expr.position, "Cannot use a void expression as default value");
@@ -394,6 +527,9 @@ impl Analyzer<'_> {
     pub(crate) fn enter_member(&mut self, decl: &NodeFunctionDeclaration, pos: Position) -> Option<Option<CurrentMember>> {
         let member = decl.member.as_ref()?;
         let struct_key = self.qualify(&member.struct_name);
+        if member.kind == MemberKind::Static {
+            return Some(self.current_member.replace(CurrentMember::of_structure(struct_key)));
+        }
         let this_type = TypeValue::with_contained(
             TypeBytecode::Reference,
             false,
@@ -408,6 +544,7 @@ impl Analyzer<'_> {
                 is_parameter: true,
                 var_type: this_type,
                 const_value: None,
+                known_content: None,
                 position: pos,
                 used: true,
                 mutated: true,
@@ -548,7 +685,7 @@ impl Analyzer<'_> {
             }
             PlaceRoot::Variable { name, is_const } => {
                 if *is_const {
-                    self.report_error(pos, format!("Cannot modify an attribute of the constant `{name}`"));
+                    self.report_error(pos, format!("Cannot modify an attribute of the constant `{}`", display_name(name)));
                     return;
                 }
                 self.mark_symbol_mutated(name);
@@ -630,7 +767,7 @@ impl Analyzer<'_> {
             }
             PlaceRoot::Variable { name, is_const } => {
                 if *is_const {
-                    Some(format!("the constant `{name}`"))
+                    Some(format!("the constant `{}`", display_name(name)))
                 } else {
                     let name = name.clone();
                     self.mark_symbol_mutated(&name);
@@ -686,7 +823,7 @@ impl Analyzer<'_> {
                 check.position,
                 format!(
                     "`{}` modifies its instance and cannot be called on {}",
-                    display_function_name(&check.method_key),
+                    display_name(&check.method_key),
                     check.reason
                 ),
             );
@@ -728,7 +865,7 @@ impl Analyzer<'_> {
 }
 
 /// Whether running `node` always assigns `this.field` (a sequence that assigns it, or
-/// an `if` / `else` or a `switch` with a `default` whose every branch does).
+/// an `if` / `else`, or a `switch` that always runs a branch, whose every branch does).
 fn assigns_field(node: &Node, field: &str) -> bool {
     match &node.content {
         NodeContent::Compound(compound) => compound.nodes.iter().any(|n| assigns_field(n, field)),
@@ -738,7 +875,7 @@ fn assigns_field(node: &Node, field: &str) -> bool {
         }
         NodeContent::Switch(switch) => {
             switch.cases.iter().all(|case| assigns_field(&case.body, field))
-                && switch.default_body.as_deref().is_some_and(|d| assigns_field(d, field))
+                && switch.default_body.as_deref().map_or(switch.is_exhaustive, |d| assigns_field(d, field))
         }
         NodeContent::BinaryOp(op) if op.operator == TokenKind::Equals => {
             let NodeContent::BinaryOp(access) = &op.left.content else {

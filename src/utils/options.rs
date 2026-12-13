@@ -16,9 +16,10 @@ pub enum ApicOptionKind {
     Pack = 10,
     AssetDirectories = 11,
     NoDebugInfo = 12,
+    Doc = 13,
 }
 
-const OPTION_COUNT: usize = 13;
+const OPTION_COUNT: usize = 14;
 
 #[derive(Clone, Copy)]
 enum FlagAction {
@@ -50,6 +51,7 @@ impl ApicOptions {
             "version" => ApicOptionKind::Version,
             "lsp" => ApicOptionKind::Lsp,
             "pack" => ApicOptionKind::Pack,
+            "doc" => ApicOptionKind::Doc,
             _ => {
                 s.set(ApicOptionKind::Bad, opt_err::OPT_UNKNOWN_COMMAND);
                 return s;
@@ -84,7 +86,8 @@ impl ApicOptions {
                     "--no-debug" if cmd == ApicOptionKind::Build => {
                         FlagAction::Toggle(ApicOptionKind::NoDebugInfo)
                     }
-                    "--nodes" => FlagAction::Toggle(ApicOptionKind::ShowNodes),
+                    // Nothing to show: `doc` only reads the declarations.
+                    "--nodes" if cmd != ApicOptionKind::Doc => FlagAction::Toggle(ApicOptionKind::ShowNodes),
                     "--werror" => FlagAction::Toggle(ApicOptionKind::WarningsAsErrors),
                     _ => return s.fail_fmt(format!("{}: `{arg}`", opt_err::OPT_INVALID_OPTION)),
                 };
@@ -179,6 +182,15 @@ mod tests {
         assert!(ApicOptions::init(&["apic", "pack", "-i", "out.apb"]).asset_directories().is_empty());
         // `-a` only belongs to `pack`.
         assert!(ApicOptions::init(&["apic", "build", "-a", "assets"]).has(ApicOptionKind::Bad));
+    }
+
+    #[test]
+    fn doc_takes_an_input_and_an_output() {
+        let opts = ApicOptions::init(&["apic", "doc", "-i", "src/main.apc", "-o", "doc/index.html", "--werror"]);
+        assert!(!opts.has(ApicOptionKind::Bad));
+        assert!(opts.has(ApicOptionKind::Doc));
+        assert_eq!(opts.option(ApicOptionKind::OutputPath), Some("doc/index.html"));
+        assert!(ApicOptions::init(&["apic", "doc", "--nodes"]).has(ApicOptionKind::Bad));
     }
 
     #[test]

@@ -4,11 +4,16 @@ use apica_common::constants::files::BUILTIN_PACKAGE_NAME;
 use apica_common::utils::InternalError;
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
+use crate::core::folding;
+use crate::core::walk::place_root;
 use crate::nodes::node::{Node, NodeContent, NodeInfo};
 use crate::nodes::literals::literal::NodeLiteral;
 use crate::utils::constants::builtin_functions::ReturnDetail;
+use crate::utils::suggest;
+use crate::utils::constants::builtin_functions::{ALL_BUILTIN_NAMES, BUILTIN_CONSTANTS};
 use crate::utils::constants::{lookup_builtin_constant, lookup_builtin_function};
 use crate::utils::optimized::OptimizedResultModifier;
+use crate::utils::position::Position;
 use apica_common::values::{TypeValue, Value};
 use crate::utils::indent::calculate_indent;
 
@@ -102,7 +107,11 @@ impl NodePackageCall {
                 let Some(b_info) = lookup_builtin_function(&fn_call.name) else {
                     analyzer.report_error(
                         next_pos,
-                        format!("Unknown builtin function `APICA::{}`", fn_call.name),
+                        format!(
+                            "Unknown builtin function `APICA::{}`{}",
+                            fn_call.name,
+                            suggest::hint(&fn_call.name, ALL_BUILTIN_NAMES.iter().copied())
+                        ),
                     );
                     info.associated_type = Analyzer::make_simple_type(TypeBytecode::Any, true);
                     return Ok(());
@@ -137,8 +146,9 @@ impl NodePackageCall {
                                     analyzer.report_error(
                                         param_node.position,
                                         format!(
-                                            "Unknown parameter `{arg_name}` for builtin `APICA::{}`",
-                                            fn_call.name
+                                            "Unknown parameter `{arg_name}` for builtin `APICA::{}`{}",
+                                            fn_call.name,
+                                            suggest::hint(arg_name, b_info.params.iter().map(|p| p.name))
                                         ),
                                     );
                                     valid_mapping = false;
@@ -177,6 +187,8 @@ impl NodePackageCall {
                                     ),
                                 );
                             }
+                        } else if expected_type.kind == TypeBytecode::Reference {
+                            check_tween_target(&param.expression, param_node.position, analyzer);
                         } else if !Analyzer::is_type_compatible(&expected_type, actual_type) {
                             analyzer.report_error(
                                 param_node.position,
@@ -216,6 +228,9 @@ impl NodePackageCall {
                     lit_node.info.optimized_modifier = OptimizedResultModifier::LITERAL;
                     info.optimized_result = Some(Box::new(lit_node));
                 }
+                if fn_call.parameters.len() == b_info.params.len() {
+                    folding::fold_function(b_info.bytecode, &fn_call.parameters, info, next_pos);
+                }
                 return Ok(());
             }
 
@@ -237,7 +252,8 @@ impl NodePackageCall {
                     let example = enumeration.members.first().map_or("", |m| m.name.as_str());
                     format!("Enumeration `{full_name}` is not a value: use one of its members, such as `{full_name}.{example}`")
                 } else {
-                    format!("Unknown builtin constant `{full_name}`")
+                    let constants = BUILTIN_CONSTANTS.iter().map(|(name, _)| *name);
+                    format!("Unknown builtin constant `{full_name}`{}", suggest::hint(&vc.name, constants))
                 };
                 analyzer.report_error(next_pos, message);
                 info.associated_type = Analyzer::make_simple_type(TypeBytecode::Any, true);
@@ -262,6 +278,35 @@ impl NodePackageCall {
         emitter.write_op(ApicaBytecode::MemberAccess)?;
         emitter.write_string(&self.package_name)?;
         self.next.emit(emitter)
+    }
+}
+
+/// The first argument of `APICA::Tween` must designate a number that still exists in the next
+/// frames: a global, or an attribute or an element of one.
+fn check_tween_target(target: &Node, position: Position, analyzer: &mut Analyzer) {
+    let ty = target.effective().info.associated_type.clone();
+    let is_accepted = ty.kind == TypeBytecode::Any
+        || ty.kind == TypeBytecode::Reference && !ty.is_nullable && ty.contained.first().is_some_and(is_number);
+    if !is_accepted {
+        analyzer.report_error(
+            position,
+            format!(
+                "Parameter `target` of `APICA::Tween` expects a reference to a non-null number (`&score`), got {}",
+                apica_common::operations::repr_type(&ty)
+            ),
+        );
+        return;
+    }
+    let NodeContent::UnaryOp(op) = &target.effective().content else {
+        return;
+    };
+    if let Some((name, false)) = place_root(&op.operand)
+        && analyzer.lookup_symbol(name).is_some_and(|symbol| !symbol.is_global)
+    {
+        analyzer.report_error(
+            position,
+            format!("`APICA::Tween` cannot change the local `{name}`, which disappears before the next frame: use a global"),
+        );
     }
 }
 

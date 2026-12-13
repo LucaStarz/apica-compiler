@@ -3,8 +3,9 @@ use apica_common::bytecodes::ApicaBytecode;
 use apica_common::constants::errors::CAST_ERROR;
 use apica_common::utils::InternalError;
 use apica_common::values::Value;
-use crate::core::emitter::Emitter;
-use crate::nodes::node::Node;
+use crate::core::emitter::{Emitter, VariableEntry};
+use crate::nodes::literals::literal::NodeLiteral;
+use crate::nodes::node::{Node, NodeContent};
 use crate::utils::indent::calculate_indent;
 use crate::utils::position::Position;
 
@@ -70,16 +71,13 @@ impl NodeEnumChecker {
         emitter.write_u16(0)?;
         emitter.write_bool(false)?;
 
+        let value = VariableEntry { slot: 0, is_global: false };
         let mut found_patches = Vec::with_capacity(self.values.len() + 1);
         let candidates = std::iter::once(Value::Null)
             .chain(self.values.iter().map(|&v| Value::UnsignedInteger(Some(v))));
         for candidate in candidates {
-            emitter.write_op(ApicaBytecode::LoadVar)?;
-            emitter.write_u16(0)?;
-            emitter.write_value(&candidate)?;
-            emitter.write_op(ApicaBytecode::Equals)?;
-            emitter.write_op(ApicaBytecode::JumpIfTrue)?;
-            found_patches.push(emitter.emit_jump_placeholder()?);
+            let candidate = Node::create(NodeContent::Literal(NodeLiteral { value: candidate }), Position::empty());
+            found_patches.push(emitter.emit_jump_on_equality(value, &candidate, true)?);
         }
 
         emitter.write_value(&Value::string(CAST_ERROR))?;

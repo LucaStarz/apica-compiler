@@ -1,0 +1,66 @@
+// Suspicious code that still runs: the compiler warns about it, and what it leaves out changes
+// nothing.
+specs {
+    id: "test_mistakes",
+    title: "Test Mistakes",
+    version: "1.0.0",
+    logger: true,
+}
+
+var calls: int! = 0
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LogError("ASSERT FAILED: ", msg)
+}
+
+func next(_step: int!, unused: int! = 2): int! {
+    calls++
+    return calls
+}
+
+struct Counter {
+    private var value: int! = 4
+    private var forgotten: int! = next(1)
+
+    public constructor() {}
+    public func get(): int! { return this.value }
+    private func never(): int! { return next(3) }
+}
+
+entry init {
+    const n: int! = next(1)
+    const u: uint! = n as uint!
+    assert_true(n == 1 && u >= 0 && n == n && !(n == null), "comparisons")
+    assert_true(!(n > 5 && n < 2) && (n > 0 || n < 3), "chains")
+
+    var branch: string! = ""
+    if (n > 3) { branch += "a" } else if (n == 1) { branch += "b" } else if (n > 3) { branch += "c" }
+    if (n > 3) { branch += "d" } else { branch += "d" }
+    assert_true(branch == "bd", "branches")
+
+    // The condition is still evaluated when it can do something.
+    if (next(1) > 5) {}
+    if (n > 5) {}
+    assert_true(calls == 2, "empty if")
+    branch = branch
+    var list: list<int!>! = [1, 2]
+    list[0] = list[0]
+    assert_true(branch == "bd" && list as string == "[1, 2]", "own value")
+
+    try { throw error("Hidden") } catch (e: error) {}
+    while (n > 5) calls++
+    assert_true(calls == 2, "loop that would never end")
+    assert_true(0.1 + 0.2 != 0.3, "floats")
+    const computed: float! = n as float! / 10.0
+    assert_true(computed + 0.2 != 0.3, "computed floats")
+    assert_true(18446744073709551615 + 1 == 0, "overflow")
+
+    const counter = Counter()
+    assert_true(counter.get() == 4 && calls == 3, "unused members")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

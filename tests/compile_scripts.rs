@@ -1,7 +1,8 @@
 //! APC compilation tests.
 //!
 //! Every `tests/apc/**/*.apc` file must compile without errors or warnings
-//! (`apic build --werror`).
+//! (`apic build --werror`). Those of `tests/warnings` hold suspicious code: they compile with
+//! warnings.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,14 +21,14 @@ fn collect_apc_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn compile(apc_path: &Path, apb_path: &Path) -> Result<(), String> {
+fn compile(apc_path: &Path, apb_path: &Path, options: &[&str]) -> Result<(), String> {
     let output = Command::new(env!("CARGO_BIN_EXE_apic"))
         .arg("build")
         .arg("-i")
         .arg(apc_path)
         .arg("-o")
         .arg(apb_path)
-        .arg("--werror")
+        .args(options)
         .output()
         .map_err(|e| format!("Failed to run apic: {e}"))?;
 
@@ -61,7 +62,7 @@ fn compile_all_apica_scripts() {
             let out_path = out_dir.join(rel_path).with_extension("apb");
             fs::create_dir_all(out_path.parent().unwrap()).unwrap();
 
-            compile(apc_path, &out_path)
+            compile(apc_path, &out_path, &["--werror"])
                 .err()
                 .map(|msg| format!("{}: {msg}", rel_path.display()))
         })
@@ -74,4 +75,15 @@ fn compile_all_apica_scripts() {
         apc_files.len(),
         failures.join("\n\n")
     );
+}
+
+#[test]
+fn mistakes_are_only_warnings() {
+    for (script, warning) in [("dead_code", "never runs and is not compiled"), ("mistakes", "This `catch` hides the error")] {
+        let apc_path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/warnings/{script}.apc"));
+        let apb_path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{script}.apb"));
+        compile(&apc_path, &apb_path, &[]).unwrap();
+        let message = compile(&apc_path, &apb_path, &["--werror"]).unwrap_err();
+        assert!(message.contains(warning), "{message}");
+    }
 }

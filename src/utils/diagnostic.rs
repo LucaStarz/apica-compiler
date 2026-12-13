@@ -56,6 +56,8 @@ impl Diagnostic {
             return Ok(());
         };
 
+        // "Did you mean `x`?" needs nothing after it.
+        let end = if self.message.ends_with('?') { "" } else { "." };
         if infos.line_start == infos.line_end {
             let Some(line_text) = source.line_text(infos.line_start) else {
                 return Ok(());
@@ -77,7 +79,7 @@ impl Diagnostic {
             }
             writeln!(
                 io,
-                "\n[At line {}, column {}-{}]: {}.\x1b[0m",
+                "\n[At line {}, column {}-{}]: {}{end}\x1b[0m",
                 infos.line_start + 1,
                 infos.left_offset + 1,
                 infos.left_offset + utf8_len,
@@ -115,7 +117,7 @@ impl Diagnostic {
 
             writeln!(
                 io,
-                "{color}[From line {} to line {}]: {}.\x1b[0m",
+                "{color}[From line {} to line {}]: {}{end}\x1b[0m",
                 infos.line_start + 1,
                 infos.line_end + 1,
                 self.message
@@ -128,6 +130,8 @@ impl Diagnostic {
 #[derive(Debug, Clone, Default)]
 pub struct DiagnosticBag {
     pub diagnostics: Vec<Diagnostic>,
+    /// Code that never runs, which the editors fade out.
+    pub unused_code: Vec<Position>,
     pub error_count: u32,
     pub warning_count: u32,
 }
@@ -170,6 +174,7 @@ impl DiagnosticBag {
 
     pub fn clear(&mut self) {
         self.diagnostics.clear();
+        self.unused_code.clear();
         self.error_count = 0;
         self.warning_count = 0;
     }

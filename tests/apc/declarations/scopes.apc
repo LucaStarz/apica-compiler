@@ -50,7 +50,7 @@ entry init {
     }
     for (var i: string! = "x"; i.length() < 3; i += "x") {
         const inside: string! = i
-        assert_true(inside.starts_with("x"), "same names, other types")
+        assert_true(inside.startsWith("x"), "same names, other types")
     }
 
     // Variables of a loop body start again at each step.

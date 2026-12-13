@@ -38,7 +38,6 @@ func return_in_catch(): int! {
     } finally {
         steps.push("finally")
     }
-    return 20
 }
 
 func return_in_nested(): int! {

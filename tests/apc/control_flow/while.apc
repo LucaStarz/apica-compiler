@@ -20,8 +20,8 @@ entry init {
     assert_true(sum == 55 && i == 11, "while sum 1..10 == 55")
 
     var never_runs: int! = 0
-    while (false) never_runs++
-    assert_true(never_runs == 0, "while(false) executes 0 times")
+    while (never_runs > 0) never_runs++
+    assert_true(never_runs == 0, "a false condition executes 0 times")
 
     var n: int! = 0
     var odd_sum: int! = 0

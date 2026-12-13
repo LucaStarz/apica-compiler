@@ -42,6 +42,11 @@ fn handle_options(
         return Ok(if ok { 0 } else { 1 });
     }
 
+    if options.has(ApicOptionKind::Doc) {
+        let ok = commands::write_documentation(options, stdout, stderr)?;
+        return Ok(if ok { 0 } else { 1 });
+    }
+
     if options.has(ApicOptionKind::Pack) {
         let ok = commands::pack_distribuable(options, stdout, stderr)?;
         return Ok(if ok { 0 } else { 1 });

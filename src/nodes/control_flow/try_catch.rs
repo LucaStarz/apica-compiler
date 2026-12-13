@@ -3,8 +3,10 @@ use std::io::Write;
 use std::rc::Rc;
 use apica_common::bytecodes::{ApicaBytecode, BuiltinMethodBytecode, TypeBytecode};
 use apica_common::utils::InternalError;
+use apica_common::values::Value;
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
+use crate::core::lints::branches;
 use crate::nodes::node::{Node, NodeInfo};
 use crate::utils::indent::calculate_indent;
 use crate::utils::position::Position;
@@ -58,7 +60,7 @@ impl NodeTryCatch {
         analyzer: &mut Analyzer,
     ) -> Result<(), InternalError> {
         analyzer.push_scope();
-        self.try_body.analyze(analyzer)?;
+        analyzer.analyze_statement(&mut self.try_body)?;
         analyzer.pop_scope();
 
         let mut has_catch_all = false;
@@ -97,6 +99,7 @@ impl NodeTryCatch {
                         is_parameter: false,
                         var_type: Analyzer::make_simple_type(TypeBytecode::Error, false),
                         const_value: None,
+                        known_content: None,
                         position: var_pos,
                         used: true,
                         mutated: true,
@@ -104,13 +107,14 @@ impl NodeTryCatch {
                 );
             }
 
-            clause.body.analyze(analyzer)?;
+            analyzer.analyze_statement(&mut clause.body)?;
+            branches::check_catch(clause, analyzer);
             analyzer.pop_scope();
         }
 
         if let Some(fb) = &mut self.finally_body {
             analyzer.push_scope();
-            fb.analyze(analyzer)?;
+            analyzer.analyze_statement(fb)?;
             analyzer.pop_scope();
         }
 
@@ -143,9 +147,7 @@ impl NodeTryCatch {
                     emitter.write_op(ApicaBytecode::Dup)?;
                     emitter.write_op(ApicaBytecode::BuiltinMethodCall)?;
                     emitter.write_u32(BuiltinMethodBytecode::Name as u32)?;
-                    emitter.write_op(ApicaBytecode::LoadConst)?;
-                    emitter.write_u8(TypeBytecode::String as u8)?;
-                    emitter.write_string(err_name)?;
+                    emitter.write_value(&Value::string(err_name.as_str()))?;
                     emitter.write_op(ApicaBytecode::Equals)?;
                     emitter.write_op(ApicaBytecode::JumpIfFalse)?;
                     next_clause_patch = Some(emitter.emit_jump_placeholder()?);

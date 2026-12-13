@@ -51,6 +51,13 @@ pub fn build_diagnostics_json(uri: &str, doc: &DocumentState) -> String {
             r#"{{"range":{range},"severity":{sev},"source":"apic","message":"{msg}"{tags}}}"#
         ));
     }
+    // The warning is on the condition: the code itself only gets a hint, which fades it out.
+    for &code in &doc.unused_code {
+        let range = position_to_lsp_range_json(&doc.source, code);
+        diags.push(format!(
+            r#"{{"range":{range},"severity":4,"source":"apic","message":"This code never runs","tags":[1]}}"#
+        ));
+    }
     format!(
         r#"{{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{{"uri":"{}","diagnostics":[{}]}}}}"#,
         escape_json(uri),

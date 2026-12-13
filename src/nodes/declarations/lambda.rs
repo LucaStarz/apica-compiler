@@ -4,11 +4,14 @@ use apica_common::utils::InternalError;
 use apica_common::values::TypeValue;
 use crate::core::analyzer::{Analyzer, Symbol};
 use crate::core::emitter::Emitter;
+use crate::core::flow;
 use crate::nodes::declarations::func_decl::FunctionParam;
 use crate::nodes::node::{Node, NodeInfo};
 use crate::utils::indent::calculate_indent;
 use crate::utils::position::Position;
 use crate::utils::type_spec::TypeSpec;
+
+const LAMBDA_KEYWORD: &str = "lambda";
 
 /// `lambda(params): type { body }`: an anonymous function used as a value.
 ///
@@ -84,9 +87,10 @@ impl NodeLambda {
                 analyzer.report_error(
                     param.position,
                     format!(
-                        "Invalid type {} for lambda parameter `{}`",
+                        "Invalid type {} for lambda parameter `{}`{}",
                         param.param_type.repr(),
-                        param.name
+                        param.name,
+                        analyzer.type_hint(&param.param_type)
                     ),
                 );
                 Analyzer::make_simple_type(TypeBytecode::Any, true)
@@ -102,7 +106,7 @@ impl NodeLambda {
             analyzer.resolve_type(rt).unwrap_or_else(|| {
                 analyzer.report_error(
                     pos,
-                    format!("Invalid return type {} for lambda", rt.repr()),
+                    format!("Invalid return type {} for lambda{}", rt.repr(), analyzer.type_hint(rt)),
                 );
                 Analyzer::make_simple_type(TypeBytecode::Any, true)
             })
@@ -120,6 +124,7 @@ impl NodeLambda {
                     is_parameter: true,
                     var_type,
                     const_value: None,
+                    known_content: None,
                     position: param.position,
                     used: true,
                     mutated: true,
@@ -127,6 +132,8 @@ impl NodeLambda {
             );
         }
         self.body.analyze(analyzer)?;
+        let keyword = Position::init(pos.start, pos.start + LAMBDA_KEYWORD.len() as u32);
+        analyzer.check_returns("This lambda", keyword, &self.body);
         analyzer.exit_lambda(outer);
 
         info.associated_type = signature.clone();
@@ -154,7 +161,9 @@ impl NodeLambda {
             emitter.write_bool(false)?;
         }
         self.body.emit(emitter)?;
-        emitter.write_op(ApicaBytecode::BlankReturn)?;
+        if flow::completes(&self.body) {
+            emitter.write_op(ApicaBytecode::BlankReturn)?;
+        }
         emitter.name_code(start, "lambda");
         emitter.exit_function_body(outer);
 

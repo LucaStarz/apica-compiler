@@ -1,0 +1,19 @@
+// A structure with static members, imported by `tests/apc/declarations/statics.apc`.
+
+export struct Fighter {
+    public static const MAX_LIFE: int! = 20
+    private static const BONUS: int! = 5
+    public static var created: int! = 0
+
+    private var life: int! = Fighter.MAX_LIFE
+
+    public constructor(bonus: bool!) {
+        if (bonus) this.life += Fighter.BONUS
+        Fighter.created++
+    }
+
+    public func remaining(): int! { return this.life }
+
+    public static func strong(): struct<Fighter>! { return Fighter(true) }
+    public static func forget() { Fighter.created = 0 }
+}

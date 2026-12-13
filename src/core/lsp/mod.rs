@@ -4,6 +4,8 @@ pub mod position;
 pub mod providers;
 pub mod transport;
 
+use crate::core::docs::comment::{Comments, DocComment};
+use crate::core::docs::model::markdown_by_item;
 use crate::core::analyzer::{EnumSymbol, ExportedItem, FunctionSymbol, Symbol, SymbolReference};
 use crate::core::program::{Program, ProgramAnalysis};
 use std::path::{Path, PathBuf};
@@ -60,6 +62,8 @@ pub struct OutlineItem {
 pub struct DocumentState {
     pub source: SourceText,
     pub tokens: Vec<Token>,
+    /// Position of each comment, in order.
+    pub comments: Vec<Position>,
     /// Every declared symbol (all scopes), in declaration order.
     pub declarations: Vec<Symbol>,
     /// Every resolved occurrence of a user symbol, declarations included.
@@ -71,13 +75,46 @@ pub struct DocumentState {
     pub structs: HashMap<String, crate::core::structures::StructSymbol>,
     /// Items exported by each import of the document, by alias.
     pub imported_items: HashMap<String, Vec<ExportedItem>>,
+    /// Documentation of the items of each import, by alias then by name.
+    pub imported_docs: HashMap<String, HashMap<String, String>>,
     /// Path of the file of each import, by alias.
     pub import_paths: HashMap<String, String>,
     pub outline: Vec<OutlineItem>,
     pub diagnostics: Vec<Diagnostic>,
+    /// Code that never runs.
+    pub unused_code: Vec<Position>,
 }
 
 impl DocumentState {
+    pub fn comments(&self) -> Comments<'_> {
+        Comments::new(&self.source, &self.comments)
+    }
+
+    /// Documentation of the declaration whose name is at `name`.
+    pub fn documentation(&self, name: Position) -> Option<DocComment> {
+        self.comments().of_declaration(name)
+    }
+
+    /// Functions, constructors and methods of the document, without those of its imports.
+    pub fn own_functions(&self) -> impl Iterator<Item = &FunctionSymbol> {
+        self.functions.iter().filter(|(key, _)| !key.contains("::")).map(|(_, f)| f)
+    }
+
+    /// The function whose parameters hold `position`.
+    fn function_of_parameter(&self, position: Position) -> Option<&FunctionSymbol> {
+        let function = self
+            .own_functions()
+            .filter(|f| f.position.end <= position.start)
+            .max_by_key(|f| f.position.start)?;
+        // A lambda in its body has its own parameters.
+        let is_in_body = self.tokens.iter().any(|t| {
+            t.kind == TokenKind::LeftBrace
+                && function.position.end <= t.position.start
+                && t.position.start < position.start
+        });
+        (!is_in_body).then_some(function)
+    }
+
     /// The declared variable / constant / parameter whose name sits at `declaration`.
     pub fn symbol_declared_at(&self, declaration: Position) -> Option<&Symbol> {
         self.declarations.iter().find(|s| s.position == declaration)
@@ -85,7 +122,7 @@ impl DocumentState {
 
     /// The user function whose name sits at `declaration`.
     pub fn function_declared_at(&self, declaration: Position) -> Option<&FunctionSymbol> {
-        self.functions.values().find(|f| f.position == declaration)
+        self.own_functions().find(|f| f.position == declaration)
     }
 
     /// The symbol occurrence covering `offset` (cursor right after a name counts too).
@@ -172,7 +209,7 @@ fn guess_project_root(file: &Path) -> PathBuf {
         .to_path_buf()
 }
 
-const SERVER_CAPABILITIES: &str = r#"{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1,"save":{"includeText":true}},"hoverProvider":true,"completionProvider":{"triggerCharacters":[":",".","<"]},"signatureHelpProvider":{"triggerCharacters":["(",","],"retriggerCharacters":[")"]},"definitionProvider":true,"referencesProvider":true,"documentHighlightProvider":true,"documentSymbolProvider":true,"renameProvider":{"prepareProvider":true},"semanticTokensProvider":{"legend":{"tokenTypes":["type","function","variable","parameter","keyword","namespace","property"],"tokenModifiers":["readonly","declaration","defaultLibrary"]},"full":true}}"#;
+const SERVER_CAPABILITIES: &str = r#"{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1,"save":{"includeText":true}},"hoverProvider":true,"completionProvider":{"triggerCharacters":[":",".","<","@","\\"]},"signatureHelpProvider":{"triggerCharacters":["(",","],"retriggerCharacters":[")"]},"definitionProvider":true,"referencesProvider":true,"documentHighlightProvider":true,"documentSymbolProvider":true,"renameProvider":{"prepareProvider":true},"semanticTokensProvider":{"legend":{"tokenTypes":["type","function","variable","parameter","keyword","namespace","property"],"tokenModifiers":["readonly","declaration","defaultLibrary"]},"full":true}}"#;
 
 impl LspServer {
     pub fn new() -> Self {
@@ -377,6 +414,14 @@ impl LspServer {
         let state = DocumentState {
             source: main.context.source,
             tokens,
+            comments: main.context.comments,
+            imported_docs: main
+                .imports
+                .iter()
+                .filter_map(|(alias, (m, _))| {
+                    Some((alias.clone(), markdown_by_item(program.modules.get((*m)?)?).into_iter().collect()))
+                })
+                .collect(),
             declarations: analysis.declarations,
             references: analysis.references,
             functions: analysis.functions,
@@ -389,6 +434,7 @@ impl LspServer {
                 .filter_map(|(alias, (m, _))| Some((alias.clone(), program.modules.get((*m)?)?.display_path.clone())))
                 .collect(),
             outline,
+            unused_code: main.context.diagnostic_bag.unused_code,
             diagnostics: main.context.diagnostic_bag.diagnostics,
         };
         self.documents.insert(uri.to_string(), state);
@@ -445,8 +491,22 @@ fn build_outline(root: &NodeCompound, source: &SourceText, tokens: &[Token]) -> 
     let text = |pos: Position| source.text_from(pos).unwrap_or("").to_string();
     let mut items = Vec::new();
 
+    // The static attributes precede the declaration of their structure.
+    let mut statics = Vec::new();
     for node in &root.nodes {
         let pos = node.position;
+        if let NodeContent::VarConstDecl(decl) = &node.content
+            && let Some(member) = &decl.member
+        {
+            statics.push(OutlineItem {
+                name: member.member_name.clone(),
+                detail: if decl.is_const { "static const" } else { "static var" }.to_string(),
+                kind: if decl.is_const { symbol_kind::CONSTANT } else { symbol_kind::FIELD },
+                range: pos,
+                selection: pos,
+                children: Vec::new(),
+            });
+        }
         match &node.content {
             NodeContent::Specifications(specs) => {
                 let end = block_end(tokens, pos.start).unwrap_or(pos.end);
@@ -487,11 +547,11 @@ fn build_outline(root: &NodeCompound, source: &SourceText, tokens: &[Token]) -> 
                     .collect();
                 let kind = match decl.member.as_ref().map(|m| m.kind) {
                     Some(crate::nodes::declarations::structure::MemberKind::Constructor) => symbol_kind::CONSTRUCTOR,
-                    Some(crate::nodes::declarations::structure::MemberKind::Method) => symbol_kind::METHOD,
+                    Some(crate::nodes::declarations::structure::MemberKind::Method | crate::nodes::declarations::structure::MemberKind::Static) => symbol_kind::METHOD,
                     None => symbol_kind::FUNCTION,
                 };
                 items.push(OutlineItem {
-                    name: crate::nodes::declarations::structure::display_function_name(&decl.name),
+                    name: crate::nodes::declarations::structure::display_name(&decl.name),
                     detail: format!("({})", params.join(", ")),
                     kind,
                     range: Position::init(pos.start, end),
@@ -515,8 +575,8 @@ fn build_outline(root: &NodeCompound, source: &SourceText, tokens: &[Token]) -> 
                             selection: field.position,
                             children: Vec::new(),
                         }
-                    })
-                    .collect();
+                    });
+                let children = statics.drain(..).chain(children).collect();
                 items.push(OutlineItem {
                     name: decl.name.clone(),
                     detail: "struct".to_string(),
@@ -788,6 +848,42 @@ entry quit {}
         assert!(symbols.contains(r#""name":"Point""#) && symbols.contains(r#""name":"Point.sum""#), "{symbols}");
     }
 
+    #[test]
+    fn lsp_static_members() {
+        let mut server = LspServer::new();
+        let code = "struct Enemy {\n    /// The most life.\n    public static const MAX: int! = 3\n    private static var log: int! = 0\n    public constructor() { Enemy.log++ }\n    public static func spawn(count: int!): int! { return Enemy.log * count }\n}\nentry init {\n    APICA::LognInfo(Enemy.MAX, Enemy.spawn(2))\n}\n";
+        server.analyze_document("file:///s.apc", code.to_string());
+        let at = |line: u32, character: u32| {
+            format!(
+                r#"{{"textDocument":{{"uri":"file:///s.apc"}},"position":{{"line":{line},"character":{character}}}}}"#
+            )
+        };
+        let outside = server.handle_completion(&at(8, 26));
+        assert!(outside.contains(r#""label":"MAX""#) && outside.contains(r#""label":"spawn""#), "{outside}");
+        assert!(outside.contains("The most life.") && !outside.contains(r#""label":"log""#), "{outside}");
+        assert!(server.handle_completion(&at(5, 63)).contains(r#""label":"log""#));
+        assert!(!server.handle_completion(&at(8, 4)).contains("Enemy@"));
+
+        let hover = server.handle_hover(&at(8, 27)).unwrap();
+        assert!(hover.contains("static const Enemy.MAX: int! = 3") && hover.contains("The most life."), "{hover}");
+        let hover = server.handle_hover(&at(8, 33)).unwrap();
+        assert!(hover.contains("public static const MAX: int!") && hover.contains("public static func spawn(count: int!): int!"), "{hover}");
+        let signature = compute_signature_help(&server.documents, &at(8, 43)).unwrap();
+        assert!(signature.contains("Enemy.spawn(count: int!): int!"), "{signature}");
+        let symbols = compute_document_symbols(&server.documents, &at(0, 0)).unwrap();
+        assert!(symbols.contains(r#""name":"MAX""#) && symbols.contains(r#""name":"Enemy.spawn""#), "{symbols}");
+        // The declaration and the two uses.
+        let references = compute_references(&server.documents, &at(3, 24)).unwrap_or_default();
+        assert_eq!(references.matches("\"range\"").count(), 3, "{references}");
+
+        let tokens = decoded_semantic_tokens(&server, "file:///s.apc", code);
+        let kind_of = |line: u32, column: u32| tokens.iter().find(|t| t.0 == line && t.1 == column).map(|t| (t.2.as_str(), t.3));
+        assert_eq!(kind_of(8, 20), Some(("Enemy", 0)));
+        assert_eq!(kind_of(8, 26), Some(("MAX", 6)));
+        assert_eq!(kind_of(8, 37), Some(("spawn", 1)));
+        assert_eq!(kind_of(2, 4).or(kind_of(2, 11)), None);
+    }
+
     /// Decodes `textDocument/semanticTokens/full` into `(line, column, text, type, modifiers)`.
     fn decoded_semantic_tokens(server: &LspServer, uri: &str, code: &str) -> Vec<(u32, u32, String, u32, u32)> {
         let out = server.handle_semantic_tokens(&format!(r#"{{"textDocument":{{"uri":"{uri}"}}}}"#));
@@ -846,6 +942,22 @@ entry quit {}
     }
 
     #[test]
+    fn lsp_fades_the_code_that_never_runs() {
+        let mut server = LspServer::new();
+        let code = "entry init {\n    if (false) {\n        APICA::LognInfo(1)\n    }\n    return\n    APICA::LognInfo(2)\n}\n";
+        server.analyze_document("file:///a.apc", code.to_string());
+        let published = position::build_diagnostics_json("file:///a.apc", &server.documents["file:///a.apc"]);
+        let hint = |start: &str, end: &str| {
+            let hint = format!(
+                r#"{{"range":{{"start":{start},"end":{end}}},"severity":4,"source":"apic","message":"This code never runs","tags":[1]}}"#
+            );
+            assert!(published.contains(&hint), "{hint}\n{published}");
+        };
+        hint(r#"{"line":1,"character":15}"#, r#"{"line":3,"character":5}"#);
+        hint(r#"{"line":5,"character":4}"#, r#"{"line":5,"character":22}"#);
+    }
+
+    #[test]
     fn lsp_imports_completion_and_diagnostics() {
         let root = crate::core::program::tests::temp_project(
             "lsp",
@@ -895,6 +1007,55 @@ entry quit {}
 
         let completion = server.handle_completion(&at(1, 4));
         assert!(completion.contains(r#""label":"error""#));
+    }
+
+    #[test]
+    fn lsp_documentation_comments() {
+        let lib = "/// Cosine.\n/// @param x In radians.\nexport func cos(x: float!): float! { return x }\n";
+        let root = crate::core::program::tests::temp_project("lsp-doc", &[("src/lib.apc", lib)]);
+        let mut server = LspServer::new();
+        server.project_root = Some(root.clone());
+        let uri = format!("file://{}", root.join("src/main.apc").display());
+        let code = "import \"src/lib.apc\" as Lib\n\
+            /**\n * @brief Adds numbers.\n * @param a The first.\n * @param[in] \n * \\\n */\n\
+            func add(a: int!, b: int! = 2): int! { return a + b }\n\
+            struct Point {\n    public var x: int! = 0 ///< Across.\n}\n\
+            entry init {\n    const p = Point()\n    const l = Lib::cos(1.0)\n    const s = add(1, 2)\n    p.x\n}\n\
+            // an @ordinary comment\n";
+        server.analyze_document(&uri, code.to_string());
+        let at = |line: u32, character: u32| {
+            format!(
+                r#"{{"textDocument":{{"uri":"{uri}"}},"position":{{"line":{line},"character":{character}}}}}"#
+            )
+        };
+
+        let hover = server.handle_hover(&at(14, 15)).unwrap();
+        assert!(hover.contains("Adds numbers.") && hover.contains("- `a` — The first."), "{hover}");
+        let hover = server.handle_hover(&at(7, 46)).unwrap();
+        assert!(hover.contains("(parameter) a") && hover.contains("The first."), "{hover}");
+        let hover = server.handle_hover(&at(13, 20)).unwrap();
+        assert!(hover.contains("Cosine.") && hover.contains("In radians."), "{hover}");
+        let hover = server.handle_hover(&at(9, 15)).unwrap();
+        assert!(hover.contains("Across."), "{hover}");
+
+        let signature = compute_signature_help(&server.documents, &at(14, 18)).unwrap();
+        assert!(signature.contains(r#""label":[4,11],"documentation":{"kind":"markdown","value":"The first."}"#), "{signature}");
+        assert!(signature.contains("Adds numbers.") && !signature.contains("**Parameters**"), "{signature}");
+
+        assert!(server.handle_completion(&at(13, 19)).contains("Cosine."));
+        assert!(server.handle_completion(&at(15, 6)).contains("Across."));
+
+        // Inside the comments.
+        let commands = server.handle_completion(&at(2, 4));
+        assert!(commands.contains(r#""label":"param""#) && !commands.contains(r#""label":"while""#), "{commands}");
+        assert!(commands.contains(r#""insertText":"code\n* ${0}\n* @endcode""#), "{commands}");
+        let commands = server.handle_completion(&at(5, 4));
+        assert!(commands.contains(r#""insertText":"code\n* ${0}\n* \\\\endcode""#), "{commands}");
+        let params = server.handle_completion(&at(4, 14));
+        assert!(params.contains(r#""label":"a""#) && params.contains(r#""label":"b""#), "{params}");
+        assert_eq!(server.handle_completion(&at(17, 7)), "[]", "an ordinary comment");
+        assert_eq!(server.handle_completion(&at(2, 12)), "[]", "text");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

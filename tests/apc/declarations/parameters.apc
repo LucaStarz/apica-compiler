@@ -72,7 +72,7 @@ entry init {
     var point = Point(1, 2)
     assert_true(change_list(numbers) == 100 && numbers[0] == 1, "list copied")
     change_dict(ages)
-    assert_true(!ages.has_key("new"), "dictionary copied")
+    assert_true(!ages.hasKey("new"), "dictionary copied")
     change_point(point)
     assert_true(point.x == 1, "structure copied")
 

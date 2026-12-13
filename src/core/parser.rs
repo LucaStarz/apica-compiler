@@ -31,7 +31,7 @@ use crate::nodes::declarations::lambda::NodeLambda;
 use crate::nodes::declarations::parameter::NodeParameter;
 use crate::nodes::declarations::specs::NodeDataSpecifications;
 use crate::nodes::declarations::structure::{
-    self as structure, MemberInfo, MemberKind, NodeStructDeclaration, StructField,
+    self as structure, MemberInfo, MemberKind, NodeStructDeclaration, StaticInfo, StructField,
 };
 use crate::nodes::declarations::var_const_decl::NodeVarConstDeclaration;
 use crate::nodes::literals::dict_literal::NodeDictLiteral;
@@ -59,10 +59,13 @@ pub struct Parser<'a> {
     /// Constructors and methods of the structure just parsed: top-level function
     /// declarations placed right after it.
     pending_members: Vec<Node>,
+    /// Static attributes of the structure being parsed: initialized before anything uses it.
+    pending_statics: Vec<Node>,
 }
 
 impl<'a> Parser<'a> {
     pub fn init(context: &'a mut Context) -> Self {
+        context.comments.clear();
         let mut lexer = Lexer::init(context);
         let mut tokens = Vec::new();
         loop {
@@ -79,6 +82,7 @@ impl<'a> Parser<'a> {
             index: 0,
             pending_greater: 0,
             pending_members: Vec::new(),
+            pending_statics: Vec::new(),
         }
     }
 
@@ -93,6 +97,7 @@ impl<'a> Parser<'a> {
         loop {
             let node = self.parse_statement(modifier);
             let is_eof = matches!(node.content, NodeContent::EndOfFile);
+            nodes.append(&mut self.pending_statics);
             nodes.push(node);
             nodes.append(&mut self.pending_members);
             if is_eof {
@@ -100,7 +105,7 @@ impl<'a> Parser<'a> {
             }
         }
 
-        NodeCompound { nodes }
+        NodeCompound::from(nodes)
     }
 
     fn parse_statement(&mut self, modifier: ParserModifier) -> Node {
@@ -117,6 +122,7 @@ impl<'a> Parser<'a> {
             TokenKind::While => return self.parse_while_statement(modifier),
             TokenKind::For => return self.parse_for_statement(modifier),
             TokenKind::Foreach => return self.parse_foreach_statement(modifier),
+            TokenKind::Do => self.parse_do_while_statement(modifier),
             TokenKind::Var => self.parse_var_const_declaration(false),
             TokenKind::Const => self.parse_var_const_declaration(true),
             TokenKind::Func => return self.parse_function_declaration(modifier),
@@ -414,7 +420,7 @@ impl<'a> Parser<'a> {
         let position = Position::from(start_pos, current.position);
         self.match_token(TokenKind::RightBrace, par_err::PAR_BRACE_AWAITED);
 
-        Node::create(NodeContent::Compound(NodeCompound { nodes }), position)
+        Node::create(NodeContent::Compound(NodeCompound::from(nodes)), position)
     }
 
     fn parse_entrypoint(&mut self, modifier: ParserModifier) -> Node {
@@ -625,6 +631,7 @@ impl<'a> Parser<'a> {
                 value: Box::new(value),
                 cases,
                 default_body,
+                is_exhaustive: false,
             }),
             Position::from(start_pos, end_pos),
         )
@@ -675,7 +682,7 @@ impl<'a> Parser<'a> {
             nodes.push(statement);
         }
         Node::create(
-            NodeContent::Compound(NodeCompound { nodes }),
+            NodeContent::Compound(NodeCompound::from(nodes)),
             Position::from(start_pos, end_pos),
         )
     }
@@ -689,9 +696,31 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_while_statement(&mut self, modifier: ParserModifier) -> Node {
-        let while_pos = self.get().position;
+    /// `do { … } while (condition)`: ends like any statement, not like a block.
+    fn parse_do_while_statement(&mut self, modifier: ParserModifier) -> Node {
+        let do_pos = self.get().position;
         self.advance();
+        let body = self.parse_statement(ParserModifier { loop_scope: true, ..Self::branch_modifier(modifier) });
+        self.skip_new_lines();
+        if self.get().kind != TokenKind::While {
+            let pos = self.get().position;
+            self.report_error(pos, par_err::PAR_DO_WITHOUT_WHILE);
+            return Node::create(NodeContent::Bad, do_pos);
+        }
+        self.advance();
+        let condition = self.parse_while_condition();
+        Node::create(
+            NodeContent::While(NodeWhile {
+                condition: Box::new(condition),
+                body: Box::new(body),
+                tests_after: true,
+            }),
+            do_pos,
+        )
+    }
+
+    /// The condition of a `while` and the parentheses around it.
+    fn parse_while_condition(&mut self) -> Node {
         self.skip_new_lines();
         self.match_token(
             TokenKind::LeftParenthesis,
@@ -709,6 +738,13 @@ impl<'a> Parser<'a> {
             TokenKind::RightParenthesis,
             par_err::PAR_UNTERMINATED_WHILE_CONDITION,
         );
+        condition
+    }
+
+    fn parse_while_statement(&mut self, modifier: ParserModifier) -> Node {
+        let while_pos = self.get().position;
+        self.advance();
+        let condition = self.parse_while_condition();
 
         let mut body_modifier = modifier;
         body_modifier.inner_scope = true;
@@ -720,6 +756,7 @@ impl<'a> Parser<'a> {
             NodeContent::While(NodeWhile {
                 condition: Box::new(condition),
                 body: Box::new(body),
+                tests_after: false,
             }),
             while_pos,
         )
@@ -778,6 +815,7 @@ impl<'a> Parser<'a> {
                 condition: Box::new(condition),
                 end: end_statement,
                 body: Box::new(body),
+                never_runs: false,
             }),
             for_pos,
         )
@@ -979,6 +1017,7 @@ impl<'a> Parser<'a> {
                 expression,
                 is_used: true,
                 is_exported: false,
+                member: None,
             }),
             id_tok.position,
         )
@@ -1337,7 +1376,7 @@ impl<'a> Parser<'a> {
 
     /// Parses `struct Name { members }`. Attributes become fields of the declaration;
     /// constructors and methods become function declarations queued in
-    /// `pending_members`.
+    /// `pending_members`, and static attributes global variables queued in `pending_statics`.
     fn parse_struct_declaration(&mut self, modifier: ParserModifier) -> Node {
         let keyword_pos = self.get().position;
         self.advance();
@@ -1379,6 +1418,11 @@ impl<'a> Parser<'a> {
             if visibility.is_some() {
                 self.advance();
             }
+            let is_static = self.get().kind == TokenKind::Identifier
+                && self.token_text(self.get()) == structure::STATIC_KEYWORD;
+            if is_static {
+                self.advance();
+            }
             let tok = self.get();
             let is_constructor = tok.kind == TokenKind::Identifier
                 && self.token_text(tok) == structure::CONSTRUCTOR_KEYWORD;
@@ -1386,6 +1430,9 @@ impl<'a> Parser<'a> {
             if is_constructor {
                 if visibility == Some(false) {
                     self.report_error(tok.position, par_err::PAR_STRUCT_PRIVATE_CONSTRUCTOR);
+                }
+                if is_static {
+                    self.report_error(tok.position, par_err::PAR_STRUCT_STATIC_CONSTRUCTOR);
                 }
                 members.push(self.parse_constructor(&name));
                 continue;
@@ -1396,6 +1443,18 @@ impl<'a> Parser<'a> {
             let is_public = visibility.unwrap_or(true);
 
             match tok.kind {
+                TokenKind::Var | TokenKind::Const if is_static => {
+                    let mut decl = self.parse_statement(member_modifier);
+                    if let NodeContent::VarConstDecl(var) = &mut decl.content {
+                        var.member = Some(Box::new(StaticInfo {
+                            struct_name: name.clone(),
+                            is_public,
+                            member_name: var.name.clone(),
+                        }));
+                        var.name = structure::member_name(&name, &var.name);
+                        self.pending_statics.push(decl);
+                    }
+                }
                 TokenKind::Var | TokenKind::Const => {
                     let decl = self.parse_statement(member_modifier);
                     if let NodeContent::VarConstDecl(var) = decl.content {
@@ -1421,12 +1480,12 @@ impl<'a> Parser<'a> {
                     if let NodeContent::FunctionDecl(decl) = &mut method.content {
                         decl.member = Some(Box::new(MemberInfo {
                             struct_name: name.clone(),
-                            kind: MemberKind::Method,
+                            kind: if is_static { MemberKind::Static } else { MemberKind::Method },
                             is_public,
                             member_name: decl.name.clone(),
                             instance: None,
                         }));
-                        decl.name = structure::method_function_name(&name, &decl.name);
+                        decl.name = structure::member_name(&name, &decl.name);
                     }
                     members.push(method);
                 }
@@ -2325,6 +2384,8 @@ impl<'a> Parser<'a> {
     fn parse_interpolated_expression(&mut self, range: Position) -> Node {
         let mut tokens = Vec::new();
         {
+            // Comments inside a string document nothing.
+            let comments = std::mem::take(&mut self.context.comments);
             let mut lexer = Lexer::init(self.context);
             lexer.index = range.start;
             loop {
@@ -2334,6 +2395,7 @@ impl<'a> Parser<'a> {
                 }
                 tokens.push(tok);
             }
+            self.context.comments = comments;
         }
         tokens.push(Token::init(TokenKind::EndOfFile, Position::init(range.end, range.end)));
 

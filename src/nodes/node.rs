@@ -1,6 +1,6 @@
 use std::io::Write;
 use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
-use apica_common::utils::InternalError;
+use apica_common::utils::{InternalError, boolean_state};
 use apica_common::values::TypeValue;
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
@@ -133,6 +133,14 @@ impl Node {
         self.info.optimized_result.as_deref().unwrap_or(self)
     }
 
+    /// Truth of this condition when it is known at compile time.
+    pub fn known_truth(&self) -> Option<bool> {
+        match &self.effective().content {
+            NodeContent::Literal(literal) => Some(boolean_state(&literal.value)),
+            _ => None,
+        }
+    }
+
     /// Whether emitting this node as a statement leaves a value on the stack, which
     /// [`Emitter::emit_statement`] then discards.
     pub fn leaves_value_as_statement(&self) -> bool {
@@ -223,8 +231,12 @@ impl Node {
         })
     }
 
-    fn emit_value(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
+    /// Emits this node without converting its value.
+    pub fn emit_value(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
         let target = self.effective();
+        if emitter.load_hoisted(target)? {
+            return Ok(());
+        }
         match &target.content {
             NodeContent::EndOfFile => emitter.write_op(ApicaBytecode::Halt),
             NodeContent::Bad => Ok(()),
@@ -240,6 +252,7 @@ impl Node {
             NodeContent::TryCatch(node) => node.emit(emitter),
             NodeContent::Throw(node) => node.emit(emitter),
             NodeContent::UnaryOp(node) => node.emit(emitter),
+            NodeContent::BinaryOp(node) if node.consumes_its_value() => node.emit_assigned_value(emitter),
             NodeContent::BinaryOp(node) => node.emit(emitter),
             NodeContent::TernaryOp(node) => node.emit(emitter),
             NodeContent::Entrypoint(node) => node.emit(emitter),
@@ -264,6 +277,11 @@ impl Node {
     }
 
     pub fn analyze(&mut self, analyzer: &mut Analyzer) -> Result<(), InternalError> {
+        if let NodeContent::BinaryOp(access) = &self.content
+            && let Some((member, position)) = access.static_member(analyzer)
+        {
+            (self.content, self.position) = (member, position);
+        }
         let pos = self.position;
         match &mut self.content {
             NodeContent::EndOfFile
@@ -274,9 +292,9 @@ impl Node {
                 self.info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
             }
             NodeContent::Return(node) => node.analyze(pos, &mut self.info, analyzer)?,
-            NodeContent::IfElse(node) => node.analyze(pos, &mut self.info, analyzer)?,
+            NodeContent::IfElse(node) => node.analyze(&mut self.info, analyzer)?,
             NodeContent::Switch(node) => node.analyze(&mut self.info, analyzer)?,
-            NodeContent::While(node) => node.analyze(pos, &mut self.info, analyzer)?,
+            NodeContent::While(node) => node.analyze(&mut self.info, analyzer)?,
             NodeContent::For(node) => node.analyze(&mut self.info, analyzer)?,
             NodeContent::Foreach(node) => node.analyze(&mut self.info, analyzer)?,
             NodeContent::TryCatch(node) => node.analyze(pos, &mut self.info, analyzer)?,

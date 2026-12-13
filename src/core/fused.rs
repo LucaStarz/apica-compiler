@@ -1,0 +1,443 @@
+//! Instructions that do the work of several: an operation whose operands are variables and
+//! constants, a comparison followed by a jump, the update of a variable, and what is read from a
+//! collection without copying it.
+
+use apica_common::bytecodes::{ApicaBytecode, BuiltinMethodBytecode, OperandKind, TypeBytecode};
+use apica_common::utils::InternalError;
+use apica_common::values::{TypeValue, Value};
+use crate::core::analyzer::Analyzer;
+use crate::core::effects;
+use crate::core::emitter::{Emitter, VariableEntry};
+use crate::core::walk::is_repeatable;
+use crate::nodes::node::{Node, NodeContent};
+use crate::nodes::operations::binary_op::NodeBinaryOperation;
+use crate::utils::token::TokenKind;
+
+/// An operand written in the instruction that uses it.
+#[derive(Debug, Clone, Copy)]
+pub struct InlineOperand {
+    kind: OperandKind,
+    bits: u64,
+}
+
+impl InlineOperand {
+    /// An operand taken from the stack.
+    const STACK: Self = Self { kind: OperandKind::Stack, bits: 0 };
+
+    pub fn variable(entry: VariableEntry) -> Self {
+        let kind = if entry.is_global { OperandKind::Global } else { OperandKind::Local };
+        Self { kind, bits: entry.slot.into() }
+    }
+
+    const fn is_variable(self) -> bool {
+        matches!(self.kind, OperandKind::Local | OperandKind::Global)
+    }
+}
+
+/// Opcode of an operator that gives a value from two others.
+pub const fn operation_opcode(operator: TokenKind) -> Option<ApicaBytecode> {
+    Some(match operator {
+        TokenKind::Plus | TokenKind::PlusEquals => ApicaBytecode::Add,
+        TokenKind::Minus | TokenKind::MinusEquals => ApicaBytecode::Subtract,
+        TokenKind::Star | TokenKind::StarEquals => ApicaBytecode::Multiply,
+        TokenKind::Slash | TokenKind::SlashEquals => ApicaBytecode::Divide,
+        TokenKind::Percent | TokenKind::PercentEquals => ApicaBytecode::Modulo,
+        TokenKind::LeftShift | TokenKind::LeftShiftEquals => ApicaBytecode::LeftShift,
+        TokenKind::RightShift | TokenKind::RightShiftEquals => ApicaBytecode::RightShift,
+        TokenKind::Ampersand | TokenKind::AmpersandEquals => ApicaBytecode::BitwiseAnd,
+        TokenKind::Pipe | TokenKind::PipeEquals => ApicaBytecode::BitwiseOr,
+        TokenKind::Hat | TokenKind::HatEquals => ApicaBytecode::BitwiseXor,
+        _ => return comparison_opcode(operator),
+    })
+}
+
+const fn comparison_opcode(operator: TokenKind) -> Option<ApicaBytecode> {
+    Some(match operator {
+        TokenKind::EqualsEquals => ApicaBytecode::Equals,
+        TokenKind::BangEquals => ApicaBytecode::NotEquals,
+        TokenKind::Less => ApicaBytecode::LessThan,
+        TokenKind::LessEquals => ApicaBytecode::LessOrEquals,
+        TokenKind::Greater => ApicaBytecode::GreaterThan,
+        TokenKind::GreaterEquals => ApicaBytecode::GreaterOrEquals,
+        _ => return None,
+    })
+}
+
+fn type_of(node: &Node) -> &TypeValue {
+    &node.effective().info.associated_type
+}
+
+fn is_number(ty: &TypeValue) -> bool {
+    !ty.is_nullable && matches!(ty.kind, TypeBytecode::Int | TypeBytecode::UnsignedInt | TypeBytecode::Float)
+}
+
+/// Whether evaluating `node` modifies nothing: what is read before or after it is the same.
+fn changes_nothing(node: &Node) -> bool {
+    effects::is_inert(node) || is_repeatable(node)
+}
+
+/// Whether `node` is a variable, an attribute or an element that a reference can designate: its
+/// value can then be read where it is, instead of being copied.
+pub fn is_readable_in_place(node: &Node) -> bool {
+    if node.info.coerce_to.is_some() {
+        return false;
+    }
+    let target = node.effective();
+    match &target.content {
+        NodeContent::VarConstCall(call) => call.function.is_none(),
+        NodeContent::UnaryOp(op) => op.operator == TokenKind::Star && is_repeatable(&op.operand),
+        NodeContent::BinaryOp(op) if op.field_index.is_some() => is_readable_in_place(&op.left),
+        NodeContent::BinaryOp(op) if op.operator == TokenKind::LeftBracket => {
+            matches!(type_of(&op.left).kind, TypeBytecode::List | TypeBytecode::Dict)
+                && is_readable_in_place(&op.left)
+                && op.right.as_deref().is_some_and(changes_nothing)
+        }
+        _ => false,
+    }
+}
+
+impl Emitter<'_> {
+    /// `node` as an operand written in an instruction: a variable, or a number or a text known
+    /// at compile time.
+    fn inline_operand(&mut self, node: &Node) -> Option<InlineOperand> {
+        if node.info.coerce_to.is_some() {
+            return None;
+        }
+        let target = node.effective();
+        if let Some(entry) = self.hoisted_entry(target) {
+            return Some(InlineOperand::variable(entry));
+        }
+        match &target.content {
+            NodeContent::VarConstCall(call) if call.function.is_none() => {
+                Some(InlineOperand::variable(self.get_variable(&call.name)))
+            }
+            NodeContent::Literal(literal) => self.inline_constant(&literal.value),
+            _ => None,
+        }
+    }
+
+    pub fn inline_constant(&mut self, value: &Value) -> Option<InlineOperand> {
+        let (kind, bits) = match value {
+            Value::UnsignedInteger(Some(value)) if *value <= u16::MAX.into() => (OperandKind::SmallUint, *value),
+            Value::UnsignedInteger(Some(value)) => (OperandKind::Uint, *value),
+            Value::Integer(Some(value)) => (OperandKind::Int, *value as u64),
+            Value::Float(Some(value)) => (OperandKind::Float, value.to_bits()),
+            Value::String(Some(text)) => (OperandKind::Text, self.intern(text)?.into()),
+            _ => return None,
+        };
+        Some(InlineOperand { kind, bits })
+    }
+
+    fn write_inline_operand(&mut self, operand: InlineOperand) -> Result<(), InternalError> {
+        match operand.kind.size() {
+            0 => Ok(()),
+            2 => self.write_u16(operand.bits as u16),
+            _ => self.write_u64(operand.bits),
+        }
+    }
+
+    /// The operands `left` and `right` as they are written in an instruction, after emitting
+    /// those that it takes from the stack.
+    fn emit_operands(&mut self, left: &Node, right: &Node) -> Result<(InlineOperand, InlineOperand), InternalError> {
+        let inline_right = self.inline_operand(right);
+        // The variable is read by the instruction, after `right` runs: it must not change it.
+        let inline_left = self
+            .inline_operand(left)
+            .filter(|operand| !operand.is_variable() || inline_right.is_some() || changes_nothing(right));
+        if inline_left.is_none() {
+            left.emit(self)?;
+        }
+        if inline_right.is_none() {
+            right.emit(self)?;
+        }
+        Ok((inline_left.unwrap_or(InlineOperand::STACK), inline_right.unwrap_or(InlineOperand::STACK)))
+    }
+
+    fn write_operands(&mut self, left: InlineOperand, right: InlineOperand) -> Result<(), InternalError> {
+        self.write_u8(left.kind as u8 | (right.kind as u8) << 4)?;
+        self.write_inline_operand(left)?;
+        self.write_inline_operand(right)
+    }
+
+    /// Emits `left operator right`, leaving the result on the stack.
+    pub fn emit_operation(&mut self, operator: ApicaBytecode, left: &Node, right: &Node) -> Result<(), InternalError> {
+        let (left, right) = self.emit_operands(left, right)?;
+        if left.kind == OperandKind::Stack && right.kind == OperandKind::Stack {
+            return self.write_op(operator);
+        }
+        self.write_op(ApicaBytecode::Operation)?;
+        self.write_u8(operator as u8)?;
+        self.write_operands(left, right)
+    }
+
+    /// Emits a jump taken when the truth of `left operator right` is `when`. Returns the jump to
+    /// patch.
+    fn emit_jump_on_operation(
+        &mut self,
+        operator: ApicaBytecode,
+        left: &Node,
+        right: &Node,
+        when: bool,
+    ) -> Result<u64, InternalError> {
+        let (left, right) = self.emit_operands(left, right)?;
+        self.write_jump_on_operation(operator, left, right, when)
+    }
+
+    pub fn write_jump_on_operation(
+        &mut self,
+        operator: ApicaBytecode,
+        left: InlineOperand,
+        right: InlineOperand,
+        when: bool,
+    ) -> Result<u64, InternalError> {
+        self.write_op(ApicaBytecode::JumpOnOperation)?;
+        self.write_u8(operator as u8)?;
+        self.write_bool(when)?;
+        self.write_operands(left, right)?;
+        self.emit_jump_placeholder()
+    }
+
+    /// Jump taken when `stored == value` is `when`.
+    pub fn emit_jump_on_equality(
+        &mut self,
+        stored: VariableEntry,
+        value: &Node,
+        when: bool,
+    ) -> Result<u64, InternalError> {
+        let right = match self.inline_operand(value) {
+            Some(operand) => operand,
+            None => {
+                value.emit(self)?;
+                InlineOperand::STACK
+            }
+        };
+        self.write_jump_on_operation(ApicaBytecode::Equals, InlineOperand::variable(stored), right, when)
+    }
+
+    /// Emits the jumps taken when the truth of `condition` is `when`; otherwise the code goes on,
+    /// with nothing on the stack. Returns the jumps to patch, none when it is known not to jump.
+    pub fn emit_jumps(&mut self, condition: &Node, when: bool) -> Result<Vec<u64>, InternalError> {
+        if let Some(truth) = condition.known_truth() {
+            if truth != when {
+                return Ok(Vec::new());
+            }
+            self.write_op(ApicaBytecode::Jump)?;
+            return Ok(vec![self.emit_jump_placeholder()?]);
+        }
+        let mut patches = Vec::new();
+        let is_hoisted = self.hoisted_entry(condition.effective()).is_some();
+        if condition.info.coerce_to.is_none() && !is_hoisted {
+            let is_emitted = self.at_position(condition.position, |emitter| {
+                emitter.emit_fused_jumps(condition.effective(), when, &mut patches)
+            })?;
+            if is_emitted {
+                return Ok(patches);
+            }
+        }
+        condition.emit(self)?;
+        self.write_op(if when { ApicaBytecode::JumpIfTrue } else { ApicaBytecode::JumpIfFalse })?;
+        Ok(vec![self.emit_jump_placeholder()?])
+    }
+
+    /// Adds to `patches` the jumps of a condition made of comparisons, `&&`, `||` and `!`.
+    /// `false`, without emitting anything, for another one.
+    fn emit_fused_jumps(
+        &mut self,
+        condition: &Node,
+        when: bool,
+        patches: &mut Vec<u64>,
+    ) -> Result<bool, InternalError> {
+        let op = match &condition.content {
+            NodeContent::UnaryOp(op) if op.operator == TokenKind::Bang => {
+                patches.extend(self.emit_jumps(&op.operand, !when)?);
+                return Ok(true);
+            }
+            NodeContent::BinaryOp(op) => op,
+            _ => return Ok(false),
+        };
+        let Some(right) = op.right.as_deref() else {
+            return Ok(false);
+        };
+        if matches!(op.operator, TokenKind::AmpersandAmpersand | TokenKind::PipePipe) {
+            // `a && b` is false as soon as `a` is, `a || b` is true as soon as `a` is.
+            let decided = op.operator == TokenKind::PipePipe;
+            let first = self.emit_jumps(&op.left, decided)?;
+            if when == decided {
+                patches.extend(first);
+                patches.extend(self.emit_jumps(right, when)?);
+            } else {
+                patches.extend(self.emit_jumps(right, when)?);
+                for patch in first {
+                    self.patch_jump(patch)?;
+                }
+            }
+            return Ok(true);
+        }
+        if let Some((operand, is_negated)) = op.simplified() {
+            patches.extend(self.emit_jumps(operand, when != is_negated)?);
+            return Ok(true);
+        }
+        let Some(operator) = comparison_opcode(op.operator) else {
+            return Ok(false);
+        };
+        patches.push(self.emit_jump_on_operation(operator, &op.left, right, when)?);
+        Ok(true)
+    }
+
+    pub fn patch_jumps(&mut self, patches: Vec<u64>) -> Result<(), InternalError> {
+        patches.into_iter().try_for_each(|patch| self.patch_jump(patch))
+    }
+
+    /// `variable = variable operator operand`, leaving nothing on the stack.
+    pub fn write_update(
+        &mut self,
+        operator: ApicaBytecode,
+        variable: VariableEntry,
+        operand: InlineOperand,
+    ) -> Result<(), InternalError> {
+        self.write_op(ApicaBytecode::UpdateVariable)?;
+        self.write_u8(operator as u8)?;
+        self.write_bool(variable.is_global)?;
+        self.write_u16(variable.slot)?;
+        self.write_u8(operand.kind as u8)?;
+        self.write_inline_operand(operand)
+    }
+
+    /// Emits a statement that only assigns a variable, without leaving the value on the stack:
+    /// `x = v`, `x += v`, `x++`. `false`, without emitting anything, for another one.
+    pub fn emit_variable_statement(&mut self, node: &Node) -> Result<bool, InternalError> {
+        let one = Value::UnsignedInteger(Some(1));
+        let (place, operator, right) = match &node.effective().content {
+            NodeContent::UnaryOp(op) => (&op.operand, op.operator, None),
+            NodeContent::BinaryOp(op) => (&op.left, op.operator, op.right.as_deref()),
+            _ => return Ok(false),
+        };
+        let NodeContent::VarConstCall(variable) = &place.content else {
+            return Ok(false);
+        };
+        let is_known_number = is_number(&place.info.associated_type);
+        let entry = self.get_variable(&variable.name);
+        match (operator, right) {
+            (TokenKind::PlusPlus | TokenKind::MinusMinus, None) if is_known_number => {
+                let operator =
+                    if operator == TokenKind::PlusPlus { ApicaBytecode::Add } else { ApicaBytecode::Subtract };
+                let Some(one) = self.inline_constant(&one) else {
+                    return Ok(false);
+                };
+                self.at_position(node.position, |emitter| emitter.write_update(operator, entry, one))?;
+                Ok(true)
+            }
+            (TokenKind::Equals, Some(right)) => {
+                self.at_position(node.position, |emitter| {
+                    if let NodeContent::BinaryOp(op) = &right.effective().content
+                        && right.info.coerce_to.is_none()
+                        && let Some(operand) = op.right.as_deref()
+                        && let NodeContent::VarConstCall(left) = &op.left.effective().content
+                        && op.left.info.coerce_to.is_none()
+                        && left.name == variable.name
+                        && is_known_number
+                        && op.simplified().is_none()
+                        && comparison_opcode(op.operator).is_none()
+                        && !Analyzer::is_assignment_operator(op.operator)
+                        && let Some(operator) = operation_opcode(op.operator)
+                        && emitter.emit_update(operator, entry, operand)?
+                    {
+                        return Ok(());
+                    }
+                    right.emit(emitter)?;
+                    emitter.write_op(if entry.is_global {
+                        ApicaBytecode::StoreGlobal
+                    } else {
+                        ApicaBytecode::StoreVar
+                    })?;
+                    emitter.write_u16(entry.slot)
+                })?;
+                Ok(true)
+            }
+            (operator, Some(right)) if Analyzer::is_assignment_operator(operator) && !type_of(place).is_nullable => {
+                let Some(operator) = operation_opcode(operator) else {
+                    return Ok(false);
+                };
+                self.at_position(node.position, |emitter| emitter.emit_update(operator, entry, right))
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// Emits `variable = variable operator operand`. `false`, without emitting anything, when the
+    /// operand could change the variable.
+    fn emit_update(
+        &mut self,
+        operator: ApicaBytecode,
+        variable: VariableEntry,
+        operand: &Node,
+    ) -> Result<bool, InternalError> {
+        let operand = match self.inline_operand(operand) {
+            Some(operand) => operand,
+            None if changes_nothing(operand) => {
+                operand.emit(self)?;
+                InlineOperand::STACK
+            }
+            None => return Ok(false),
+        };
+        self.write_update(operator, variable, operand)?;
+        Ok(true)
+    }
+
+    /// Emits `collection[index]`, without copying the collection when it is where a reference can
+    /// designate it.
+    pub fn emit_element(&mut self, collection: &Node, index: &Node) -> Result<(), InternalError> {
+        let is_variable = self.inline_operand(collection).is_some();
+        let is_collection =
+            matches!(type_of(collection).kind, TypeBytecode::List | TypeBytecode::Dict | TypeBytecode::String);
+        if is_variable || !is_collection || !is_readable_in_place(collection) || !changes_nothing(index) {
+            return self.emit_operation(ApicaBytecode::IndexAccess, collection, index);
+        }
+        self.emit_place_ref(collection)?;
+        index.emit(self)?;
+        self.write_op(ApicaBytecode::ElementGet)
+    }
+
+    /// Emits `receiver.method(parameters)` without copying the receiver: a list or a dict that a
+    /// reference can designate. `false`, without emitting anything, for another one.
+    pub fn emit_method_through(
+        &mut self,
+        receiver: &Node,
+        method: BuiltinMethodBytecode,
+        parameters: &[Node],
+    ) -> Result<bool, InternalError> {
+        if method.takes_function()
+            || !matches!(type_of(receiver).kind, TypeBytecode::List | TypeBytecode::Dict)
+            || !is_readable_in_place(receiver)
+            || !parameters.iter().all(changes_nothing_as_argument)
+        {
+            return Ok(false);
+        }
+        self.emit_place_ref(receiver)?;
+        for parameter in parameters {
+            parameter.emit(self)?;
+        }
+        self.write_op(ApicaBytecode::BuiltinMethodCallThrough)?;
+        self.write_u32(method as u32)?;
+        self.write_u8(parameters.len() as u8)?;
+        Ok(true)
+    }
+
+    /// Emits `instance.attribute` without copying the instance, when a reference can designate it.
+    pub fn emit_attribute(&mut self, access: &NodeBinaryOperation, field: u16) -> Result<(), InternalError> {
+        if type_of(&access.left).kind == TypeBytecode::Struct && is_readable_in_place(&access.left) {
+            self.emit_place_ref(&access.left)?;
+        } else {
+            access.left.emit(self)?;
+        }
+        self.write_op(ApicaBytecode::FieldGet)?;
+        self.write_u16(field)
+    }
+}
+
+fn changes_nothing_as_argument(parameter: &Node) -> bool {
+    match &parameter.content {
+        NodeContent::Parameter(parameter) => changes_nothing(&parameter.expression),
+        _ => changes_nothing(parameter),
+    }
+}

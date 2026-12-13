@@ -3,6 +3,9 @@ use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
 use apica_common::utils::InternalError;
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
+use crate::core::structures::CurrentMember;
+use crate::nodes::declarations::structure::StaticInfo;
+use crate::nodes::operations::certain_errors::KnownContent;
 use crate::nodes::node::{Node, NodeContent, NodeInfo};
 use crate::utils::indent::calculate_indent;
 use crate::utils::position::Position;
@@ -17,6 +20,8 @@ pub struct NodeVarConstDeclaration {
     pub is_used: bool,
     /// `export var` / `export const`: visible from the files importing this one.
     pub is_exported: bool,
+    /// Set for the `static` attributes of a structure.
+    pub member: Option<Box<StaticInfo>>,
 }
 
 impl NodeVarConstDeclaration {
@@ -52,6 +57,9 @@ impl NodeVarConstDeclaration {
             emitter.write_op(ApicaBytecode::LoadNull)?;
         }
         let entry = emitter.declare_variable(&self.name);
+        if self.is_const && entry.is_global {
+            emitter.declare_constant_global(&self.name);
+        }
 
         emitter.write_op(if self.is_const {
             ApicaBytecode::DeclareConst
@@ -72,7 +80,7 @@ impl NodeVarConstDeclaration {
             match analyzer.resolve_type(vt) {
                 Some(t) => Some(t),
                 None => {
-                    analyzer.report_error(pos, format!("Invalid or unknown type {}", vt.repr()));
+                    analyzer.report_error(pos, format!("Invalid or unknown type {}{}", vt.repr(), analyzer.type_hint(vt)));
                     Some(Analyzer::make_simple_type(TypeBytecode::Any, true))
                 }
             }
@@ -84,9 +92,17 @@ impl NodeVarConstDeclaration {
             .clone()
             .unwrap_or_else(|| Analyzer::make_simple_type(TypeBytecode::Any, true));
         let mut folded_const = None;
+        let mut known_content = None;
 
         if let Some(expr) = &mut self.expression {
-            expr.analyze(analyzer)?;
+            // The value of a static attribute sees the private members of its structure.
+            let outer_member = analyzer.current_member.clone();
+            if let Some(member) = &self.member {
+                analyzer.current_member = Some(CurrentMember::of_structure(analyzer.qualify(&member.struct_name)));
+            }
+            let result = expr.analyze(analyzer);
+            analyzer.current_member = outer_member;
+            result?;
 
             let is_void = expr.effective().info.is_void;
             if is_void {
@@ -131,15 +147,20 @@ impl NodeVarConstDeclaration {
                     inferred_type = expr_type;
                 }
 
-                if self.is_const
-                    && let NodeContent::Literal(lit) = &expr.effective().content {
+                if self.is_const {
+                    known_content = KnownContent::of(expr);
+                    if let NodeContent::Literal(lit) = &expr.effective().content {
                         folded_const = Some(lit.value.clone());
                     }
+                }
             }
         }
 
         if self.is_exported && analyzer.current_scope == analyzer.global_scope {
             analyzer.export_name(&self.name);
+        }
+        if let Some(member) = &self.member {
+            analyzer.set_static_type(&member.struct_name, &self.name, &inferred_type);
         }
         analyzer.declare_symbol(
             pos,
@@ -150,6 +171,7 @@ impl NodeVarConstDeclaration {
                 is_parameter: false,
                 var_type: inferred_type.clone(),
                 const_value: folded_const,
+                known_content,
                 position: pos,
                 used: false,
                 mutated: false,

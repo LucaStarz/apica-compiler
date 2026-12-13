@@ -25,6 +25,11 @@ func assert_true(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
+// A value the compiler does not know: the conditions on it are tested at run time.
+func number(value: int!): int! { return value }
+
+func letter(value: string!): string! { return value }
+
 func next_value(): int! {
     evaluations++
     return evaluations
@@ -46,6 +51,7 @@ func color_name(color: enum<Color>): string! {
         case Color.Red: return "red"
         case Color.Green: return "green"
         case null: return "none"
+        case Color.Blue:
     }
     return "other"
 }
@@ -78,7 +84,7 @@ entry init {
     assert_true(describe(42) == "many", "default")
 
     assert_true(color_name(Color.Red) == "red" && color_name(Color.Green) == "green", "enumeration")
-    assert_true(color_name(Color.Blue) == "other", "no matching case, no default")
+    assert_true(color_name(Color.Blue) == "other", "empty case")
     assert_true(color_name(null) == "none", "null case")
 
     assert_true(nested(1, 1) == 11 && nested(1, 5) == 10, "nested switch")
@@ -87,7 +93,7 @@ entry init {
 
     // No fall-through: only the matching branch runs.
     var runs: list<string!>! = []
-    switch (1) {
+    switch (number(1)) {
         case 1: runs.push("one")
         case 2: runs.push("two")
         default: runs.push("default")
@@ -96,7 +102,7 @@ entry init {
 
     // `default` runs last wherever it is written.
     var picked: string! = ""
-    switch ("b") {
+    switch (letter("b")) {
         default: picked = "default"
         case "a": picked = "a"
         case "b": picked = "b"
@@ -120,7 +126,7 @@ entry init {
     }
     assert_true(evaluations == 2 && picked == "second", "case values evaluated in order")
 
-    const score: int! = 70
+    const score: int! = number(70)
     switch (true) {
         case score >= 90: picked = "A"
         case score >= 60: picked = "B"

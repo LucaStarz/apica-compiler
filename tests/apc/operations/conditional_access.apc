@@ -27,7 +27,7 @@ func next(): int! {
 }
 
 func find(names: list<string!>!, start: char!): string {
-    foreach (const name in names) if (name.starts_with(start)) return name
+    foreach (const name in names) if (name.startsWith(start)) return name
     return null
 }
 
@@ -38,23 +38,23 @@ entry init {
     assert_true(find(names, 'b')?.length() == 3, "method of a value")
 
     // Chained: the null goes to the end.
-    assert_true(find(names, 'z')?.to_upper()?.length() == null, "chain from null")
-    assert_true(find(names, 'a')?.to_upper()?.substring(0, 2) == "AN", "chain from a value")
+    assert_true(find(names, 'z')?.toUpper()?.length() == null, "chain from null")
+    assert_true(find(names, 'a')?.toUpper()?.substring(0, 2) == "AN", "chain from a value")
 
     // On the attributes of a structure.
     const nobody = Hero()
     const hero = Hero("Zoe", ["axe", "bow"])
-    assert_true(nobody.nickname?.to_lower() == null && hero.nickname?.to_lower() == "zoe", "string attribute")
+    assert_true(nobody.nickname?.toLower() == null && hero.nickname?.toLower() == "zoe", "string attribute")
     assert_true(nobody.bag?.length() == null && hero.bag?.length() == 2, "list attribute")
-    assert_true(hero.bag?.first()?.to_upper() == "AXE", "element of a list attribute")
+    assert_true(hero.bag?.first()?.toUpper() == "AXE", "element of a list attribute")
 
     // The arguments are only evaluated for a value.
     assert_true(nobody.nickname?.repeat(next()) == null && calls == 0, "arguments on null")
     assert_true(hero.nickname?.repeat(next()) == "Zoe" && calls == 1, "arguments on a value")
 
     // With `??`, a default for the whole chain.
-    assert_true((nobody.nickname?.to_upper() ?? "NONE") == "NONE", "default used")
-    assert_true((hero.nickname?.to_upper() ?? "NONE") == "ZOE", "default not used")
+    assert_true((nobody.nickname?.toUpper() ?? "NONE") == "NONE", "default used")
+    assert_true((hero.nickname?.toUpper() ?? "NONE") == "ZOE", "default not used")
     assert_true((nobody.bag?.length() ?? 0) + 1 == 1, "in an operation")
 
     // `.` on null throws.

@@ -16,7 +16,7 @@ struct Enemy {
 }
 
 func check(e: error!, expected: list<string!>!, msg: string!) {
-    const trace: list<string!>! = e.stack_trace
+    const trace: list<string!>! = e.stackTrace
     var matches: bool! = trace.length() == expected.length()
     foreach (const i in 0..trace.length()) {
         if (matches && trace[i] != expected[i]) matches = false
@@ -34,7 +34,7 @@ func divide(a: int!, b: int!): int! {
     return c
 }
 
-func with_default(a: int!, b: uint! = ("x" as string!).index_of("x") as uint!): int! {
+func with_default(a: int!, b: uint! = ("x" as string!).indexOf("x") as uint!): int! {
     return divide(a, b)
 }
 
@@ -88,7 +88,7 @@ entry init {
     try {
         recurse(100)
     } catch (e: Bottom) {
-        const trace: list<string!>! = e.stack_trace
+        const trace: list<string!>! = e.stackTrace()
         const ends = trace[0] == at("recurse", 42) && trace[15] == at("recurse", 43) && trace[-1] == at("entry init", 89)
         if (!ends || trace[16] != "… 82 more calls" || trace.length() != 21) APICA::LognError("ASSERT FAILED: recursion: ", trace)
     }

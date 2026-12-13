@@ -28,7 +28,7 @@ struct Player {
     public func take(item: struct<Item>!) { this.bag.push(item) }
     public func wear(slot: enum<Slot>!, index: int!) {
         this.worn[slot] = this.bag[index]
-        this.bag.remove_at(index)
+        this.bag.removeAt(index)
     }
 }
 
@@ -73,7 +73,7 @@ entry init {
     assert_true(world.players["zoe"].worn[Slot.Hand].tags.length() == 3, "reference to a nested list")
     assert_true(zoe.worn[Slot.Hand].tags.length() == 2, "the original does not change")
 
-    foreach (const name, player in &world.players) player.name = name.to_upper()
+    foreach (const name, player in &world.players) player.name = name.toUpper()
     assert_true(world.players["ali"].name == "ALI" && world.players["zoe"].name == "ZOE", "foreach by reference")
 
     // Grids.

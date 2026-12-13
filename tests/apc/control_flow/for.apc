@@ -24,7 +24,7 @@ entry init {
     assert_true(countdown == 5, "for with step -2")
 
     var never_runs: int! = 0
-    for (var k: int! = 0; k < 0; k++) never_runs++
+    for (var k: int! = 0; k < never_runs; k++) never_runs++
     assert_true(never_runs == 0, "for with false condition never runs")
 
     var odd_sum: int! = 0
@@ -55,7 +55,6 @@ entry init {
         long_sum += one()
         one()
         nothing()
-        long_sum + 1
     }
     assert_true(long_sum == 40000, "long loop does not grow the stack")
 }

@@ -4,15 +4,22 @@ use crate::utils::position::Position;
 use crate::utils::token::TokenKind;
 use apica_common::bytecodes::TypeBytecode;
 use apica_common::operations as ops;
-use apica_common::results::Element;
+use apica_common::results::{Element, Signal};
 use apica_common::utils::InternalError;
-use apica_common::values::{TypeValue, Value};
+use apica_common::constants::files::BUILTIN_PACKAGE_NAME;
+use apica_common::values::{BUILTIN_TYPE_NAME, TypeValue, Value};
 use std::collections::{HashMap, HashSet};
 use crate::nodes::compound::NodeCompound;
 use crate::nodes::declarations::enumeration::{NodeEnumChecker, NodeEnumDeclaration};
 use crate::nodes::declarations::func_decl::NodeFunctionDeclaration;
-use crate::utils::type_spec::TypeSpec;
+use crate::nodes::declarations::structure::{MEMBER_SEPARATOR, display_name};
+use crate::utils::constants::{lookup_builtin_constant, lookup_builtin_function};
+use crate::utils::suggest;
+use crate::utils::type_spec::{ENUM_TYPE_NAME, STRUCT_TYPE_NAME, TypeSpec, is_builtin_type_name};
 use crate::nodes::node::{Node, NodeContent};
+use crate::nodes::operations::certain_errors::KnownContent;
+use crate::core::lints::constant_references::{self, ConstantReference};
+use crate::core::{effects, flow, inline};
 use crate::utils::constants::errors::analyzer as anl_errors;
 
 #[derive(Debug, Clone)]
@@ -23,6 +30,8 @@ pub struct Symbol {
     pub is_parameter: bool,
     pub var_type: TypeValue,
     pub const_value: Option<Value>,
+    /// Content of a constant list or dict.
+    pub known_content: Option<KnownContent>,
     pub position: Position,
     pub used: bool,
     pub mutated: bool,
@@ -61,6 +70,8 @@ pub const GAMEPAD_AXIS_ENUM_NAME: &str = "APICA::GamepadAxis";
 pub const TEXT_ALIGN_ENUM_NAME: &str = "APICA::TextAlign";
 /// Name of the builtin enumeration of blend modes, `enum<APICA::BlendMode>`.
 pub const BLEND_MODE_ENUM_NAME: &str = "APICA::BlendMode";
+/// Name of the builtin enumeration of easings, `enum<APICA::Easing>`.
+pub const EASING_ENUM_NAME: &str = "APICA::Easing";
 /// Every builtin enumeration.
 pub const BUILTIN_ENUM_NAMES: &[&str] = &[
     KEY_ENUM_NAME,
@@ -71,6 +82,7 @@ pub const BUILTIN_ENUM_NAMES: &[&str] = &[
     GAMEPAD_AXIS_ENUM_NAME,
     TEXT_ALIGN_ENUM_NAME,
     BLEND_MODE_ENUM_NAME,
+    EASING_ENUM_NAME,
 ];
 
 #[derive(Debug, Clone)]
@@ -213,6 +225,18 @@ impl EnumSymbol {
         }
     }
 
+    /// `APICA::Easing`: how `APICA::Tween` goes from a value to another.
+    pub fn builtin_easings() -> Self {
+        Self {
+            name: EASING_ENUM_NAME.to_string(),
+            position: None,
+            members: apica_common::constants::easing::ALL_EASINGS
+                .iter()
+                .map(|&easing| EnumMemberSymbol { name: format!("{easing:?}"), value: easing as u64, position: None })
+                .collect(),
+        }
+    }
+
     /// Every builtin enumeration, by name.
     pub fn builtins() -> HashMap<String, Self> {
         [
@@ -224,6 +248,7 @@ impl EnumSymbol {
             Self::builtin_gamepad_axes(),
             Self::builtin_text_aligns(),
             Self::builtin_blend_modes(),
+            Self::builtin_easings(),
         ]
             .into_iter()
             .map(|e| (e.name.clone(), e))
@@ -336,6 +361,21 @@ pub struct Analyzer<'a> {
     pub receiver_checks: Vec<crate::core::structures::ReceiverCheck>,
     /// Set while `this` is analyzed as the left side of `this.member`.
     pub this_as_receiver: bool,
+    /// Set in the code that a condition known at compile time excludes: an operation that
+    /// always fails is not a mistake there (`if (STEP != 0) x / STEP`).
+    pub in_dead_code: bool,
+    /// Variables and constants (by position) of the current file whose reference is taken.
+    pub referenced_symbols: HashSet<Position>,
+    /// Every `&constant` of the program, checked once every function is known.
+    pub constant_references: Vec<ConstantReference>,
+    /// Parameters that nothing reads: their file, their function, their position and name.
+    unused_parameters: Vec<(usize, String, Position, String)>,
+    /// Functions used as values: something else decides their parameters.
+    pub functions_as_values: HashSet<String>,
+    /// Attributes used outside their declaration, `structure.attribute`.
+    pub used_attributes: HashSet<String>,
+    /// Numbers of the functions to emit.
+    emitted_functions: HashSet<u16>,
     /// Every symbol declared in the program, in declaration order (all scopes).
     pub declarations: Vec<Symbol>,
     /// Every resolved occurrence of a user symbol, declarations included.
@@ -382,6 +422,13 @@ impl<'a> Analyzer<'a> {
             method_effects: HashMap::new(),
             receiver_checks: Vec::new(),
             this_as_receiver: false,
+            in_dead_code: false,
+            referenced_symbols: HashSet::new(),
+            constant_references: Vec::new(),
+            unused_parameters: Vec::new(),
+            functions_as_values: HashSet::new(),
+            used_attributes: HashSet::new(),
+            emitted_functions: HashSet::new(),
             declarations: Vec::new(),
             references: Vec::new(),
             next_func_index: 0,
@@ -442,12 +489,20 @@ impl<'a> Analyzer<'a> {
         // 1. Propagate transitive function usage starting from root/entrypoint calls.
         self.propagate_function_usage();
         let mutating_methods = self.mutating_methods();
+        let roots: Vec<&NodeCompound> = units.iter().map(|unit| &*unit.root).collect();
+        self.emitted_functions = inline::reachable_functions(&roots);
+        let nodes: Vec<&[Node]> = roots.iter().map(|root| &*root.nodes).collect();
+        let reference_errors = constant_references::check(&nodes, &self.constant_references, &mutating_methods);
 
         for (k, unit) in units.iter_mut().enumerate() {
             self.enter_module(k, unit);
             // 2. Emit warnings for unused global variables/constants and unused functions.
             self.report_unused_globals_and_functions();
+            self.report_unused_parameters_and_members();
             self.report_receiver_checks(&mutating_methods);
+            for error in reference_errors.iter().filter(|error| error.module == k) {
+                self.report_error(error.position, &*error.message);
+            }
             // 3. Synchronize AST declaration nodes so dead code is skipped during emission.
             self.mark_unused_declarations(unit.root);
             if self.modules[k].is_main {
@@ -501,6 +556,7 @@ impl<'a> Analyzer<'a> {
         // Then structures: their names, then the types of their attributes.
         self.register_struct_names(&mut root.nodes);
         self.register_struct_fields(&mut root.nodes);
+        self.register_static_attributes(&root.nodes);
         for node in &mut root.nodes {
             let pos = node.position;
             if let NodeContent::FunctionDecl(decl) = &mut node.content
@@ -525,9 +581,92 @@ impl<'a> Analyzer<'a> {
                 );
                 continue;
             }
-            node.analyze(self)?;
+            self.analyze_statement(node)?;
         }
+
+        self.referenced_symbols.clear();
         Ok(())
+    }
+
+    /// Reports a function that can end without the value its return type requires. Called
+    /// after its body is analyzed, while its return type is still the current one.
+    pub fn check_returns(&mut self, function: &str, pos: Position, body: &Node) {
+        if let Some(return_type) = &self.current_return_type
+            && !return_type.is_nullable
+            && return_type.kind != TypeBytecode::Null
+            && flow::completes(body)
+        {
+            let return_type = ops::repr_type(return_type);
+            self.report_error(
+                pos,
+                format!("{function} must return a value of type {return_type} but can end without `return`"),
+            );
+        }
+    }
+
+    /// Analyzes a node whose value, if it has one, is not used, and warns when it is an
+    /// expression that does nothing else.
+    pub fn analyze_statement(&mut self, node: &mut Node) -> Result<(), InternalError> {
+        let reported = self.context.diagnostic_bag.diagnostics.len();
+        node.analyze(self)?;
+        // `value.` being typed, an unknown name…: the error is enough.
+        let has_error = self.context.diagnostic_bag.diagnostics[reported..]
+            .iter()
+            .any(|d| d.severity == Severity::Error);
+        if has_error || effects::has_effect(node) {
+            return Ok(());
+        }
+        let mut message = if effects::is_inert(node) {
+            "This expression has no effect and is not compiled"
+        } else {
+            "The result of this expression is not used"
+        }
+        .to_string();
+        if matches!(&node.content, NodeContent::BinaryOp(op) if op.operator == TokenKind::EqualsEquals) {
+            message.push_str(" (`==` compares, `=` assigns)");
+        }
+        self.report_warning(node.position, message);
+        Ok(())
+    }
+
+    /// Runs `analyze` on code that `is_dead` tells never to run.
+    pub fn analyze_branch<T>(&mut self, is_dead: bool, analyze: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = self.in_dead_code;
+        self.in_dead_code |= is_dead;
+        let result = analyze(self);
+        self.in_dead_code = outer;
+        result
+    }
+
+    /// Reports an operation that always fails, unless it never runs.
+    pub fn report_certain_failure(&mut self, pos: Position, msg: impl Into<String>) {
+        if !self.in_dead_code {
+            self.report_error(pos, msg);
+        }
+    }
+
+    /// Analyzes a condition, and warns when it assigns a value instead of comparing it.
+    pub fn analyze_condition(&mut self, node: &mut Node) -> Result<(), InternalError> {
+        node.analyze(self)?;
+        self.check_condition_assignment(node);
+        Ok(())
+    }
+
+    fn check_condition_assignment(&mut self, node: &Node) {
+        match &node.content {
+            NodeContent::UnaryOp(op) if op.operator == TokenKind::Bang => {
+                self.check_condition_assignment(&op.operand);
+            }
+            NodeContent::BinaryOp(op) => {
+                if op.operator == TokenKind::Equals {
+                    self.report_warning(node.position, "This condition assigns a value instead of comparing it with `==`");
+                } else if matches!(op.operator, TokenKind::AmpersandAmpersand | TokenKind::PipePipe) {
+                    self.check_condition_assignment(&op.left);
+                    op.right.iter().for_each(|right| self.check_condition_assignment(right));
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Makes module `k` the current one: its global scope and its diagnostics.
@@ -639,7 +778,8 @@ impl<'a> Analyzer<'a> {
         for (i, alias) in path.iter().enumerate() {
             let Some(&(target, exported)) = self.modules[module].imports.get(alias) else {
                 return Err(Some(if i == 0 {
-                    format!("Unknown import `{alias}`")
+                    let aliases = self.modules[module].imports.keys().map(String::as_str);
+                    format!("Unknown import `{alias}`{}", suggest::hint(alias, aliases))
                 } else {
                     format!("`{}` has no import `{alias}`", self.modules[module].display_path)
                 }));
@@ -661,12 +801,68 @@ impl<'a> Analyzer<'a> {
         let module = self.resolve_import_path(path)?;
         let display = &self.modules[module].display_path;
         if !self.module_declares(module, name) {
-            return Err(Some(format!("`{display}` has no `{name}`")));
+            let exports = self.module_states[module].exports.iter().map(String::as_str);
+            return Err(Some(format!("`{display}` has no `{name}`{}", suggest::hint(name, exports))));
         }
         if !self.is_exported(module, name) {
             return Err(Some(format!("`{name}` is not exported by `{display}`")));
         }
         Ok(format!("{}{name}", self.modules[module].prefix))
+    }
+
+    /// Hint for `name`, which is not declared: a variable, a function or a type of the current
+    /// file that looks like it, or the builtin that has this name.
+    pub fn name_hint(&self, name: &str) -> String {
+        if lookup_builtin_function(name).is_some() || lookup_builtin_constant(name).is_some() {
+            return suggest::did_you_mean(&format!("{BUILTIN_PACKAGE_NAME}::{name}"));
+        }
+        let mut names: Vec<&str> = Vec::new();
+        let mut scope = Some(self.current_scope);
+        while let Some(index) = scope {
+            names.extend(self.scopes[index].symbols.keys().map(String::as_str));
+            scope = self.scopes[index].parent;
+        }
+        let functions = self.functions.keys();
+        names.extend(functions.chain(self.structs.keys()).chain(self.enums.keys()).filter_map(|key| self.local_name(key)));
+        suggest::hint(name, names)
+    }
+
+    /// Hint for the type `spec`, which does not exist.
+    pub fn type_hint(&self, spec: &TypeSpec) -> String {
+        let hint = |name: &str, keys: &mut dyn Iterator<Item = &String>| {
+            suggest::hint(name, keys.filter_map(|key| match key.starts_with(BUILTIN_PACKAGE_NAME) {
+                true => Some(key.as_str()),
+                false => self.local_name(key),
+            }))
+        };
+        if let [inner] = spec.contained.as_slice() {
+            if spec.name == ENUM_TYPE_NAME && self.resolve_enum_name(&inner.name).is_none() {
+                return hint(&inner.name, &mut self.enums.keys());
+            }
+            if spec.name == STRUCT_TYPE_NAME && self.resolve_struct_name(&inner.name).is_none() {
+                return hint(&inner.name, &mut self.structs.keys());
+            }
+        }
+        if matches!(spec.name.as_str(), ENUM_TYPE_NAME | STRUCT_TYPE_NAME | BUILTIN_TYPE_NAME) {
+            return String::new();
+        }
+        if is_builtin_type_name(&spec.name) {
+            return spec.contained.iter().map(|inner| self.type_hint(inner)).find(|hint| !hint.is_empty()).unwrap_or_default();
+        }
+        if self.resolve_struct_name(&spec.name).is_some() {
+            return suggest::did_you_mean(&format!("{STRUCT_TYPE_NAME}<{}>", spec.name));
+        }
+        if self.resolve_enum_name(&spec.name).is_some() {
+            return suggest::did_you_mean(&format!("{ENUM_TYPE_NAME}<{}>", spec.name));
+        }
+        suggest::hint(&spec.name, TypeBytecode::SOURCE_NAMEABLE.iter().map(|kind| kind.repr()))
+    }
+
+    /// Name that the current file gives to the internal name `key`, `None` for one of another
+    /// file or one that cannot be written.
+    fn local_name<'k>(&self, key: &'k str) -> Option<&'k str> {
+        let prefix = self.modules.get(self.current_module).map_or("", |module| module.prefix.as_str());
+        key.strip_prefix(prefix).filter(|name| !name.contains("::") && !name.contains(MEMBER_SEPARATOR))
     }
 
     /// Internal name of the enumeration written `written` (`Color`, `Utils::Color`,
@@ -723,6 +919,9 @@ impl<'a> Analyzer<'a> {
         unused_globals.sort_by_key(|(pos, _, _)| pos.start);
 
         for (pos, name, is_const) in unused_globals {
+            if name.contains(MEMBER_SEPARATOR) {
+                continue;
+            }
             let kind = if is_const { "constant" } else { "variable" };
             self.report_warning(pos, format!("Unused global {kind} `{name}`"));
         }
@@ -731,6 +930,7 @@ impl<'a> Analyzer<'a> {
             .symbols
             .values()
             .filter(|s| !s.is_const && s.used && !s.mutated && !s.name.starts_with('_'))
+            .filter(|s| !s.name.split_once(MEMBER_SEPARATOR).is_some_and(|(_, member)| member.starts_with('_')))
             .map(|s| (s.position, s.name.clone()))
             .collect();
         unmutated_globals.sort_by_key(|(pos, _)| pos.start);
@@ -738,7 +938,11 @@ impl<'a> Analyzer<'a> {
         for (pos, name) in unmutated_globals {
             self.report_warning(
                 pos,
-                format!("Global variable `{name}` is never mutated; consider declaring it as `const`"),
+                format!(
+                    "{} `{}` is never mutated; consider declaring it as `const`",
+                    if name.contains(MEMBER_SEPARATOR) { "Static attribute" } else { "Global variable" },
+                    display_name(&name)
+                ),
             );
         }
 
@@ -765,6 +969,56 @@ impl<'a> Analyzer<'a> {
         }
     }
 
+    /// Reports what the functions and the structures of the current module declare for nothing:
+    /// parameters, and private attributes and methods.
+    fn report_unused_parameters_and_members(&mut self) {
+        let module = self.current_module;
+        let mut unused: Vec<(Position, String)> = self
+            .unused_parameters
+            .iter()
+            .filter(|(k, function, ..)| *k == module && !self.functions_as_values.contains(function))
+            .map(|(_, _, position, name)| (*position, format!("Unused parameter `{name}`")))
+            .collect();
+
+        let called: HashSet<&String> = self.functions.values().flat_map(|function| &function.callees).collect();
+        let is_called = |key: &String| called.contains(key) || self.functions.get(key).is_some_and(|f| f.used);
+        let prefix = &self.modules[module].prefix;
+        let is_local = |name: &str| name.strip_prefix(prefix.as_str()).is_some_and(|plain| !plain.contains("::"));
+        for symbol in self.structs.values().filter(|symbol| is_local(&symbol.name)) {
+            let attributes = symbol
+                .fields
+                .iter()
+                .filter(|field| !field.is_public)
+                .filter(|field| !self.used_attributes.contains(&format!("{}.{}", symbol.name, field.name)))
+                .map(|field| (field.position, "attribute", &field.name));
+            let methods = symbol
+                .methods
+                .iter()
+                .filter(|method| !method.is_public && !is_called(&method.function_key))
+                .map(|method| (method.position, "method", &method.name));
+            let statics = symbol
+                .statics
+                .iter()
+                .filter(|member| {
+                    !member.is_public
+                        && match member.is_function {
+                            true => !is_called(&member.key),
+                            false => self.lookup_symbol(&self.name_here(&member.key)).is_some_and(|s| !s.used),
+                        }
+                })
+                .map(|member| {
+                    (member.position, if member.is_function { "static method" } else { "static attribute" }, &member.name)
+                });
+            for (position, kind, name) in attributes.chain(methods).chain(statics).filter(|(.., name)| !name.starts_with('_')) {
+                unused.push((position, format!("Unused private {kind} `{name}` of `{}`", symbol.plain_name())));
+            }
+        }
+        unused.sort_by_key(|(position, _)| position.start);
+        for (position, message) in unused {
+            self.report_warning(position, message);
+        }
+    }
+
     fn mark_unused_declarations(&self, compound: &mut NodeCompound) {
         for node in &mut compound.nodes {
             self.mark_unused_node(node);
@@ -779,9 +1033,7 @@ impl<'a> Analyzer<'a> {
                 }
             }
             NodeContent::FunctionDecl(decl) => {
-                if let Some(fn_sym) = self.functions.get(&self.qualify(&decl.name)) {
-                    decl.is_used = fn_sym.used;
-                }
+                decl.is_used = self.emitted_functions.contains(&decl.func_index);
                 if decl.is_used {
                     self.mark_unused_node(&mut decl.body);
                 }
@@ -1050,8 +1302,8 @@ impl<'a> Analyzer<'a> {
                 self.report_error(
                     pos,
                     format!(
-                        "Invalid type {} for parameter `{}` in function `{}`",
-                        p.param_type.repr(), p.name, decl.name
+                        "Invalid type {} for parameter `{}` in function `{}`{}",
+                        p.param_type.repr(), p.name, decl.name, self.type_hint(&p.param_type)
                     ),
                 );
                 Self::make_simple_type(TypeBytecode::Any, true)
@@ -1092,8 +1344,8 @@ impl<'a> Analyzer<'a> {
                 self.report_error(
                     pos,
                     format!(
-                        "Invalid return type {} for function `{}`",
-                        rt.repr(), decl.name
+                        "Invalid return type {} for function `{}`{}",
+                        rt.repr(), decl.name, self.type_hint(rt)
                     ),
                 );
                 Self::make_simple_type(TypeBytecode::Any, true)
@@ -1301,11 +1553,19 @@ impl<'a> Analyzer<'a> {
 
     pub fn pop_scope(&mut self) {
         let closing_idx = self.current_scope;
+        if let Some(function) = self.current_function_name.as_deref().map(|name| self.qualify(name)) {
+            let parameters = self.scopes[closing_idx].symbols.values().filter(|s| s.is_parameter && !s.used);
+            let unused = parameters
+                .filter(|s| !s.name.starts_with('_'))
+                .map(|s| (self.current_module, function.clone(), s.position, s.name.clone()));
+            let unused: Vec<_> = unused.collect();
+            self.unused_parameters.extend(unused);
+        }
         if let Some(parent) = self.scopes[closing_idx].parent {
             let mut unused: Vec<(Position, String, bool)> = self.scopes[closing_idx]
                 .symbols
                 .values()
-                .filter(|s| !s.used && !s.name.starts_with('_'))
+                .filter(|s| !s.used && !s.is_parameter && !s.name.starts_with('_'))
                 .map(|s| (s.position, s.name.clone(), s.is_const))
                 .collect();
             unused.sort_by_key(|(pos, _, _)| pos.start);
@@ -1346,7 +1606,7 @@ impl<'a> Analyzer<'a> {
         if self.scopes[target_idx].symbols.contains_key(&sym.name) {
             self.report_error(
                 pos,
-                format!("Symbol `{}` is already declared in this scope", sym.name),
+                format!("Symbol `{}` is already declared in this scope", display_name(&sym.name)),
             );
             return;
         }
@@ -1411,6 +1671,11 @@ impl<'a> Analyzer<'a> {
         });
     }
 
+    /// Records code that never runs, for the editors.
+    pub fn mark_unused_code(&mut self, code: Position) {
+        self.context.diagnostic_bag.unused_code.push(code);
+    }
+
     pub fn fold_unary(&self, op: TokenKind, operand: &Value) -> Option<Value> {
         let elem = Element::init(operand.clone());
         let res = match op {
@@ -1425,13 +1690,9 @@ impl<'a> Analyzer<'a> {
         res.ok().map(|e| e.value)
     }
 
-    pub fn fold_binary(
-        &mut self,
-        op: TokenKind,
-        left: &Value,
-        right: &Value,
-        pos: Position,
-    ) -> Option<Value> {
+    /// Result of an operator on two known values, `None` when it cannot be computed at
+    /// compile time.
+    pub fn evaluate_binary(op: TokenKind, left: &Value, right: &Value) -> Option<Result<Value, Signal>> {
         let left_elem = Element::init(left.clone());
         let right_elem = Element::init(right.clone());
 
@@ -1456,18 +1717,55 @@ impl<'a> Analyzer<'a> {
             TokenKind::PipePipe => Ok(ops::logical_or(&left_elem, &right_elem)),
             _ => return None,
         };
+        Some(res.map(|element| element.value))
+    }
 
-        match res {
-            Ok(ok) => Some(ok.value),
+    pub fn fold_binary(
+        &mut self,
+        op: TokenKind,
+        left: &Value,
+        right: &Value,
+        pos: Position,
+    ) -> Option<Value> {
+        match Self::evaluate_binary(op, left, right)? {
+            Ok(value) => {
+                self.check_overflow(op, left, right, &value, pos);
+                Some(value)
+            }
             Err(sig) => {
                 let details = if let Value::Error(e) = &sig.value {
                     e.details.as_deref().unwrap_or(anl_errors::ANL_INVALID_CONSTANT_OPERATION)
                 } else {
                     anl_errors::ANL_INVALID_CONSTANT_OPERATION
                 };
-                self.report_error(pos, details);
+                self.report_certain_failure(pos, details.to_string());
                 None
             }
+        }
+    }
+
+    /// Warns when the result of an operation on two integer constants does not fit its type.
+    fn check_overflow(&mut self, op: TokenKind, left: &Value, right: &Value, result: &Value, pos: Position) {
+        let number = |value: &Value| match value {
+            Value::Integer(Some(value)) => Some(i128::from(*value)),
+            Value::UnsignedInteger(Some(value)) => Some(i128::from(*value)),
+            _ => None,
+        };
+        let (Some(left), Some(right), Some(result)) = (number(left), number(right), number(result)) else {
+            return;
+        };
+        let exact = match op {
+            TokenKind::Plus => left.checked_add(right),
+            TokenKind::Minus => left.checked_sub(right),
+            TokenKind::Star => left.checked_mul(right),
+            _ => return,
+        };
+        if exact != Some(result) && !self.in_dead_code {
+            let exact = exact.map_or_else(|| "a larger number".to_string(), |value| value.to_string());
+            self.report_warning(
+                pos,
+                format!("This operation overflows its integer type: it gives {result} instead of {exact}"),
+            );
         }
     }
 

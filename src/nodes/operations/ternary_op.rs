@@ -1,11 +1,10 @@
 use std::io::Write;
 use apica_common::bytecodes::ApicaBytecode;
 use apica_common::utils::InternalError;
-use apica_common::values::Value;
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
-use crate::nodes::literals::literal::NodeLiteral;
-use crate::nodes::node::{Node, NodeContent, NodeInfo};
+use crate::core::walk::span;
+use crate::nodes::node::{Node, NodeInfo};
 use crate::utils::indent::calculate_indent;
 
 #[derive(Debug, Clone)]
@@ -26,15 +25,13 @@ impl NodeTernaryOperation {
     }
 
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
-        self.condition.emit(emitter)?;
-        emitter.write_op(ApicaBytecode::JumpIfFalse)?;
-        let else_patch = emitter.emit_jump_placeholder()?;
+        let else_patches = emitter.emit_jumps(&self.condition, false)?;
 
         self.true_expression.emit(emitter)?;
         emitter.write_op(ApicaBytecode::Jump)?;
         let end_patch = emitter.emit_jump_placeholder()?;
 
-        emitter.patch_jump(else_patch)?;
+        emitter.patch_jumps(else_patches)?;
         self.false_expression.emit(emitter)?;
         emitter.patch_jump(end_patch)
     }
@@ -44,20 +41,21 @@ impl NodeTernaryOperation {
         info: &mut NodeInfo,
         analyzer: &mut Analyzer,
     ) -> Result<(), InternalError> {
-        self.condition.analyze(analyzer)?;
-        self.true_expression.analyze(analyzer)?;
-        self.false_expression.analyze(analyzer)?;
+        analyzer.analyze_condition(&mut self.condition)?;
+        let truth = self.condition.known_truth();
+        analyzer.analyze_branch(truth == Some(false), |analyzer| self.true_expression.analyze(analyzer))?;
+        analyzer.analyze_branch(truth == Some(true), |analyzer| self.false_expression.analyze(analyzer))?;
 
-        let eff_cond = self.condition.effective();
-        if let NodeContent::Literal(NodeLiteral {
-                                        value: Value::Boolean(Some(b)),
-                                    }) = &eff_cond.content
-        {
-            let chosen = if *b {
-                self.true_expression.effective().clone()
+        if let Some(truth) = truth {
+            let (chosen, message) = if truth {
+                (&self.true_expression, "This condition is always true: the second value is never used and is not compiled")
             } else {
-                self.false_expression.effective().clone()
+                (&self.false_expression, "This condition is always false: the first value is never used and is not compiled")
             };
+            analyzer.report_warning(self.condition.position, message);
+            let unused = if truth { &self.false_expression } else { &self.true_expression };
+            analyzer.mark_unused_code(span(unused));
+            let chosen = chosen.effective().clone();
             info.associated_type = chosen.info.associated_type.clone();
             info.optimized_result = Some(Box::new(chosen));
             return Ok(());

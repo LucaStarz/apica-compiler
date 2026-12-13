@@ -4,11 +4,13 @@ use apica_common::utils::InternalError;
 use apica_common::values::TypeValue;
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
+use crate::core::flow;
+use crate::core::lints::recursion;
 use crate::nodes::node::{Node, NodeInfo};
 use crate::utils::indent::calculate_indent;
 use crate::utils::position::Position;
 use crate::utils::type_spec::TypeSpec;
-use crate::nodes::declarations::structure::{display_function_name, InstanceLayout, MemberKind, INSTANCE_SLOT_NAME, THIS_NAME};
+use crate::nodes::declarations::structure::{display_name, InstanceLayout, MemberKind, INSTANCE_SLOT_NAME, THIS_NAME};
 
 #[derive(Debug, Clone)]
 pub struct FunctionParam {
@@ -114,22 +116,30 @@ impl NodeFunctionDeclaration {
                     is_parameter: true,
                     var_type,
                     const_value: None,
+                    known_content: None,
                     position: param.position,
-                    used: true,
+                    used: false,
                     mutated: true,
                 },
             );
         }
 
         self.body.analyze(analyzer)?;
+        analyzer.check_returns(&format!("`{}`", display_name(&self.name)), pos, &self.body);
+        if recursion::never_ends(self) {
+            analyzer.report_error(
+                pos,
+                format!("`{}` calls itself whatever happens: it never ends", display_name(&self.name)),
+            );
+        }
         if let Some(previous) = previous_member {
             analyzer.exit_member(self, pos, previous);
         }
 
+        analyzer.pop_scope();
         analyzer.current_return_type = prev_return;
         analyzer.in_function = prev_in_function;
         analyzer.current_function_name = prev_func_name;
-        analyzer.pop_scope();
 
         info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
         Ok(())
@@ -145,11 +155,18 @@ impl NodeFunctionDeclaration {
                 None => emitter.write_op(ApicaBytecode::LoadNull)?,
             }
         }
-        emitter.write_op(ApicaBytecode::BuildStruct)?;
-        emitter.write_string(&layout.struct_key)?;
-        emitter.write_u16(layout.fields.len() as u16)?;
-        for (name, _) in &layout.fields {
-            emitter.write_string(name)?;
+        let names = std::iter::once(&layout.struct_key).chain(layout.fields.iter().map(|(name, _)| name));
+        let interned: Option<Vec<u16>> = names.map(|name| emitter.intern(name)).collect();
+        if let Some([struct_name, fields @ ..]) = interned.as_deref() {
+            emitter.write_op(ApicaBytecode::BuildNamedStruct)?;
+            emitter.write_u16(*struct_name)?;
+            emitter.write_u16(fields.len() as u16)?;
+            fields.iter().try_for_each(|name| emitter.write_u16(*name))?;
+        } else {
+            emitter.write_op(ApicaBytecode::BuildStruct)?;
+            emitter.write_string(&layout.struct_key)?;
+            emitter.write_u16(layout.fields.len() as u16)?;
+            layout.fields.iter().try_for_each(|(name, _)| emitter.write_string(name))?;
         }
         let instance = emitter.declare_variable(INSTANCE_SLOT_NAME);
         emitter.write_op(ApicaBytecode::DeclareVar)?;
@@ -213,9 +230,10 @@ impl NodeFunctionDeclaration {
             emitter.write_op(ApicaBytecode::LoadVar)?;
             emitter.write_u16(entry.slot)?;
             emitter.write_op(ApicaBytecode::FilledReturn)?;
+        } else if flow::completes(&self.body) {
+            emitter.write_op(ApicaBytecode::BlankReturn)?;
         }
-        emitter.write_op(ApicaBytecode::BlankReturn)?;
-        emitter.name_code(start_offset, display_function_name(&self.name));
+        emitter.name_code(start_offset, display_name(&self.name));
         emitter.exit_scope();
 
         emitter.next_local_slot = saved_local_slot;

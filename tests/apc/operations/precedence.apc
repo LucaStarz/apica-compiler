@@ -48,7 +48,7 @@ entry init {
     assert_true(!(two == three), "! on a comparison")
     const values: list<int!>! = [7, 8]
     assert_true(-values[1] == -8 && -id_int(3) == -3, "index and call before unary -")
-    assert_true(!values.is_empty(), "method before !")
+    assert_true(!values.isEmpty(), "method before !")
 
     // `as` binds more than the arithmetic operators.
     assert_true(five as float / 2 == 2.5, "as before /")

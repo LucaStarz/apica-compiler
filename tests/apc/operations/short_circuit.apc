@@ -16,6 +16,10 @@ func yes(name: string!): bool! {
     return true
 }
 
+func no_values(): list<int!>! {
+    return []
+}
+
 func no(name: string!): bool! {
     calls.push(name)
     return false
@@ -47,8 +51,8 @@ entry init {
     assert_true(!((yes("a") || yes("b")) && no("c")) && evaluated() == "ac", "|| in &&")
 
     // The usual guard: the second test would throw without the first one.
-    const values: list<int!>! = []
-    assert_true(values.is_empty() || values[0] == 1, "guarded index with ||")
+    const values: list<int!>! = no_values()
+    assert_true(values.isEmpty() || values[0] == 1, "guarded index with ||")
     assert_true(!(values.length() > 0 && values[0] == 1), "guarded index with &&")
 
     // A ternary evaluates only the branch it takes.

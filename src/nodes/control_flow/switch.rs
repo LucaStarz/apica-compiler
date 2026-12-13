@@ -2,10 +2,12 @@ use std::io::Write;
 use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
 use apica_common::operations::{equals, repr_type, repr_value};
 use apica_common::results::Element;
-use apica_common::utils::InternalError;
+use apica_common::utils::{InternalError, boolean_state};
 use apica_common::values::{TypeValue, Value};
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
+use crate::core::flow;
+use crate::core::walk::span;
 use crate::nodes::node::{Node, NodeContent, NodeInfo};
 use crate::utils::indent::calculate_indent;
 use crate::utils::position::Position;
@@ -24,6 +26,19 @@ pub struct NodeSwitch {
     pub value: Box<Node>,
     pub cases: Vec<SwitchCase>,
     pub default_body: Option<Box<Node>>,
+    /// Set by the analyzer: without a `default`, the cases handle every member of the
+    /// enumeration.
+    pub is_exhaustive: bool,
+}
+
+/// A case that can run.
+struct LiveCase<'n> {
+    /// Index in [`NodeSwitch::cases`].
+    index: usize,
+    /// The values to compare with the one of the `switch`.
+    tested: Vec<&'n Node>,
+    /// Whether the case runs even when none of them is equal.
+    always: bool,
 }
 
 impl NodeSwitch {
@@ -58,55 +73,171 @@ impl NodeSwitch {
         Ok(())
     }
 
+    /// The cases that can run, in order. A value known to differ from the one of the `switch`
+    /// is left out, and nothing is tested after a case that always matches.
+    fn live_cases(&self) -> Vec<LiveCase<'_>> {
+        let mut live = Vec::with_capacity(self.cases.len());
+        for (index, case) in self.cases.iter().enumerate() {
+            let mut tested = Vec::with_capacity(case.values.len());
+            let mut always = false;
+            for value in &case.values {
+                match self.known_match(value) {
+                    Some(false) => {}
+                    Some(true) => {
+                        always = true;
+                        break;
+                    }
+                    None => tested.push(value),
+                }
+            }
+            if always || !tested.is_empty() {
+                live.push(LiveCase { index, tested, always });
+            }
+            if always {
+                break;
+            }
+        }
+        // The previous cases handle everything else: nothing is left to compare.
+        if self.is_exhaustive
+            && let Some(last) = live.last_mut()
+            && last.tested.iter().all(|value| matches!(value.effective().content, NodeContent::Literal(_)))
+        {
+            last.tested.clear();
+            last.always = true;
+        }
+        live
+    }
+
+    /// Bodies of the branches that can run, `default` included.
+    pub fn live_bodies(&self) -> impl Iterator<Item = &Node> {
+        let live = self.live_cases();
+        let is_default_dead = live.last().is_some_and(|case| case.always);
+        live.into_iter()
+            .map(|case| &*self.cases[case.index].body)
+            .chain(self.default_body.as_deref().filter(move |_| !is_default_dead))
+    }
+
+    /// Whether one of the branches runs, whatever the value.
+    pub fn always_runs_a_branch(&self) -> bool {
+        self.is_exhaustive || self.default_body.is_some() || self.live_cases().last().is_some_and(|case| case.always)
+    }
+
+    /// Whether a case value equals the one of the `switch`, when both are known.
+    fn known_match(&self, case: &Node) -> Option<bool> {
+        let (NodeContent::Literal(value), NodeContent::Literal(case)) =
+            (&self.value.effective().content, &case.effective().content)
+        else {
+            return None;
+        };
+        let result = equals(&Element::init(value.value.clone()), &Element::init(case.value.clone())).ok()?;
+        Some(boolean_state(&result.value))
+    }
+
     /// Lowered to comparisons and forward jumps. `break` and `continue` in a branch act on
     /// the enclosing loop, so no loop is opened here.
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
+        let live = self.live_cases();
+        for (index, case) in self.cases.iter().enumerate() {
+            if !live.iter().any(|l| l.index == index) {
+                emitter.skip_dead_code(&case.body);
+            }
+        }
+        let default_body = match &self.default_body {
+            Some(body) if live.last().is_some_and(|l| l.always) => {
+                emitter.skip_dead_code(body);
+                None
+            }
+            body => body.as_ref(),
+        };
+
+        // Nothing to compare: the branch is known.
+        if matches!(self.value.effective().content, NodeContent::Literal(_))
+            && live.iter().all(|case| case.tested.is_empty())
+        {
+            let body = live.first().map(|case| &self.cases[case.index].body).or(default_body);
+            return body.map_or(Ok(()), |body| emitter.emit_statement(body));
+        }
+
         self.value.emit(emitter)?;
         emitter.write_enter_scope()?;
         let stored = emitter.store_temporary()?;
 
-        let mut end_patches = Vec::with_capacity(self.cases.len());
-        for case in &self.cases {
+        let mut end_patches = Vec::with_capacity(live.len());
+        for (position, LiveCase { index, tested, always }) in live.iter().enumerate() {
             let mut body_patches = Vec::new();
             let mut next_case = None;
-            for (i, value) in case.values.iter().enumerate() {
-                emitter.write_op(if stored.is_global {
-                    ApicaBytecode::LoadGlobal
+            for (i, value) in tested.iter().enumerate() {
+                if i + 1 == tested.len() && !always {
+                    next_case = Some(emitter.emit_jump_on_equality(stored, value, false)?);
                 } else {
-                    ApicaBytecode::LoadVar
-                })?;
-                emitter.write_u16(stored.slot)?;
-                value.emit(emitter)?;
-                emitter.write_op(ApicaBytecode::Equals)?;
-                emitter.write_op(ApicaBytecode::JumpIfFalse)?;
-                let next_value = emitter.emit_jump_placeholder()?;
-                if i + 1 == case.values.len() {
-                    next_case = Some(next_value);
-                } else {
-                    emitter.write_op(ApicaBytecode::Jump)?;
-                    body_patches.push(emitter.emit_jump_placeholder()?);
-                    emitter.patch_jump(next_value)?;
+                    body_patches.push(emitter.emit_jump_on_equality(stored, value, true)?);
                 }
             }
             for patch in body_patches {
                 emitter.patch_jump(patch)?;
             }
-            emitter.emit_statement(&case.body)?;
-            emitter.write_op(ApicaBytecode::Jump)?;
-            end_patches.push(emitter.emit_jump_placeholder()?);
+            let body = &self.cases[*index].body;
+            emitter.emit_statement(body)?;
+            let is_last = position + 1 == live.len() && default_body.is_none();
+            if !is_last && flow::completes(body) {
+                emitter.write_op(ApicaBytecode::Jump)?;
+                end_patches.push(emitter.emit_jump_placeholder()?);
+            }
             if let Some(patch) = next_case {
                 emitter.patch_jump(patch)?;
             }
         }
 
         // Last whatever its place in the source: it runs when no case matched.
-        if let Some(body) = &self.default_body {
+        if let Some(body) = default_body {
             emitter.emit_statement(body)?;
         }
         for patch in end_patches {
             emitter.patch_jump(patch)?;
         }
         emitter.write_exit_scope()
+    }
+
+    /// Warns about the branches that never run because the value is known.
+    fn report_dead_branches(&self, analyzer: &mut Analyzer) {
+        let NodeContent::Literal(literal) = &self.value.effective().content else {
+            return;
+        };
+        let live = self.live_cases();
+        let is_default_dead = self.default_body.is_some() && live.last().is_some_and(|l| l.always);
+        if live.len() == self.cases.len() && !is_default_dead {
+            return;
+        }
+        let dead_cases = self.cases.iter().enumerate().filter(|(index, _)| !live.iter().any(|l| l.index == *index));
+        let dead_default = self.default_body.iter().filter(|_| is_default_dead);
+        for body in dead_cases.map(|(_, case)| &case.body).chain(dead_default) {
+            analyzer.mark_unused_code(span(body));
+        }
+        if live.iter().all(|case| case.tested.is_empty()) {
+            let outcome = match (live.first(), &self.default_body) {
+                (Some(_), _) => "the other branches never run and are not compiled",
+                (None, Some(_)) => "only `default` runs, the other branches are not compiled",
+                (None, None) => "no branch ever runs, the `switch` is not compiled",
+            };
+            analyzer.report_warning(
+                self.value.position,
+                format!("The value of this `switch` is always `{}`: {outcome}", repr_value(&literal.value)),
+            );
+            return;
+        }
+        for (index, case) in self.cases.iter().enumerate() {
+            if let Some(value) = case.values.first()
+                && !live.iter().any(|l| l.index == index)
+            {
+                analyzer.report_warning(value.position, "This `case` never runs and is not compiled");
+            }
+        }
+        if is_default_dead {
+            analyzer.report_warning(
+                self.value.position,
+                "A `case` of this `switch` always matches: `default` never runs and is not compiled",
+            );
+        }
     }
 
     pub fn analyze(
@@ -133,9 +264,68 @@ impl NodeSwitch {
         if let Some(body) = &mut self.default_body {
             body.analyze(analyzer)?;
         }
+        self.report_dead_branches(analyzer);
+        self.check_members(&switch_type, analyzer);
 
         info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
         Ok(())
+    }
+
+    /// A `switch` on an enumeration without `default` must handle each of its members, and
+    /// null if the value can be null.
+    fn check_members(&mut self, switch_type: &TypeValue, analyzer: &mut Analyzer) {
+        const MAX_LISTED: usize = 5;
+        let is_known = matches!(self.value.effective().content, NodeContent::Literal(_));
+        if is_known || self.default_body.is_some() {
+            return;
+        }
+        let Some(enumeration) = switch_type.enum_name.as_deref().and_then(|name| analyzer.enums.get(name)) else {
+            return;
+        };
+        let handled: Vec<&Value> = self
+            .cases
+            .iter()
+            .flat_map(|case| &case.values)
+            .filter_map(|value| match &value.effective().content {
+                NodeContent::Literal(literal) => Some(&literal.value),
+                _ => None,
+            })
+            .collect();
+        let mut missing: Vec<&str> = Vec::new();
+        let mut values = Vec::new();
+        for member in &enumeration.members {
+            let value = Value::UnsignedInteger(Some(member.value));
+            // Members with the same value are the same case.
+            if !values.contains(&member.value) && !handled.iter().any(|h| Self::are_equal(h, &value)) {
+                missing.push(&member.name);
+            }
+            values.push(member.value);
+        }
+        if switch_type.is_nullable && !handled.iter().any(|value| value.is_null()) {
+            missing.push("null");
+        }
+        // Also when members are missing: that is the only error to report.
+        self.is_exhaustive = true;
+        if missing.is_empty() {
+            return;
+        }
+
+        let mut listed: Vec<String> = missing.iter().take(MAX_LISTED).map(|name| format!("`{name}`")).collect();
+        match missing.len().saturating_sub(MAX_LISTED) {
+            0 => {}
+            1 => listed.push("1 other".to_string()),
+            others => listed.push(format!("{others} others")),
+        }
+        let last = listed.pop().unwrap_or_default();
+        let (names, verb) = if listed.is_empty() {
+            (last, "is")
+        } else {
+            (format!("{} and {last}", listed.join(", ")), "are")
+        };
+        analyzer.report_error(
+            self.value.position,
+            format!("This `switch` on {} has no `default`: {names} {verb} not handled", repr_type(switch_type)),
+        );
     }
 
     fn are_equal(left: &Value, right: &Value) -> bool {

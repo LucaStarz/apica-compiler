@@ -24,6 +24,7 @@ pub const PAR_VAR_CONST_WITHOUT_ANYTHING: &str =
     "Declaration must specify a type, an initial value, or both";
 pub const PAR_IF_WITHOUT_LEFT_PARENTHESIS: &str = "Expected '(' after 'if'";
 pub const PAR_UNTERMINATED_IF_CONDITION: &str = "Expected ')' after 'if' condition";
+pub const PAR_DO_WITHOUT_WHILE: &str = "Expected 'while' after the body of 'do'";
 pub const PAR_WHILE_WITHOUT_LEFT_PARENTHESIS: &str = "Expected '(' after 'while'";
 pub const PAR_UNTERMINATED_WHILE_CONDITION: &str = "Expected ')' after 'while' condition";
 pub const PAR_FOR_WITHOUT_LEFT_PARENTHESIS: &str = "Expected '(' after 'for'";
@@ -82,6 +83,7 @@ pub const PAR_STRUCT_MEMBER_WITHOUT_VISIBILITY: &str =
 pub const PAR_STRUCT_INVALID_MEMBER: &str =
     "Expected an attribute (`var` / `const`), a method (`func`) or a `constructor`";
 pub const PAR_STRUCT_FIELD_WITHOUT_TYPE: &str = "A structure attribute must declare its type";
+pub const PAR_STRUCT_STATIC_CONSTRUCTOR: &str = "A constructor builds an instance: it cannot be `static`";
 pub const PAR_STRUCT_PRIVATE_CONSTRUCTOR: &str = "Constructors are always public";
 pub const PAR_CONSTRUCTOR_WITH_RETURN_TYPE: &str =
     "A constructor has no return type: it returns the new instance"; 

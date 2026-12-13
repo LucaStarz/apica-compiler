@@ -1,15 +1,28 @@
 use apica_common::bytecodes::debug::{DebugFunction, DebugInfo, DebugLine};
 use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
 use apica_common::utils::InternalError;
-use apica_common::values::{TypeValue, Value};
-use std::collections::HashMap;
+use apica_common::values::{Text, TypeValue, Value};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use apica_common::bytecodes::format::{BYTECODE_VERSION, MAX_STRING_BYTES, MAX_TYPE_CHILDREN};
+use crate::core::effects;
+use crate::core::inline::inlined_expression;
+use crate::core::walk::{is_repeatable, live_children, place_root};
+use crate::nodes::declarations::structure::THIS_NAME;
 use crate::nodes::compound::NodeCompound;
 use crate::nodes::calls::var_const_call::NodeVarConstCall;
+use crate::nodes::declarations::structure::MemberKind;
 use crate::nodes::node::{Node, NodeContent};
 use crate::utils::position::Position;
 use crate::utils::source::SourceText;
+
+/// Size of the format version before the first instruction.
+const HEADER_BYTES: usize = size_of::<u64>();
+
+/// `name` without the file it comes from.
+fn last_name(name: &str) -> &str {
+    name.rsplit("::").next().unwrap_or(name)
+}
 
 /// A file of the program being emitted.
 pub struct EmittedModule<'a> {
@@ -43,6 +56,8 @@ struct TryContext {
     /// Number of lexical scopes and loops around the `try`.
     scopes: usize,
     loops: usize,
+    /// Number of values computed before the loops around the `try`.
+    hoisted: usize,
 }
 
 /// State of the code enclosing a lambda body, see [`Emitter::enter_function_body`].
@@ -52,29 +67,24 @@ pub struct FunctionBodyContext {
     is_global_scope: bool,
     loop_stack: Vec<LoopContext>,
     try_stack: Vec<TryContext>,
+    hoisted: Vec<HoistedValue>,
 }
 
-/// Whether evaluating `node` again gives the same value and does nothing else: constants,
-/// variables, and what is read or computed from them.
-fn is_repeatable(node: &Node) -> bool {
-    use crate::utils::token::TokenKind;
-    let node = node.effective();
-    match &node.content {
-        NodeContent::Literal(_) | NodeContent::VarConstCall(_) => true,
-        NodeContent::UnaryOp(op) => {
-            !matches!(op.operator, TokenKind::PlusPlus | TokenKind::MinusMinus) && is_repeatable(&op.operand)
-        }
-        NodeContent::BinaryOp(op) => {
-            !crate::core::analyzer::Analyzer::is_assignment_operator(op.operator)
-                && is_repeatable(&op.left)
-                && (op.field_index.is_some()
-                    || match op.right.as_deref() {
-                        Some(right) => is_repeatable(right),
-                        None => false,
-                    })
-        }
-        _ => false,
-    }
+/// A value computed once before a loop that uses it, see [`crate::core::invariants`].
+pub(crate) struct HoistedValue {
+    /// What it is.
+    pub key: String,
+    pub entry: VariableEntry,
+}
+
+/// A function whose calls are replaced with the expression it returns.
+#[derive(Clone)]
+struct InlinedFunction<'a> {
+    /// Prefix of the names of its file.
+    prefix: &'a str,
+    params: Vec<&'a str>,
+    is_method: bool,
+    expression: &'a Node,
 }
 
 pub struct Emitter<'a> {
@@ -101,8 +111,19 @@ pub struct Emitter<'a> {
     loop_stack: Vec<LoopContext>,
     try_stack: Vec<TryContext>,
     pub functions: HashMap<u16, u64>,
+    /// Values computed before the loops being emitted.
+    pub(crate) hoisted: Vec<HoistedValue>,
+    /// Functions whose calls are replaced, by analyzer `func_index`.
+    inlined: HashMap<u16, InlinedFunction<'a>>,
     /// Number of hidden variables created for temporary method receivers.
     temporaries: u32,
+    /// Texts of the program, written once at its start, with their index.
+    texts: HashMap<Text, u16>,
+    text_table: Vec<u8>,
+    /// Names of the variables that a reference designates somewhere in the program.
+    referenced: HashSet<&'a str>,
+    /// Internal names of the globals that never change once initialized.
+    constant_globals: HashSet<String>,
 }
 
 impl Default for Emitter<'_> {
@@ -128,7 +149,13 @@ impl<'a> Emitter<'a> {
             loop_stack: Vec::new(),
             try_stack: Vec::new(),
             functions: HashMap::new(),
+            hoisted: Vec::new(),
+            inlined: HashMap::new(),
             temporaries: 0,
+            texts: HashMap::new(),
+            text_table: Vec::new(),
+            referenced: HashSet::new(),
+            constant_globals: HashSet::new(),
         }
     }
 
@@ -149,6 +176,18 @@ impl<'a> Emitter<'a> {
         let mut next_slot = 0u16;
         for module in modules {
             for node in &module.root.nodes {
+                self.collect_referenced(node);
+                if let NodeContent::FunctionDecl(decl) = &node.content
+                    && let Some(expression) = inlined_expression(decl)
+                {
+                    let function = InlinedFunction {
+                        prefix: module.prefix,
+                        params: decl.params.iter().map(|param| param.name.as_str()).collect(),
+                        is_method: decl.member.as_ref().is_some_and(|member| member.kind == MemberKind::Method),
+                        expression,
+                    };
+                    self.inlined.insert(decl.func_index, function);
+                }
                 match &node.content {
                     NodeContent::FunctionDecl(decl) if decl.is_used => {
                         self.function_slots.insert(decl.func_index, next_slot);
@@ -176,19 +215,81 @@ impl<'a> Emitter<'a> {
                 if !is_last && matches!(node.content, NodeContent::EndOfFile) {
                     continue;
                 }
-                node.emit(self)?;
+                self.emit_statement(node)?;
             }
         }
+        self.insert_text_table();
         Ok(())
+    }
+
+    /// Writes the table of the texts before the first instruction: what is already emitted
+    /// moves, which its jumps, being relative, do not see.
+    fn insert_text_table(&mut self) {
+        if self.texts.is_empty() {
+            return;
+        }
+        let mut table = vec![ApicaBytecode::TextTable as u8];
+        table.extend_from_slice(&(self.texts.len() as u16).to_le_bytes());
+        table.append(&mut self.text_table);
+        let added = table.len() as u32;
+        self.buffer.splice(HEADER_BYTES..HEADER_BYTES, table);
+        for function in &mut self.debug.functions {
+            function.start += added;
+            function.end += added;
+        }
+        self.debug.lines.iter_mut().for_each(|line| line.offset += added);
+    }
+
+    /// Index of `text` in the table, `None` when the table is full or the text too long.
+    pub fn intern(&mut self, text: &str) -> Option<u16> {
+        if let Some(&index) = self.texts.get(text) {
+            return Some(index);
+        }
+        if text.len() > MAX_STRING_BYTES {
+            return None;
+        }
+        // The table holds at most `u16::MAX` texts.
+        let index = u16::try_from(self.texts.len()).ok().filter(|index| *index < u16::MAX)?;
+        self.text_table.extend_from_slice(&(text.len() as u32).to_le_bytes());
+        self.text_table.extend_from_slice(text.as_bytes());
+        self.texts.insert(text.into(), index);
+        Some(index)
+    }
+
+    /// Records the variables whose reference `node` takes.
+    fn collect_referenced(&mut self, node: &'a Node) {
+        use crate::utils::token::TokenKind;
+        let target = node.effective();
+        if let NodeContent::UnaryOp(op) = &target.content
+            && op.operator == TokenKind::Ampersand
+            && let Some((name, _)) = place_root(&op.operand)
+        {
+            self.referenced.insert(last_name(name));
+        }
+        live_children(target, &mut |child| self.collect_referenced(child));
+    }
+
+    /// Whether a reference may designate the variable `name`, whatever its file.
+    pub fn is_referenced(&self, name: &str) -> bool {
+        self.referenced.contains(last_name(name))
+    }
+
+    /// Records that the global `name` never changes.
+    pub fn declare_constant_global(&mut self, name: &str) {
+        self.constant_globals.insert(self.global_key(name));
+    }
+
+    pub fn is_constant_global(&self, name: &str) -> bool {
+        self.constant_globals.contains(&self.global_key(name))
     }
 
     /// Runs `emit` for a node at `position`: its instructions, except those of the nodes
     /// it contains, come from the line where it starts.
-    pub fn at_position(
+    pub fn at_position<T>(
         &mut self,
         position: Position,
-        emit: impl FnOnce(&mut Self) -> Result<(), InternalError>,
-    ) -> Result<(), InternalError> {
+        emit: impl FnOnce(&mut Self) -> Result<T, InternalError>,
+    ) -> Result<T, InternalError> {
         let outer = self.current_line;
         // Nodes made by the compiler have no position: they keep the enclosing one.
         if let Some(source) = self.source
@@ -247,6 +348,7 @@ impl<'a> Emitter<'a> {
     /// Index under which the VM knows the function the analyzer numbered `func_index`.
     #[inline]
     pub fn function_slot(&self, func_index: u16) -> u16 {
+        debug_assert!(self.function_slots.contains_key(&func_index), "function {func_index} is not emitted");
         self.function_slots.get(&func_index).copied().unwrap_or(func_index)
     }
 
@@ -260,6 +362,7 @@ impl<'a> Emitter<'a> {
             is_global_scope: self.is_global_scope,
             loop_stack: std::mem::take(&mut self.loop_stack),
             try_stack: std::mem::take(&mut self.try_stack),
+            hoisted: std::mem::take(&mut self.hoisted),
         };
         self.next_local_slot = 0;
         self.is_global_scope = false;
@@ -274,6 +377,7 @@ impl<'a> Emitter<'a> {
         self.is_global_scope = outer.is_global_scope;
         self.loop_stack = outer.loop_stack;
         self.try_stack = outer.try_stack;
+        self.hoisted = outer.hoisted;
     }
 
     /// Index under which the VM knows the checker function of `enum_name`.
@@ -434,14 +538,95 @@ impl<'a> Emitter<'a> {
         Ok((entry, name))
     }
 
+    /// Whether a call to the function `func_index` is replaced with its expression.
+    pub fn is_inlined(&self, func_index: u16) -> bool {
+        !self.is_global_scope && self.inlined.contains_key(&func_index)
+    }
+
+    /// Emits the expression of an inlined function, whose arguments (and the reference to the
+    /// instance before them, for a method) are on the stack: they go to new variables, which
+    /// nothing uses afterwards.
+    pub fn emit_inlined(&mut self, func_index: u16) -> Result<(), InternalError> {
+        let Some(function) = self.inlined.get(&func_index).cloned() else {
+            return Ok(());
+        };
+        let next_slot = self.next_local_slot;
+        let scopes = self.scopes.split_off(1);
+        let prefix = std::mem::replace(&mut self.module_prefix, function.prefix.to_string());
+        self.enter_scope();
+        let receiver = function.is_method.then_some(THIS_NAME);
+        let names: Vec<&str> = receiver.into_iter().chain(function.params.iter().copied()).collect();
+        for name in &names {
+            self.declare_variable(name);
+        }
+        for name in names.iter().rev() {
+            let entry = self.get_variable(name);
+            self.write_op(ApicaBytecode::DeclareVar)?;
+            self.write_u16(entry.slot)?;
+            self.write_bool(false)?;
+        }
+        let result = self.at_current_position(|emitter| function.expression.emit(emitter));
+        self.module_prefix = prefix;
+        self.scopes.truncate(1);
+        self.scopes.extend(scopes);
+        self.next_local_slot = next_slot;
+        result
+    }
+
     /// Emits `node` as a statement: a value it leaves on the stack is popped, so loops
     /// and function bodies keep the stack balanced.
     pub fn emit_statement(&mut self, node: &Node) -> Result<(), InternalError> {
+        if effects::is_useless_statement(node) {
+            return Ok(());
+        }
+        if let NodeContent::BinaryOp(op) = &node.effective().content
+            && op.consumes_its_value()
+        {
+            return self.at_position(node.position, |emitter| op.emit(emitter));
+        }
+        if self.emit_variable_statement(node)? {
+            return Ok(());
+        }
         node.emit(self)?;
         if node.leaves_value_as_statement() {
             self.write_op(ApicaBytecode::Pop)?;
         }
         Ok(())
+    }
+
+    /// Leaves out a statement that never runs. Its `global` variables keep a slot, as the rest
+    /// of the program can name them.
+    pub fn skip_dead_code(&mut self, node: &Node) {
+        match &node.content {
+            NodeContent::GlobalScope(global) => {
+                let previous = std::mem::replace(&mut self.is_global_scope, true);
+                if let NodeContent::VarConstDecl(decl) = &global.contained.content {
+                    self.declare_variable(&decl.name);
+                }
+                self.is_global_scope = previous;
+            }
+            NodeContent::Compound(compound) => compound.nodes.iter().for_each(|n| self.skip_dead_code(n)),
+            NodeContent::IfElse(if_else) => {
+                self.skip_dead_code(&if_else.if_body);
+                if_else.else_body.iter().for_each(|n| self.skip_dead_code(n));
+            }
+            NodeContent::Switch(switch) => {
+                switch.cases.iter().for_each(|case| self.skip_dead_code(&case.body));
+                switch.default_body.iter().for_each(|n| self.skip_dead_code(n));
+            }
+            NodeContent::While(node) => self.skip_dead_code(&node.body),
+            NodeContent::Foreach(node) => self.skip_dead_code(&node.body),
+            NodeContent::For(node) => {
+                node.init.iter().for_each(|n| self.skip_dead_code(n));
+                self.skip_dead_code(&node.body);
+            }
+            NodeContent::TryCatch(node) => {
+                self.skip_dead_code(&node.try_body);
+                node.catches.iter().for_each(|clause| self.skip_dead_code(&clause.body));
+                node.finally_body.iter().for_each(|n| self.skip_dead_code(n));
+            }
+            _ => {}
+        }
     }
 
     /// Writes `EnterScope` and opens a lexical scope.
@@ -562,6 +747,10 @@ impl<'a> Emitter<'a> {
                 self.write_u32(*v)
             }
             Value::Character(None) => self.write_op(ApicaBytecode::LoadNull),
+            Value::String(Some(v)) if let Some(index) = self.intern(v) => {
+                self.write_op(ApicaBytecode::LoadText)?;
+                self.write_u16(index)
+            }
             Value::String(Some(v)) => {
                 self.write_op(ApicaBytecode::LoadConst)?;
                 self.write_u8(TypeBytecode::String as u8)?;
@@ -629,12 +818,15 @@ impl<'a> Emitter<'a> {
     /// Resolves `name` from the innermost scope outwards; the globals of the current
     /// module are found by their internal name.
     pub fn get_variable(&self, name: &str) -> VariableEntry {
+        self.find_variable(name).unwrap_or_default()
+    }
+
+    pub fn find_variable(&self, name: &str) -> Option<VariableEntry> {
         self.scopes[1..]
             .iter()
             .rev()
             .find_map(|scope| scope.get(name).copied())
             .or_else(|| self.scopes[0].get(&self.global_key(name)).copied())
-            .unwrap_or_default()
     }
 
     /// Opens a loop whose `continue` jumps back to `continue_target`.
@@ -685,6 +877,7 @@ impl<'a> Emitter<'a> {
             finally_body,
             scopes: self.scopes.len(),
             loops: self.loop_stack.len(),
+            hoisted: self.hoisted.len(),
         });
     }
 
@@ -724,11 +917,14 @@ impl<'a> Emitter<'a> {
             };
             let scopes = self.scopes.split_off(context.scopes);
             let loops = self.loop_stack.split_off(context.loops);
+            // The block can change what the loops left by the jump do not.
+            let hoisted = self.hoisted.split_off(context.hoisted);
             self.try_stack.extend_from_slice(&left[..i]);
             let result = self.emit_statement(body);
             self.try_stack.truncate(first);
             self.loop_stack.extend(loops);
             self.scopes.extend(scopes);
+            self.hoisted.extend(hoisted);
             result?;
         }
         self.try_stack.extend(left);

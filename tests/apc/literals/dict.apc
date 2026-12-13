@@ -23,11 +23,11 @@ func set_dict_entry(target: reference<dict<int!, string!>>, key: int!, val: stri
 
 entry init {
     var empty_dict: dict<string!, int!>! = [:]
-    assert_true(empty_dict.is_empty(), "empty dict [:] is_empty()")
+    assert_true(empty_dict.isEmpty(), "empty dict [:] isEmpty()")
     assert_true(empty_dict.length() == 0, "empty dict [:] length() == 0")
 
     empty_dict["first"] = 100
-    assert_true(!empty_dict.is_empty() && empty_dict.length() == 1, "dict after first insertion")
+    assert_true(!empty_dict.isEmpty() && empty_dict.length() == 1, "dict after first insertion")
     assert_true(empty_dict["first"] == 100, "read inserted entry in previously empty dict")
 
     var scores: dict<string!, uint!>! = [

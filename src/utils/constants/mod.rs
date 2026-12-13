@@ -8,5 +8,5 @@ pub use builtin_functions::{
     ALL_BUILTIN_NAMES, BUILTIN_CONSTANTS, lookup_builtin_constant, lookup_builtin_function,
 };
 pub use builtin_functions::ERROR_CONSTRUCTOR_NAME;
-pub use builtin_methods::{ALL_BUILTIN_METHOD_NAMES, lookup_builtin_method};
+pub use builtin_methods::{ALL_BUILTIN_METHOD_NAMES, lookup_builtin_method, renamed_method_hint};
 pub use keywords::lookup_keyword;

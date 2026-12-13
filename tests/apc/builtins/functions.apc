@@ -10,6 +10,11 @@ specs {
     icon: "assets/icon.png",
 }
 
+// For the values computed by the compiler: an `if` on them would be a warning.
+func check(condition: bool!, msg: string!) {
+    if (!condition) APICA::LogError(msg)
+}
+
 entry init {
     global var frames: uint! = 0
 
@@ -70,13 +75,11 @@ entry init {
     const smallest: int! = APICA::Min(3, -2)
     const largest: float! = APICA::Max(1, 2.5)
     const clamped: uint! = APICA::Clamp(15, 0, 10)
-    if (smallest != -2 || largest != 2.5 || clamped != 10) APICA::LogError("min / max / clamp")
-    if (APICA::Abs(-4) != 4 || APICA::Sign(-0.5) != -1.0) APICA::LogError("abs / sign")
-    if (APICA::Sqrt(16) != 4 || APICA::Pow(2, 10) != 1024 || APICA::Distance(0, 0, 3, 4) != 5)
-        APICA::LogError("sqrt / pow / distance")
-    if (APICA::Floor(-1.5) != -2 || APICA::Ceil(1.2) != 2 || APICA::Round(2.5) != 3 || APICA::Lerp(0, 10, 0.25) != 2.5)
-        APICA::LogError("floor / ceil / round / lerp")
-    if (APICA::ToDegrees(APICA::PI) != 180 || APICA::TAU != APICA::PI * 2) APICA::LogError("constants")
+    check(!(smallest != -2 || largest != 2.5 || clamped != 10), "min / max / clamp")
+    check(!(APICA::Abs(-4) != 4 || APICA::Sign(-0.5) != -1.0), "abs / sign")
+    check(!(APICA::Sqrt(16) != 4 || APICA::Pow(2, 10) != 1024 || APICA::Distance(0, 0, 3, 4) != 5), "sqrt / pow / distance")
+    check(!(APICA::Floor(-1.5) != -2 || APICA::Ceil(1.2) != 2 || APICA::Round(2.5) != 3 || APICA::Lerp(0, 10, 0.25) != 2.5), "floor / ceil / round / lerp")
+    check(!(APICA::ToDegrees(APICA::PI) != 180 || APICA::TAU != APICA::PI * 2), "constants")
     APICA::LognInfo(
         "trigo: ", APICA::Sin(APICA::PI / 2), " ", APICA::Cos(0), " ", APICA::Tan(0), " ",
         APICA::Atan2(1, 1), " ", APICA::ToRadians(180), " ", APICA::Angle(0, 0, 0, 1),
@@ -98,8 +101,7 @@ entry init {
         APICA::LogError("point collisions")
 
     // Conversions: null when the text is not a number.
-    if (APICA::ParseInt("-0x10") != -16 || APICA::ParseUint("42") != 42 || APICA::ParseFloat("1.5") != 1.5)
-        APICA::LogError("parse")
+    check(!(APICA::ParseInt("-0x10") != -16 || APICA::ParseUint("42") != 42 || APICA::ParseFloat("1.5") != 1.5), "parse")
     if (APICA::ParseInt("abc") != null || APICA::ParseUint("-1") != null || APICA::ParseFloat("") != null)
         APICA::LogError("parse failures")
     const text: string! = 3 as string + " " + [1, 2] as string
@@ -131,8 +133,8 @@ entry init {
     APICA::DrawTriangleOutlineAt(10, 10, 50, 10, 30, 40, 2, APICA::HexColor(0xFFFFFFFF))
 
     // Colours: 0xAARRGGBB.
-    if (APICA::RGBColor(0x12, 0x34, 0x56) != 0xFF123456) APICA::LogError("RGBColor")
-    if (APICA::RGBAColor(0x12, 0x34, 0x56, 0x78) != 0x78123456) APICA::LogError("RGBAColor")
+    check(APICA::RGBColor(0x12, 0x34, 0x56) == 0xFF123456, "RGBColor")
+    check(APICA::RGBAColor(0x12, 0x34, 0x56, 0x78) == 0x78123456, "RGBAColor")
     var red: uint! = 200
     if (APICA::RGBColor(red, 0, 0) != 0xFFC80000) APICA::LogError("RGBColor at run time")
     red = 256
@@ -143,7 +145,7 @@ entry init {
         refused = true
     }
     if (!refused) APICA::LogError("RGBColor accepted a channel above 255")
-    if (APICA::HexColor(0x80FF8800) != 0x80FF8800) APICA::LogError("HexColor")
+    check(APICA::HexColor(0x80FF8800) == 0x80FF8800, "HexColor")
     var too_big: uint! = 0
     too_big = 0x1_0000_0000
     var hex_refused = false
@@ -170,16 +172,14 @@ entry init {
     APICA::DrawRoundedRectangleOutlineAt(20, 20, 120, 40, 8, 1.5, APICA::HexColor(0xFFFFFFFF))
 
     // Colour, animation and maths utilities.
-    if (APICA::HSVColor(120, 1, 1) != 0xFF00FF00) APICA::LogError("HSVColor")
-    if (APICA::LerpColor(APICA::HexColor(0xFF000000), APICA::HexColor(0xFFFFFFFF), 1) != 0xFFFFFFFF) APICA::LogError("LerpColor")
-    if (APICA::ColorWithAlpha(APICA::RGBColor(1, 2, 3), 0) != 0x00010203) APICA::LogError("ColorWithAlpha")
-    if (APICA::EaseIn(0.5) != 0.125 || APICA::EaseOut(1) != 1.0 || APICA::EaseInOut(0.5) != 0.5) APICA::LogError("easing")
+    check(!(APICA::HSVColor(120, 1, 1) != 0xFF00FF00), "HSVColor")
+    check(!(APICA::LerpColor(APICA::HexColor(0xFF000000), APICA::HexColor(0xFFFFFFFF), 1) != 0xFFFFFFFF), "LerpColor")
+    check(APICA::ColorWithAlpha(APICA::RGBColor(1, 2, 3), 0) == 0x00010203, "ColorWithAlpha")
+    check(!(APICA::EaseIn(0.5) != 0.125 || APICA::EaseOut(1) != 1.0 || APICA::EaseInOut(0.5) != 0.5), "easing")
     const wrapped: int! = APICA::Wrap(-1, 0, 4)
-    if (wrapped != 3) APICA::LogError("Wrap")
-    if (APICA::MoveTowards(0, 10, 4) != 4.0 || APICA::MoveTowards(9, 10, 4) != 10.0) APICA::LogError("MoveTowards")
-    if (APICA::Abs(APICA::Asin(1) - APICA::PI / 2) > 0.000001 || APICA::Abs(APICA::Log(APICA::Exp(2)) - 2) > 0.000001) {
-        APICA::LogError("Asin, Log or Exp")
-    }
+    check(!(wrapped != 3), "Wrap")
+    check(!(APICA::MoveTowards(0, 10, 4) != 4.0 || APICA::MoveTowards(9, 10, 4) != 10.0), "MoveTowards")
+    check(!(APICA::Abs(APICA::Asin(1) - APICA::PI / 2) > 0.000001 || APICA::Abs(APICA::Log(APICA::Exp(2)) - 2) > 0.000001), "Asin, Log or Exp")
     const noise = APICA::Noise2D(3.7, -1.2, 42)
     if (noise < -1 || noise > 1 || noise != APICA::Noise2D(3.7, -1.2, 42)) APICA::LogError("Noise2D")
     var log_refused = false
@@ -249,7 +249,7 @@ entry init {
     // Resources are typed: a font is not a sound, and the built-in font has a name.
     const default_font: builtin<font>! = APICA::DEFAULT_FONT
     const font_id: uint! = default_font
-    if (font_id != 0 || (font_id as builtin<font>) != APICA::DEFAULT_FONT) APICA::LogError("DEFAULT_FONT")
+    check(font_id == 0 && (font_id as builtin<font>) == APICA::DEFAULT_FONT, "DEFAULT_FONT")
 
     // Inputs: nothing typed, no gamepad without a window.
     if (APICA::GetCharPressed() != null) APICA::LogError("GetCharPressed")
@@ -263,9 +263,9 @@ entry init {
     if (APICA::GetClipboardText() != "copied") APICA::LogError("clipboard")
 
     // Colours, read and changed.
-    if (APICA::GetColorRed(APICA::ORANGE) != 255 || APICA::GetColorGreen(APICA::ORANGE) != 165 || APICA::GetColorBlue(APICA::ORANGE) != 0) APICA::LogError("colour channels")
-    if (APICA::GetColorAlpha(APICA::TRANSPARENT) != 0 || APICA::InvertColor(APICA::WHITE) != APICA::BLACK) APICA::LogError("InvertColor")
-    if (APICA::LightenColor(APICA::BLACK, 1) != APICA::WHITE || APICA::DarkenColor(APICA::RED, 0.5) != APICA::HexColor(0xFF800000)) APICA::LogError("LightenColor / DarkenColor")
+    check(!(APICA::GetColorRed(APICA::ORANGE) != 255 || APICA::GetColorGreen(APICA::ORANGE) != 165 || APICA::GetColorBlue(APICA::ORANGE) != 0), "colour channels")
+    check(!(APICA::GetColorAlpha(APICA::TRANSPARENT) != 0 || APICA::InvertColor(APICA::WHITE) != APICA::BLACK), "InvertColor")
+    check(!(APICA::LightenColor(APICA::BLACK, 1) != APICA::WHITE || APICA::DarkenColor(APICA::RED, 0.5) != APICA::HexColor(0xFF800000)), "LightenColor / DarkenColor")
 
     // Drawing: shapes, then a canvas drawn on the screen.
     APICA::DrawPixelAt(1, 1, APICA::WHITE)
@@ -286,10 +286,10 @@ entry init {
     APICA::UnloadCanvas(canvas)
 
     // Maths, text and time.
-    if (APICA::SmoothStep(0, 1, 0.5) != 0.5 || APICA::Fract(2.25) != 0.25 || APICA::Hypot(3, 4) != 5.0) APICA::LogError("SmoothStep / Fract / Hypot")
-    if (APICA::Remap(5, 0, 10, 0, 100) != 50.0 || APICA::FormatFloat(1.005, 1) != "1.0" || APICA::FormatFloat(12, 2) != "12.00") APICA::LogError("Remap / FormatFloat")
+    check(!(APICA::SmoothStep(0, 1, 0.5) != 0.5 || APICA::Fract(2.25) != 0.25 || APICA::Hypot(3, 4) != 5.0), "SmoothStep / Fract / Hypot")
+    check(!(APICA::Remap(5, 0, 10, 0, 100) != 50.0 || APICA::FormatFloat(1.005, 1) != "1.0" || APICA::FormatFloat(12, 2) != "12.00"), "Remap / FormatFloat")
     if (APICA::GetActualTimestamp() != APICA::GetActualMilliTimestamp() / 1000 && APICA::GetActualTimestamp() < 1700000000) APICA::LogError("GetActualTimestamp")
-    if ("42".to_int() != 42 || "-1".to_uint() != null || " 2.5 ".to_float() != 2.5 || "x".to_int() != null) APICA::LogError("to_int / to_uint / to_float")
+    if ("42".toInt() != 42 || "-1".toUint() != null || " 2.5 ".toFloat() != 2.5 || "x".toInt() != null) APICA::LogError("toInt / toUint / toFloat")
 
     // Text layout, clipping and blending.
     APICA::DisplayTextAlignedAt(APICA::DEFAULT_FONT, "Title\nsubtitle", 160, 8, 8, APICA::TextAlign.Center, APICA::WHITE)

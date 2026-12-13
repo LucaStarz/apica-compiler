@@ -65,6 +65,7 @@ func attack(fighter: reference<struct<Fighter>!>!) {
         switch (fighter.kind) {
             case Kind.Warrior: damage = 4
             case Kind.Mage: damage = fighter.cast(2)
+            case Kind.Healer:
         }
     } catch (e: ManaError) {
         log.push(e.details() ?? "?")
@@ -100,7 +101,7 @@ entry update {
             assert_true(turn == 3 && boss.hp == 0, $"turn {turn}, boss {boss.hp}")
             assert_true(log as string == "[Ada needs 1 more, Ada is down]", $"log {log}")
             assert_true(heroes.filter(alive).map(name_of).join("+") == "Bob+Cid", "survivors")
-            heroes.sort_by(hp_of)
+            heroes.sortBy(hp_of)
             assert_true(heroes.map(name_of).join(",") == "Ada,Cid,Bob", "ranking")
             APICA::QuitApp()
     }

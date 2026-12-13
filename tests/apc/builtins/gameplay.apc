@@ -1,0 +1,88 @@
+specs {
+    id: "test_gameplay",
+    title: "Test timers, particles, paths and actions",
+    version: "1.0.0",
+    logger: true,
+}
+
+enum Tile { Grass, Wall, Water }
+
+func assert_true(condition: bool!, message: string!) {
+    if (!condition) APICA::LognError("ASSERT FAILED: ", message)
+}
+
+var frames: int! = 0
+var after: int! = 0
+var every: int! = 0
+var cancelled: bool! = false
+var x: float! = 0.0
+var count: int! = 10
+var ticker: builtin<timer> = null
+
+func finish() { after++ }
+
+func tick() {
+    every++
+    // A timer can stop itself.
+    if (every == 3) stop()
+}
+
+func stop() {
+    if (ticker != null) APICA::CancelTimer(ticker as builtin<timer>!)
+}
+
+func is_ticking(): bool! { return ticker != null && APICA::IsTimerActive(ticker as builtin<timer>!) }
+
+entry init {
+    ticker = APICA::Every(0.01, tick)
+    APICA::After(0.02, finish)
+    const never = APICA::After(0.0, lambda() { cancelled = true })
+    APICA::CancelTimer(never)
+    assert_true(!APICA::IsTimerActive(never) && is_ticking(), "IsTimerActive")
+
+    APICA::Tween(&x, 100.0, 0.03, APICA::Easing.Linear)
+    APICA::Tween(&count, 0, 0.03, APICA::Easing.Bounce)
+
+    // S . #
+    // . # .
+    // . . E
+    const tiles: list<uint!>! = [0, 0, 1, 0, 1, 0, 0, 0, 0]
+    const path = APICA::FindPath(tiles, 3, 0, 8, [Tile.Wall as uint!])
+    assert_true(path == [0, 3, 6, 7, 8], "FindPath")
+    assert_true(APICA::FindPath(tiles, 3, 0, 8, []).length == 5, "FindPath without solid tiles")
+    assert_true(APICA::FindPath(tiles, 3, 0, 8, [0, 1]).isEmpty(), "FindPath without path")
+    assert_true(APICA::FindPath(tiles, 3, 4, 4, []) == [4], "FindPath to the start")
+
+    APICA::BindAction("jump", [APICA::Key.Space, APICA::Key.Up], [APICA::GamepadButton.South])
+    APICA::BindAction("quit", [APICA::Key.Q], [])
+    assert_true(!APICA::IsActionPressed("jump") && APICA::IsActionReleased("quit"), "actions")
+    assert_true(!APICA::IsActionJustPressed("jump") && !APICA::IsActionJustReleased("jump"), "just")
+    var unknown: bool! = false
+    try { APICA::LognInfo(APICA::IsActionPressed("fly")) } catch (e) { unknown = true }
+    assert_true(unknown, "an action that is not bound")
+
+    var sparks = APICA::ParticleConfig()
+    sparks.count = 12
+    sparks.life_min = 30.0
+    sparks.life_max = 30.0
+    APICA::EmitParticles(100.0, 50.0, sparks)
+    assert_true(APICA::GetParticleCount() == 12, "EmitParticles")
+    APICA::ClearParticles()
+    assert_true(APICA::GetParticleCount() == 0, "ClearParticles")
+    APICA::EmitParticles(0.0, 0.0, sparks)
+}
+
+entry update {
+    APICA::DrawParticles()
+    frames++
+    // The tests run without waiting: a slow computer needs as many frames as a fast one needs time.
+    if (APICA::GetElapsedTime() < 0.5 && frames < 100000) return
+    assert_true(after == 1, "After runs once")
+    assert_true(every == 3, "Every runs until it is cancelled")
+    assert_true(!is_ticking(), "a cancelled timer")
+    assert_true(!cancelled, "a timer cancelled before it runs")
+    assert_true(x == 100.0 && count == 0, "Tween ends on its value")
+    APICA::QuitApp()
+}
+
+entry quit {}

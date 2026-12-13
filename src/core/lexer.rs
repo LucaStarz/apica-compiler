@@ -40,7 +40,9 @@ impl<'a> Lexer<'a> {
         let next = self.peek(1);
         if curr == b'/' {
             if next == b'/' || next == b'*' {
+                let start = self.index;
                 self.skip_comments(next == b'*');
+                self.context.comments.push(Position::init(start, self.index));
                 return self.lex();
             } else if next == b'=' {
                 return self.advance_with(TokenKind::SlashEquals, 2);

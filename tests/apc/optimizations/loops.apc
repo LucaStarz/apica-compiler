@@ -1,0 +1,152 @@
+specs {
+    id: "test_loop_optimizations",
+    title: "Test loop optimizations",
+    version: "1.0.0",
+    logger: true,
+}
+
+// What a loop does not change is computed once before it: each case has a trap that would give
+// another result if the computation left the loop wrongly.
+
+var limit: int! = 4
+var calls: int! = 0
+
+struct Grid {
+    private var cells: list<int!>!
+    private var width: int!
+
+    public constructor(width: int!) {
+        this.width = width
+        this.cells = [1, 2, 3, 4, 5, 6]
+    }
+
+    public func sum(): int! {
+        var total: int! = 0
+        for (var i: uint! = 0; i < this.cells.length; i++) total += this.cells[i] * (this.width * 2 + 1)
+        return total
+    }
+
+    public func widen(): int! {
+        var total: int! = 0
+        for (var i: int! = 0; i < 3; i++) {
+            total += this.width * 2 + 1
+            this.width += 1
+        }
+        return total
+    }
+
+    public func shrink(): int! {
+        var turns: int! = 0
+        while (this.cells.length > 2) {
+            this.cells.pop()
+            turns++
+        }
+        return turns
+    }
+}
+
+func assert_true(condition: bool!, message: string!) {
+    if (!condition) APICA::LognError("ASSERT FAILED: ", message)
+}
+
+func raise_limit(): int! {
+    calls++
+    limit += 1
+    return calls
+}
+
+func leave(): int! {
+    var base: int! = 1
+    var seen: int! = 0
+    try {
+        for (var i: int! = 0; i < 5; i++) {
+            seen += base * 10 + 1
+            if (i == 1) return seen
+        }
+    } catch (e) {
+        seen = -(e as string!).length
+    } finally {
+        // Runs when the loop is left: `base * 10 + 1` is computed again.
+        base = 5
+        calls = base * 10 + 1
+    }
+    return seen
+}
+
+entry init {
+    const width: int! = APICA::GetElapsedTime() as int! * 0 + 20
+    var x: int! = 4
+    var total: int! = 0
+    for (var i: int! = 0; i < 3; i++) total += (width - x) / 2
+    assert_true(total == 24, "an unchanged expression")
+
+    total = 0
+    for (var i: int! = 0; i < 3; i++) {
+        total += (width - x) / 2
+        x += 2
+    }
+    assert_true(total == 21, "a variable changed by the loop")
+
+    // `y` is a new variable at each turn, and hides the one around the loop.
+    var y: int! = 100
+    total = 0
+    for (var i: int! = 0; i < 3; i++) {
+        var y: int! = i
+        total += y * 2 + 1
+        y = 50
+    }
+    assert_true(total == 9 && y == 100, "a variable declared by the loop")
+    y = 0
+
+    // The function changes the global in the condition.
+    var turns: int! = 0
+    while (turns < limit - 1) {
+        if (turns < 2) raise_limit()
+        turns++
+    }
+    assert_true(turns == 5 && calls == 2, "a global changed by a function")
+
+    // A reference changes the variable.
+    var length: int! = 3
+    const r: reference<int!>! = &length
+    turns = 0
+    while (turns < length * 2) {
+        turns++
+        if (turns == 2) *r = 1
+    }
+    assert_true(turns == 2, "a variable changed through a reference")
+
+    // Never reached: nothing must fail before the loop.
+    var none: list<int!>! = [1]
+    none.clear()
+    for (var i: uint! = 0; i < none.length; i++) total += none[0] / (total - total)
+
+    assert_true(leave() == 22 && calls == 51, "a `finally` after a loop")
+
+    var grid = Grid(2)
+    assert_true(grid.sum() == 105, "attributes of `this`")
+    assert_true(grid.widen() == 21, "an attribute changed by the loop")
+    assert_true(grid.shrink() == 4, "a list changed by the loop")
+
+    // Nested loops, and the same expression in both.
+    total = 0
+    for (var i: int! = 0; i < 2; i++) {
+        for (var j: int! = 0; j < 2; j++) total += (width - 5) * 2 + i * 3
+    }
+    assert_true(total == 126, "nested loops")
+
+    var text: string! = ""
+    foreach (const name in ["a", "b"]) text += name.toUpper() + "xy".toUpper() + width
+    assert_true(text == "AXY20BXY20", "texts")
+
+    total = 0
+    for (var i: int! = 0; i < 4; i++) {
+        if (i % 2 == 0) continue
+        total += APICA::Round(width * 0.5) as int!
+    }
+    assert_true(total == 20, "builtin functions")
+}
+
+entry update { APICA::QuitApp() }
+
+entry quit {}

@@ -21,13 +21,20 @@ func double_first_element(target: reference<list<int!>>) {
     (*target)[0] *= 2
 }
 
+var next_calls: int! = 0
+
+func next_index(): int! {
+    next_calls++
+    return next_calls - 1
+}
+
 entry init {
     const empty_list: list<string!>! = []
-    assert_true(empty_list.is_empty(), "empty list is_empty()")
+    assert_true(empty_list.isEmpty(), "empty list isEmpty()")
     assert_true(empty_list.length() == 0, "empty list length() == 0")
 
     var numbers: list<int!>! = [10, 20, 30, 40]
-    assert_true(!numbers.is_empty(), "non-empty list !is_empty()")
+    assert_true(!numbers.isEmpty(), "non-empty list !isEmpty()")
     assert_true(numbers.length() == 4, "numbers length() == 4")
 
     assert_true(numbers[0] == 10 && numbers[2] == 30, "positive indexing")
@@ -54,6 +61,13 @@ entry init {
     assert_true(nullable_items[1] == null && nullable_items[0] == "apica", "nullable elements")
     nullable_items[1] = "core"
     assert_true(nullable_items[1] == "core", "assign non-null to nullable slot")
+
+    // The value of an assignment to an element, whose index is evaluated once.
+    var grid: list<list<int!>!>! = [[1, 2], [3, 4]]
+    const assigned: int! = grid[next_index()][next_index()] = 7
+    assert_true(assigned == 7 && grid[0][1] == 7 && next_calls == 2, "value of an element assignment")
+    const added: int! = grid[1][0] += 5
+    assert_true(added == 8 && grid[1][0] == 8, "value of a compound element assignment")
 
     var caught_oob: bool! = false
     try {

@@ -10,9 +10,9 @@ specs {
 const NAMES: list<string!>! = ["a", "b", "c"]
 const GRID: list<list<uint!>!>! = [[1, 2], [3, 4]]
 const AGES: dict<string!, int!>! = ["x": 1, "y": 2]
-const PICK: int! = ? NAMES.length() == 3 : 10 : 20
+const PICK: int! = ? AGES["y"] == 2 : 10 : 20
 const BOTH: bool! = NAMES.length() > 1 && GRID.length() > 1
-const EITHER: bool! = NAMES.is_empty() || AGES.length() == 2
+const EITHER: bool! = NAMES.isEmpty() || AGES.length() == 2
 var calls: uint! = 0
 
 func assert_true(cnd: bool!, msg: string!) {

@@ -1,3 +1,5 @@
+use crate::core::docs::html;
+use crate::core::docs::model::{Documentation, check_documentation};
 use crate::core::program::Program;
 use crate::utils::constants::cmd;
 use crate::utils::options::{ApicOptionKind, ApicOptions};
@@ -75,11 +77,8 @@ pub fn init_apica_workdir(
     Ok(true)
 }
 
-pub fn build_bytecode_file(
-    options: ApicOptions,
-    stdout: &mut dyn Write,
-    stderr: &mut dyn Write,
-) -> Result<bool, InternalError> {
+/// Loads the file given by `-i` and those it imports. `None` when it cannot be read.
+fn load_program(options: &ApicOptions, stderr: &mut dyn Write) -> Result<Option<Program>, InternalError> {
     let source_path = options
         .option(ApicOptionKind::SourcePath)
         .unwrap_or(DEFAULT_MAIN_FILE_PATH)
@@ -93,62 +92,22 @@ pub fn build_bytecode_file(
                 "\x1b[31merror: Failed to read file `{source_path}`: {err}\x1b[0m"
             )
                 .map_err(|_| InternalError::WriteFailed)?;
-            return Ok(false);
+            return Ok(None);
         }
     };
 
     // Import paths are relative to the project root: the directory the compiler runs from.
     let project_root = std::env::current_dir().unwrap_or_else(|_| Path::new(".").to_path_buf());
-    let mut program = Program::load(
+    Ok(Some(Program::load(
         Path::new(&source_path),
         code,
         &project_root,
         &|path| fs::read_to_string(path).ok(),
-    );
-    program.analyze(true)?;
+    )))
+}
 
-    if options.has(ApicOptionKind::ShowNodes) {
-        for module in &program.modules {
-            if program.modules.len() > 1 {
-                writeln!(stdout, "MODULE {}", module.display_path)
-                    .map_err(|_| InternalError::WriteFailed)?;
-            }
-            module.root.show("", stdout)?;
-            writeln!(stdout).map_err(|_| InternalError::WriteFailed)?;
-        }
-        stdout.flush().map_err(|_| InternalError::WriteFailed)?;
-    }
-
-    if options.has(ApicOptionKind::WarningsAsErrors) {
-        for module in &mut program.modules {
-            module.context.diagnostic_bag.promote_warnings();
-        }
-    }
-
-    let has_errors = program.error_count() > 0;
-
-    if !has_errors {
-        let output_path_str = options
-            .option(ApicOptionKind::OutputPath)
-            .unwrap_or(DEFAULT_OUTPUT_PATH);
-        let output_path = Path::new(output_path_str);
-
-        if let Some(parent_dir) = output_path.parent()
-            && !parent_dir.as_os_str().is_empty() && !create_directory(parent_dir, stderr)? {
-                return Ok(false);
-            }
-
-        let bytecode = program.emit(!options.has(ApicOptionKind::NoDebugInfo))?;
-        if let Err(err) = fs::write(output_path, &bytecode) {
-            writeln!(
-                stderr,
-                "\x1b[31merror: Failed to write output file `{output_path_str}`: {err}\x1b[0m"
-            )
-                .map_err(|_| InternalError::WriteFailed)?;
-            return Ok(false);
-        }
-    }
-
+/// Shows the problems of every file, then their count.
+fn show_diagnostics(program: &Program, stderr: &mut dyn Write) -> Result<(), InternalError> {
     let mut shown_any = false;
     for module in &program.modules {
         let bag = &module.context.diagnostic_bag;
@@ -174,8 +133,102 @@ pub fn build_bytecode_file(
         )
             .map_err(|_| InternalError::WriteFailed)?;
     }
+    Ok(())
+}
 
+/// Writes a file made by a command, and creates its directory.
+fn write_output(path: &Path, content: &[u8], stderr: &mut dyn Write) -> Result<bool, InternalError> {
+    if let Some(parent_dir) = path.parent()
+        && !parent_dir.as_os_str().is_empty()
+        && !create_directory(parent_dir, stderr)?
+    {
+        return Ok(false);
+    }
+    if let Err(err) = fs::write(path, content) {
+        writeln!(stderr, "\x1b[31merror: Failed to write output file `{}`: {err}\x1b[0m", path.display())
+            .map_err(|_| InternalError::WriteFailed)?;
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+pub fn build_bytecode_file(
+    options: ApicOptions,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> Result<bool, InternalError> {
+    let Some(mut program) = load_program(&options, stderr)? else {
+        return Ok(false);
+    };
+    program.analyze(true)?;
+
+    if options.has(ApicOptionKind::ShowNodes) {
+        for module in &program.modules {
+            if program.modules.len() > 1 {
+                writeln!(stdout, "MODULE {}", module.display_path)
+                    .map_err(|_| InternalError::WriteFailed)?;
+            }
+            module.root.show("", stdout)?;
+            writeln!(stdout).map_err(|_| InternalError::WriteFailed)?;
+        }
+        stdout.flush().map_err(|_| InternalError::WriteFailed)?;
+    }
+
+    if options.has(ApicOptionKind::WarningsAsErrors) {
+        for module in &mut program.modules {
+            module.context.diagnostic_bag.promote_warnings();
+        }
+    }
+
+    let has_errors = program.error_count() > 0;
+
+    if !has_errors {
+        let output_path = Path::new(options.option(ApicOptionKind::OutputPath).unwrap_or(DEFAULT_OUTPUT_PATH));
+        let bytecode = program.emit(!options.has(ApicOptionKind::NoDebugInfo))?;
+        if !write_output(output_path, &bytecode, stderr)? {
+            return Ok(false);
+        }
+    }
+
+    show_diagnostics(&program, stderr)?;
     Ok(!has_errors)
+}
+
+/// `apic doc [-i <main.apc>] [-o <path.html>]`: writes the documentation of a program, all
+/// its files included, into one HTML page. The main file can also be a library, without
+/// `specs` nor entrypoints. Code that does not compile is refused; the only warnings are those
+/// about the documentation.
+pub fn write_documentation(
+    options: ApicOptions,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> Result<bool, InternalError> {
+    let Some(mut program) = load_program(&options, stderr)? else {
+        return Ok(false);
+    };
+    let analysis = program.analyze(false)?;
+    if program.error_count() == 0 {
+        for module in &mut program.modules {
+            module.context.diagnostic_bag.clear();
+            check_documentation(module);
+            if options.has(ApicOptionKind::WarningsAsErrors) {
+                module.context.diagnostic_bag.promote_warnings();
+            }
+        }
+    }
+    show_diagnostics(&program, stderr)?;
+    if program.error_count() > 0 {
+        return Ok(false);
+    }
+
+    let documentation = Documentation::of_program(&program, &analysis);
+    let path = Path::new(options.option(ApicOptionKind::OutputPath).unwrap_or(cmd::DEFAULT_DOCUMENTATION_PATH));
+    if !write_output(path, html::render(&documentation).as_bytes(), stderr)? {
+        return Ok(false);
+    }
+    writeln!(stdout, "\x1b[32mdocumentation of {} file(s) written to `{}`\x1b[0m", documentation.files.len(), path.display())
+        .map_err(|_| InternalError::WriteFailed)?;
+    Ok(true)
 }
 
 pub fn lsp_entrypoint() -> Result<(), InternalError> {
@@ -399,7 +452,7 @@ mod tests {
             let errors = analyzer_errors(&format!("{decls}entry init {{\n{body}\n}}"));
             assert!(errors.is_empty(), "{body}: {errors:?}");
         };
-        ok("var l: list<int!>! = []\nl.push(1)\nl.insert(0, 2)\nl.insert(-1, 3)\nconst a: int! = l.pop()\nconst b: int! = l.remove_at(0)\nl.clear()\nAPICA::LognInfo(a, b)");
+        ok("var l: list<int!>! = []\nl.push(1)\nl.insert(0, 2)\nl.insert(-1, 3)\nconst a: int! = l.pop()\nconst b: int! = l.removeAt(0)\nl.clear()\nAPICA::LognInfo(a, b)");
         ok("var f: list<float!>! = []\nf.push(1)");
         ok("var s: string! = \"\"\ns.push(\"a\")\ns.push('b')\nconst c: char! = s.pop()\ns.clear()\nAPICA::LognInfo(c)");
         ok("var d: dict<string!, int!>! = [:]\nconst v: int = d.remove(\"a\")\nd.clear()\nAPICA::LognInfo(v)");
@@ -646,10 +699,10 @@ mod tests {
             let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
             assert!(errors.is_empty(), "{body}: {errors:?}");
         };
-        ok("const s: string! = \"ab\".repeat(2) + \"7\".pad_left(3, '0') + \"x\".pad_right(2, \" \") + \" a \".trim_start() + \" a \".trim_end()\nAPICA::LognInfo(s)");
-        ok("const c: char! = \"abc\".char_at(-1)\nconst cs: list<char!>! = \"abc\".chars()\nconst n: uint! = \"abab\".count(\"ab\")\nconst i: uint = \"abab\".last_index_of('a')\nAPICA::LognInfo(c, cs, n, i)");
-        ok("const d: bool! = \"12\".is_digit() && 'a'.is_alpha() && ' '.is_whitespace()\nAPICA::LognInfo(d)");
-        ok("const l: list<int!>! = [3, 1, 2]\nconst j: string! = l.join(\", \")\nconst part: list<int!>! = l.slice(0, -1)\nconst f: int = l.first()\nconst z: int = l.last()\nconst lo: int = l.min()\nconst hi: int = l.max()\nconst total: int! = l.sum()\nconst n: uint! = l.count(1)\nconst at: uint = l.last_index_of(2)\nAPICA::LognInfo(j, part, f, z, lo, hi, total, n, at)");
+        ok("const s: string! = \"ab\".repeat(2) + \"7\".padLeft(3, '0') + \"x\".padRight(2, \" \") + \" a \".trimStart() + \" a \".trimEnd()\nAPICA::LognInfo(s)");
+        ok("const c: char! = \"abc\".charAt(-1)\nconst cs: list<char!>! = \"abc\".chars()\nconst n: uint! = \"abab\".count(\"ab\")\nconst i: uint = \"abab\".lastIndexOf('a')\nAPICA::LognInfo(c, cs, n, i)");
+        ok("const d: bool! = \"12\".isDigit() && 'a'.isAlpha() && ' '.isWhitespace()\nAPICA::LognInfo(d)");
+        ok("const l: list<int!>! = [3, 1, 2]\nconst j: string! = l.join(\", \")\nconst part: list<int!>! = l.slice(0, -1)\nconst f: int = l.first()\nconst z: int = l.last()\nconst lo: int = l.min()\nconst hi: int = l.max()\nconst total: int! = l.sum()\nconst n: uint! = l.count(1)\nconst at: uint = l.lastIndexOf(2)\nAPICA::LognInfo(j, part, f, z, lo, hi, total, n, at)");
         ok("const fl: list<float!>! = [0.5, 1.5]\nconst t: float! = fl.sum()\nAPICA::LognInfo(t)");
         ok("const d: dict<string!, int!>! = [\"a\": 1]\nconst v: int! = d.get(\"b\", 0)\nAPICA::LognInfo(v)");
         ok("var l: list<int!>! = [1]\nl.extend([2, 3])\nl.fill(0)\nvar d: dict<string!, int!>! = [\"a\": 1]\nd.merge([\"b\": 2])\nAPICA::LognInfo(l, d)");
@@ -682,7 +735,7 @@ mod tests {
         ok("const r: uint! = APICA::GetColorRed(APICA::ORANGE) + APICA::GetColorGreen(APICA::ORANGE) + APICA::GetColorBlue(APICA::RED) + APICA::GetColorAlpha(APICA::RED)\nconst c: builtin<color>! = APICA::InvertColor(APICA::DarkenColor(APICA::LightenColor(APICA::BLUE, 0.2), 0.5))\nAPICA::LognInfo(r, c)");
         ok("APICA::DrawPixelAt(1, 2, APICA::WHITE)\nAPICA::DrawPolygonAt([0.0, 0.0, 10.0, 0.0, 5.0, 8.0], APICA::RED)\nAPICA::DrawPolygonOutlineAt([0.0, 0.0, 10.0, 0.0, 5.0, 8.0], 2, APICA::RED)\nAPICA::DrawArcAt(50, 50, 20, 0, APICA::PI, 3, APICA::GREEN)\nAPICA::DrawSectorAt(50, 50, 20, 0, APICA::PI / 2, APICA::BLUE)");
         ok("const canvas: builtin<canvas>! = APICA::CreateCanvas(64, 64)\nAPICA::BeginCanvas(canvas)\nAPICA::ClearCanvas(canvas, APICA::TRANSPARENT)\nAPICA::EndCanvas()\nAPICA::DrawCanvasAt(canvas, 0, 0)\nAPICA::DrawCanvasExAt(canvas, 0, 0, 128, 128, 0, false, true, APICA::WHITE)\nAPICA::UnloadCanvas(canvas)");
-        ok("const f: float! = APICA::SmoothStep(0, 1, 0.5) + APICA::Fract(1.25) + APICA::Hypot(3, 4) + APICA::Remap(5, 0, 10, 0, 100)\nconst s: string! = APICA::FormatFloat(f, 2)\nconst now: uint! = APICA::GetActualTimestamp()\nconst i: int = \"12\".to_int()\nconst u: uint = \"12\".to_uint()\nconst fl: float = \"1.5\".to_float()\nAPICA::LognInfo(s, now, i, u, fl)");
+        ok("const f: float! = APICA::SmoothStep(0, 1, 0.5) + APICA::Fract(1.25) + APICA::Hypot(3, 4) + APICA::Remap(5, 0, 10, 0, 100)\nconst s: string! = APICA::FormatFloat(f, 2)\nconst now: uint! = APICA::GetActualTimestamp()\nconst i: int = \"12\".toInt()\nconst u: uint = \"12\".toUint()\nconst fl: float = \"1.5\".toFloat()\nAPICA::LognInfo(s, now, i, u, fl)");
 
         let err = |body: &str, expected: &str| {
             let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
@@ -692,7 +745,7 @@ mod tests {
         err("APICA::LognInfo(APICA::GetGamepadAxis(0, 1))", "axis");
         err("APICA::DrawPolygonAt([\"a\"], APICA::RED)", "points");
         err("APICA::DrawCanvasAt(APICA::LoadFont(\"f.png\"), 0, 0)", "canvas");
-        err("APICA::LognInfo(3.to_int())", "Method `to_int` is only available on string");
+        err("APICA::LognInfo(3.toInt())", "Method `toInt` is only available on string");
     }
 
     #[test]
@@ -740,20 +793,20 @@ mod tests {
             assert!(errors.is_empty(), "{body}: {errors:?}");
         };
         // Strings.
-        ok("const s: string! = \"  a,b \"\nconst b: bool! = s.contains(\"a\") || s.starts_with(' ') || s.ends_with(\"b \")\nAPICA::LognInfo(b)");
-        ok("const s = \"Hi\"\nconst t: string! = s.to_upper() + s.to_lower() + s.trim() + s.replace(\"H\", 'h') + s.substring(0, -1)\nAPICA::LognInfo(t)");
-        ok("const parts: list<string!>! = \"a,b\".split(\",\")\nconst i: uint = \"abc\".index_of('b')\nAPICA::LognInfo(parts, i)");
+        ok("const s: string! = \"  a,b \"\nconst b: bool! = s.contains(\"a\") || s.startsWith(' ') || s.endsWith(\"b \")\nAPICA::LognInfo(b)");
+        ok("const s = \"Hi\"\nconst t: string! = s.toUpper() + s.toLower() + s.trim() + s.replace(\"H\", 'h') + s.substring(0, -1)\nAPICA::LognInfo(t)");
+        ok("const parts: list<string!>! = \"a,b\".split(\",\")\nconst i: uint = \"abc\".indexOf('b')\nAPICA::LognInfo(parts, i)");
         // Lists.
-        ok("var l: list<int!>! = [3, 1, 2]\nl.sort()\nl.reverse()\nl.shuffle()\nconst c: bool! = l.contains(2)\nconst i: uint = l.index_of(3)\nconst r: int! = l.random_choice()\nAPICA::LognInfo(c, i, r)");
-        ok("var words: list<string>! = [\"b\", null]\nwords.sort()\nconst w: string = words.random_choice()\nAPICA::LognInfo(w, make().contains(1))");
+        ok("var l: list<int!>! = [3, 1, 2]\nl.sort()\nl.reverse()\nl.shuffle()\nconst c: bool! = l.contains(2)\nconst i: uint = l.indexOf(3)\nconst r: int! = l.randomChoice()\nAPICA::LognInfo(c, i, r)");
+        ok("var words: list<string>! = [\"b\", null]\nwords.sort()\nconst w: string = words.randomChoice()\nAPICA::LognInfo(w, make().contains(1))");
         // Dictionaries.
-        ok("const d: dict<string!, int!>! = [\"a\": 1]\nconst k: list<string!>! = d.keys()\nconst v: list<int!>! = d.values()\nconst h: bool! = d.has_key(\"a\")\nAPICA::LognInfo(k, v, h)");
+        ok("const d: dict<string!, int!>! = [\"a\": 1]\nconst k: list<string!>! = d.keys()\nconst v: list<int!>! = d.values()\nconst h: bool! = d.hasKey(\"a\")\nAPICA::LognInfo(k, v, h)");
         ok("const d: dict<string, float>! = [:]\nconst k: list<string!>! = d.keys()\nconst v: list<float>! = d.values()\nAPICA::LognInfo(k, v)");
         // An `any` receiver is checked when the program runs; `?.` is nullable.
         ok("const a: any = \"x\"\nAPICA::LognInfo(a.contains(1, 2))");
         ok("const s: string = null\nconst b: bool = s?.contains(\"a\")\nAPICA::LognInfo(b)");
         // Properties.
-        ok("const s = \"abc\"\nAPICA::LognInfo(s.length, [1].is_empty)");
+        ok("const s = \"abc\"\nAPICA::LognInfo(s.length, [1].isEmpty)");
 
         let err = |body: &str, expected: &str| {
             let errors = analyzer_errors(&format!("{decls}entry init {{\n{body}\n}}"));
@@ -765,17 +818,17 @@ mod tests {
         err("APICA::LognInfo(\"abc\".substring(0, \"1\"))", "Argument 2 of `substring` expects <int> or <uint>");
         err("APICA::LognInfo([1].trim())", "Method `trim` is only available on string, not on <list<uint!>!>");
         err("APICA::LognInfo(\"a\".keys())", "Method `keys` is only available on dict");
-        err("APICA::LognInfo([1].has_key(0))", "Method `has_key` is only available on dict");
-        err("const d: dict<string!, int!>! = [:]\nAPICA::LognInfo(d.has_key(1))", "Argument 1 of `has_key` expects <string!>, got <uint!>");
-        err("const r: string! = [1].random_choice()", "Cannot assign expression of type <uint!> to <string!>");
+        err("APICA::LognInfo([1].hasKey(0))", "Method `hasKey` is only available on dict");
+        err("const d: dict<string!, int!>! = [:]\nAPICA::LognInfo(d.hasKey(1))", "Argument 1 of `hasKey` expects <string!>, got <uint!>");
+        err("const r: string! = [1].randomChoice()", "Cannot assign expression of type <uint!> to <string!>");
         err("const l: list<int!>! = [1]\nl.sort()", "Cannot modify the constant `l` with `sort`");
         err("make().shuffle()", "call it on a variable, not on a temporary value");
         err("var l: list<list<int!>!>! = []\nl.sort()", "Method `sort` cannot order elements of type <list<int!>!>");
         err("var s: string! = \"ab\"\ns.reverse()", "Method `reverse` is only available on list, not on <string!>");
         err("var l: list<int!>! = []\nl.sort(1)", "Method `sort` takes 0 argument(s), got 1");
         err("APICA::LognInfo(\"a\".contains(text: \"a\"))", "Arguments of `contains` are positional");
-        err("APICA::LognInfo(\"a\".to_upper)", "Unknown member property `to_upper`");
-        err("APICA::LognInfo(1.bin_repr)", "Unknown member property `bin_repr`");
+        err("APICA::LognInfo(\"a\".toUpper)", "Unknown member property `toUpper`");
+        err("APICA::LognInfo(1.binRepr)", "Unknown member property `binRepr`");
     }
 
     #[test]
@@ -793,7 +846,7 @@ mod tests {
         ok("const l: list<int!>! = [1, 20]\nconst d: list<int!>! = l.map(double)\nconst b: list<int!>! = l.filter(is_big)\nconst f: int = l.find(is_big)\nconst a: bool! = l.any(is_big) && l.all(is_big)\nAPICA::LognInfo(d, b, f, a)");
         // The list `map` returns is typed after the function, and calls chain.
         ok("const l: list<int!>! = [1]\nconst t: list<string!>! = l.filter(lambda(x: int!): bool! { return x > 0 }).map(lambda(x: int!): string! { return x as string })\nAPICA::LognInfo(t)");
-        ok("var enemies: list<struct<Enemy>!>! = [Enemy(3), Enemy(1)]\nenemies.sort_by(life)\nconst lives: list<int!>! = enemies.filter(alive).map(life)\nAPICA::LognInfo(lives)");
+        ok("var enemies: list<struct<Enemy>!>! = [Enemy(3), Enemy(1)]\nenemies.sortBy(life)\nconst lives: list<int!>! = enemies.filter(alive).map(life)\nAPICA::LognInfo(lives)");
         // A function taking a wider type, and values only known when the program runs.
         ok("const l: list<int!>! = [1]\nAPICA::LognInfo(l.map(lambda(x: float!): float! { return x / 2 }))");
         ok("const f: any = double\nconst l: list<int!>! = [1]\nAPICA::LognInfo(l.map(f), l.any(f))");
@@ -809,9 +862,9 @@ mod tests {
         err(&format!("{l}APICA::LognInfo(l.map())"), "Method `map` takes 1 argument(s), got 0");
         err(&format!("{l}APICA::LognInfo(l.any(lambda(a: int!, b: int!): bool! {{ return a > b }}))"), "a function taking one <int!>");
         err(&format!("{l}APICA::LognInfo(l.all(lambda(s: string!): bool! {{ return s == \"\" }}))"), "a function taking one <int!>");
-        err(&format!("{l}l.sort_by(lambda(x: int!): list<int!>! {{ return [x] }})"), "returning a number");
+        err(&format!("{l}l.sortBy(lambda(x: int!): list<int!>! {{ return [x] }})"), "returning a number");
         err(&format!("{l}const s: list<string!>! = l.map(double)"), "Cannot assign expression of type <list<int!>!>");
-        err("const l: list<int!>! = [1]\nl.sort_by(double)", "Cannot modify the constant `l` with `sort_by`");
+        err("const l: list<int!>! = [1]\nl.sortBy(double)", "Cannot modify the constant `l` with `sortBy`");
         err("APICA::LognInfo(\"abc\".map(double))", "Method `map` is only available on list, not on <string!>");
     }
 
@@ -935,6 +988,749 @@ mod tests {
         err("switch (1) { case 1: break }", "can only be used in a loop");
         err("case 1: APICA::LognInfo(1)", "can only be used directly in a `switch`");
         err("switch (1) { case 1: const a = 1; case 2: APICA::LognInfo(a) }", "Undefined identifier `a`");
+    }
+
+    #[test]
+    fn code_that_never_runs_is_reported() {
+        let warnings = |body: &str| -> Vec<String> {
+            let code = format!("const OFF = false\nconst TWO = 2\nentry init {{\n{body}\n}}\nconst _unused = OFF || TWO == 2\n");
+            let mut context = Context::init(code);
+            let mut root = Parser::init(&mut context).parse();
+            let mut analyzer = Analyzer::init(&mut context);
+            analyzer.require_program_structure = false;
+            analyzer.analyze_root(&mut root).unwrap();
+            context.diagnostic_bag.diagnostics.iter().map(|d| d.message.clone()).collect()
+        };
+        let reported = |body: &str, expected: &[&str]| {
+            let found = warnings(body);
+            assert!(
+                found.len() == expected.len() && found.iter().zip(expected).all(|(f, e)| f.contains(e)),
+                "{body}: {found:?}"
+            );
+        };
+        let log = "APICA::LognInfo(1)";
+        let random = "const r = APICA::RandomInt(0, 9)";
+
+        for condition in ["false", "OFF", "!true", "TWO > 2", "null", "0", "\"\"", "OFF && APICA::FileExists(\"a\")"] {
+            reported(&format!("if ({condition}) {log}"), &["always false: the `if` branch"]);
+            reported(&format!("while ({condition}) {log}"), &["always false: the loop"]);
+            reported(&format!("for (;{condition};) {log}"), &["always false: the loop"]);
+        }
+        for condition in ["true", "!OFF", "TWO", "!OFF || APICA::FileExists(\"a\")"] {
+            reported(&format!("if ({condition}) {log}"), &[]);
+            reported(&format!("if ({condition}) {log}\nelse {log}"), &["always true: the `else` branch"]);
+            reported(&format!("while ({condition}) {{ {log}; break }}"), &[]);
+        }
+        reported(&format!("{random}\nif (r > 2) {log}\nwhile (r > 20) {{ {log}; break }}\nif (r > 2 && OFF) {log}"), &[]);
+
+        // The variable of a `for` is known the first time.
+        reported(&format!("for (var i = 3; i < 3; i++) {log}"), &["false from the start"]);
+        reported(&format!("for (var i: int! = 0; i > TWO && i < 9; i++) {log}"), &["false from the start"]);
+        reported(&format!("for (var i = 0; i < 3; i++) {log}"), &[]);
+        reported(&format!("{random}\nfor (var i = r; i < 0; i++) {log}\nfor (var i = 3; i < r; i++) {log}"), &[]);
+
+        reported(&format!("foreach (const i in 3..TWO) {log}"), &["This range is always empty"]);
+        reported(&format!("foreach (const i in -2..0) {log}"), &[]);
+        for empty in ["[]", "[:]", "\"\""] {
+            reported(&format!("foreach (const i in {empty}) {log}"), &["This collection is always empty"]);
+        }
+
+        reported("APICA::LognInfo(? OFF : 1 : 2)", &["the first value is never used"]);
+        reported("APICA::LognInfo(? TWO : 1 : 2)", &["the second value is never used"]);
+
+        reported(&format!("switch (TWO) {{ case 1: {log}; case 2: {log}; default: {log} }}"), &["always `2`: the other branches"]);
+        reported(&format!("switch (TWO) {{ case 1: {log}; default: {log} }}"), &["always `2`: only `default` runs"]);
+        reported(&format!("switch (TWO) {{ case 1: {log} }}"), &["always `2`: no branch ever runs"]);
+        reported(&format!("switch (TWO) {{ case 1, 2: {log} }}"), &[]);
+        reported(&format!("{random}\nswitch (true) {{ case r > 2: {log}; default: {log} }}"), &[]);
+        reported(
+            &format!("{random}\nswitch (true) {{ case OFF: {log}; case r > 2: {log}; case true: {log}; default: {log} }}"),
+            &["This `case` never runs", "`default` never runs"],
+        );
+        reported(&format!("{random}\nswitch (r) {{ case 1: {log}; default: {log} }}"), &[]);
+    }
+
+    #[test]
+    fn code_that_never_runs_is_not_emitted() {
+        let emit = |body: &str| {
+            compile(&format!(
+                "specs {{ id: \"a\", title: \"a\", version: \"1\" }}\nentry init {{\n{body}\nAPICA::QuitApp()\n}}\nentry update {{}}\nentry quit {{}}\n"
+            ))
+        };
+        let kept = "APICA::LognInfo(\"kept\")";
+        let dead = "APICA::LognInfo(\"dead\")";
+        for (written, expected) in [
+            (format!("if (false) {dead}"), String::new()),
+            (format!("if (true) {kept} else {dead}"), kept.to_string()),
+            (format!("if (false) {dead} else if (true) {{ {kept} }} else {dead}"), format!("{{ {kept} }}")),
+            (format!("while (1 > 2) {{ {dead} }}"), String::new()),
+            (format!("for (var i = 5; i < 5; i++) {{ {dead}; break }}"), String::new()),
+            (format!("foreach (const i in 5..5) {dead}"), String::new()),
+            (format!("foreach (const i in []) {dead}"), String::new()),
+            (format!("switch (2) {{ case 1: {dead} case 2: {kept} default: {dead} }}"), format!("{{ {kept} }}")),
+            ("APICA::LognInfo(false && APICA::FileExists(\"dead\"))".to_string(), "APICA::LognInfo(false)".to_string()),
+            ("APICA::LognInfo(true && APICA::FileExists(\"kept\"))".to_string(), "APICA::LognInfo(APICA::FileExists(\"kept\"))".to_string()),
+        ] {
+            assert_eq!(emit(&written), emit(&expected), "{written}");
+        }
+        // An endless loop tests nothing.
+        let jump_if_false = apica_common::bytecodes::ApicaBytecode::JumpIfFalse as u8;
+        assert!(!emit("while (true) APICA::QuitApp()").contains(&jump_if_false));
+    }
+
+    /// Errors and warnings of a program, `E:` and `W:` before their messages. Those about unused
+    /// names are left out.
+    fn diagnostics(code: &str) -> Vec<String> {
+        let mut context = Context::init(code.to_string());
+        let mut root = Parser::init(&mut context).parse();
+        let mut analyzer = Analyzer::init(&mut context);
+        analyzer.require_program_structure = false;
+        analyzer.analyze_root(&mut root).unwrap();
+        let name = |severity| if severity == Severity::Error { "E" } else { "W" };
+        let messages = context.diagnostic_bag.diagnostics.iter().filter(|d| !d.message.starts_with("Unused"));
+        messages.map(|d| format!("{}: {}", name(d.severity), d.message)).collect()
+    }
+
+    fn assert_diagnostics(code: &str, expected: &[&str]) {
+        let found = diagnostics(code);
+        assert!(
+            found.len() == expected.len()
+                && found.iter().zip(expected).all(|(f, e)| f[..2] == e[..2] && f.contains(e[2..].trim())),
+            "{code}\n{found:#?}"
+        );
+    }
+
+    #[test]
+    fn a_function_must_return_on_every_path() {
+        let check = |body: &str, expected: &[&str]| {
+            assert_diagnostics(&format!("func _f(a: int!): int! {{ {body} }}"), expected);
+            assert_diagnostics(&format!("const _f = lambda(a: int!): int! {{ {body} }}"), expected);
+        };
+        let missing = "E: must return a value of type <int!> but can end without `return`";
+        for complete in [
+            "return a",
+            "if (a > 1) { return 1 } else return 2",
+            "if (a > 1) { return 1 }\nreturn 2",
+            "while (true) { if (a > 2) return 1\na++ }",
+            "for (;true;) { while (a < 3) { a++; break }\n if (a > 5) return 1 }",
+            "switch (a) { case 1: return 1\ndefault: throw error(\"A\") }",
+            "try { return a } catch (e: error) { throw e }",
+            "try { a++ } catch (e: error) { a-- } finally { return a }",
+            "{ return a }",
+            "if (true) return 1",
+        ] {
+            check(complete, &[]);
+        }
+        for incomplete in [
+            "a++",
+            "if (a > 1) return 1",
+            "if (a > 1) { return 1 } else a++",
+            "while (a > 1) return 1",
+            "while (true) { if (a > 2) break; a++ }",
+            "switch (a) { case 1: return 1 }",
+            "switch (a) { case 1: return 1\ndefault: a++ }",
+            "try { return a } catch (e: error) { a++ }",
+            "foreach (const i in 0..a) return 1",
+        ] {
+            check(incomplete, &[missing]);
+        }
+        assert_diagnostics("func _f(a: int!): int { if (a > 1) return 1 }\nfunc _g(a: int!) { a++ }", &[]);
+        // The body is not complete: the syntax error is enough.
+        let broken = diagnostics("func _f(a: int!): int! { + }");
+        assert!(!broken.iter().any(|d| d.contains("must return") || d.contains("never runs")), "{broken:?}");
+    }
+
+    #[test]
+    fn code_after_a_jump_is_reported_and_not_emitted() {
+        let dead = "W: This code never runs and is not compiled";
+        let log = "APICA::LognInfo(1)";
+        let check = |body: &str, expected: &[&str]| {
+            assert_diagnostics(&format!("func _f() {{ {body} }}"), expected);
+        };
+        check(&format!("return; {log}; {log}"), &[dead]);
+        check(&format!("throw error(\"A\")\n{log}"), &[dead]);
+        check(&format!("while (true) {{ break; {log} }}"), &[dead]);
+        check(&format!("while (true) {{ continue; {log} }}"), &[dead]);
+        check(&format!("while (true) {{ {log} }}\n{log}"), &[dead]);
+        check(&format!("while (true) {{ {log}; break }}\n{log}"), &[]);
+        check(&format!("{{ return }}\n{log}"), &[dead]);
+        check(&format!("foreach (const i in 0..3) {{ if (i == 1) {{ return }} else continue\n{log} }}\n{log}"), &[dead]);
+
+        let emit = |body: &str| {
+            compile(&format!(
+                "specs {{ id: \"a\", title: \"a\", version: \"1\" }}\nfunc f() {{\n{body}\n}}\nentry init {{ f() }}\nentry update {{}}\nentry quit {{}}\n"
+            ))
+        };
+        assert_eq!(emit(&format!("{log}; return; {log}; {log}")), emit(&format!("{log}; return")));
+        assert_eq!(emit(&format!("while (true) {{ {log}; break; {log} }}")), emit(&format!("while (true) {{ {log}; break }}")));
+    }
+
+    #[test]
+    fn an_assignment_in_a_condition_is_reported() {
+        let found = "W: This condition assigns a value";
+        let check = |body: &str, expected: &[&str]| {
+            assert_diagnostics(&format!("func next(): int! {{ return 1 }}\nfunc _f(x: int!) {{ {body} }}"), expected);
+        };
+        check("if (x = 3) next()", &[found]);
+        check("while (x = next()) next()", &[found]);
+        check("for (;x = next();) next()", &[found]);
+        check("if (next() == 1 && !(x = 3)) next()", &[found]);
+        check("const _y = ? x = 3 : 1 : 2", &[found]);
+        check("if (x == 3) x = 3", &[]);
+        check("while ((x = next()) != 2) next()", &[]);
+    }
+
+    #[test]
+    fn an_expression_whose_value_is_lost_is_reported() {
+        let inert = "W: This expression has no effect and is not compiled";
+        let unused = "W: The result of this expression is not used";
+        let check = |statement: &str, expected: &[&str]| {
+            assert_diagnostics(
+                &format!("func f(): int! {{ return 1 }}\nfunc _f(x: int!, s: string!, m: int, l: list<int!>!) {{ {statement} }}"),
+                expected,
+            );
+        };
+        for statement in ["x == 3", "x", "x + 1", "x < 3", "3", "s.toUpper()", "s.length", "f", "[1, x]", "!x", "APICA::PI", "x == 3 && x > 1", "x / 2"] {
+            check(statement, &[inert]);
+            check(&format!("if (x > 1) {statement}"), &[inert]);
+        }
+        // Computing them can throw, or calls a function.
+        for statement in ["x / x", "m + 1", "l[0]", "f() + 1", "[f()]", "x as string!", "l.contains(f())"] {
+            check(statement, &[unused]);
+        }
+        for statement in [
+            "f()", "x++", "--x", "x = 3", "x += 1", "l[0] = 3", "l.push(1)", "l.pop()", "APICA::LognInfo(1)",
+            "x > 1 && f() == 2", "x > 1 && l.isEmpty() || f()", "? x > 1 : f() : 0", "m ?? f()", "l.map(lambda(v: int!): int! { return v })",
+        ] {
+            let found = diagnostics(&format!("func f(): int! {{ return 1 }}\nfunc _f(x: int!, m: int, l: list<int!>!) {{ {statement} }}"));
+            let is_comparison_lost = statement == "x > 1 && f() == 2";
+            assert_eq!(found.iter().any(|d| d.contains("not used")), is_comparison_lost, "{statement}: {found:?}");
+        }
+        // Only the error is reported.
+        check("unknown", &["E: Undefined identifier `unknown`"]);
+
+        let emit = |body: &str| {
+            compile(&format!(
+                "specs {{ id: \"a\", title: \"a\", version: \"1\" }}\nentry init {{\nvar x: int! = APICA::RandomInt(0, 9)\nx++\n{body}\n}}\nentry update {{}}\nentry quit {{}}\n"
+            ))
+        };
+        assert_eq!(emit("x == 3; x + 1; [x, 2]; \"a\".toUpper()"), emit(""));
+        assert_ne!(emit("x / x"), emit(""));
+    }
+
+    #[test]
+    fn an_operation_that_always_fails_is_an_error() {
+        let check = |body: &str, expected: &[&str]| {
+            assert_diagnostics(
+                &format!("const ZERO: int! = 0\nconst LIST = [1, 2]\nconst DICT = [\"a\": 1]\nfunc change(l: reference<list<uint!>!>!) {{ (*l).push(1) }}\nfunc _f(x: int!, s: string!) {{ {body} }}\nconst _used = ZERO + LIST[0] + DICT[\"a\"]\nfunc _g() {{ var l = [1]; change(&l) }}"),
+                expected,
+            );
+        };
+        for body in ["const _y = x / 0", "const _y = x % ZERO", "x /= 0", "x %= ZERO", "const _y = 1.5 * x / 0.0"] {
+            check(body, &["E: always fails: division by zero"]);
+        }
+        check("const _y = x << -1", &["E: the right operand of a shift cannot be negative"]);
+        check("x >>= -2", &["E: the right operand of a shift cannot be negative"]);
+        check("const _y = x + null", &["E: one of its operands is null"]);
+        check("const _y = LIST[2]", &["E: Index 2 is always out of bounds: the collection has 2 elements"]);
+        check("const _y = LIST[-3]", &["E: Index -3 is always out of bounds"]);
+        check("const _y = [x][1]", &["E: the collection has 1 element"]);
+        check("const _y = \"été\"[3]", &["E: the collection has 3 characters"]);
+        check("const _y = DICT[\"b\"]", &["E: The key `b` is never in this dict"]);
+
+        check("const _y = x / 2 + x % -1 + LIST[1] + LIST[-2] + DICT[\"a\"] + x << 0", &[]);
+        check("const _y = \"été\"[2]", &[]);
+        check("var l = [1]\nl.push(2)\nconst _y = l[1]", &[]);
+        check("const LIST = [1, 2, 3]\nconst _y = LIST[2]", &[]);
+        check("const l = [1]\nchange(&l)\nconst _y = l[1]", &["E: Index 1 is always out of bounds", "E: `change` can modify its parameter `l`"]);
+        // Code that never runs does not fail.
+        check("if (ZERO != 0) x = x / ZERO", &["W: always false"]);
+        check("if (ZERO == 0) { x = 1 } else x = 5 / ZERO", &["W: always true"]);
+        check("const _y = ZERO != 0 && x / ZERO > 1", &[]);
+        check("x = ? ZERO != 0 : x / ZERO : 0", &["W: always false"]);
+    }
+
+    #[test]
+    fn a_constant_cannot_be_modified_through_a_reference() {
+        let check = |body: &str, expected: &[&str]| {
+            let decls = "const LIST = [1, 2]\n\
+                func read(l: reference<list<uint!>!>!): uint! { return (*l).length }\n\
+                func grow(l: reference<list<uint!>!>!) { (*l).push(1) }\n\
+                func give(_a: int!, l: reference<list<uint!>!>!) { grow(l) }\n\
+                func keep(l: reference<list<uint!>!>!): reference<list<uint!>!>! { return l }\n\
+                func each(l: reference<list<uint!>!>!) { foreach (const v in l) *v = 1 }\n\
+                func element(v: reference<uint!>!) { (*v)++ }\n\
+                struct Box { public var x: int!\npublic constructor() { this.x = 1 }\npublic func set(b: reference<struct<Box>!>!) { b.move() }\nprivate func move() { this.x = 2 } }\n";
+            assert_diagnostics(&format!("{decls}func _f() {{ {body} }}"), expected);
+        };
+        check("read(&LIST)", &[]);
+        check("APICA::LognInfo(read(&LIST), *&LIST)", &[]);
+        check("var l = [1]\ngrow(&l); give(1, &l); each(&l); element(&l[0])", &[]);
+        check("grow(&LIST)", &["E: `grow` can modify its parameter `l`: it cannot be given a reference to the constant `LIST`"]);
+        check("give(1, &LIST)", &["E: `give` can modify its parameter `l`"]);
+        check("keep(&LIST)", &["E: `keep` can modify its parameter `l`"]);
+        check("each(&LIST)", &["E: `each` can modify its parameter `l`"]);
+        check("element(&LIST[0])", &["E: `element` can modify its parameter `v`"]);
+        check("const b = Box()\nvar c = Box()\nc.set(&b)", &["E: can modify its parameter `b`"]);
+        check("const r = &LIST\nAPICA::LognInfo(*r)", &["E: The reference to the constant `LIST` could be used to modify it"]);
+        check("const f = grow\nf(&LIST)", &["E: The reference to the constant `LIST` could be used to modify it"]);
+    }
+
+    #[test]
+    fn an_endless_recursion_is_an_error() {
+        let check = |body: &str, is_endless: bool| {
+            let code = format!("func next(): int! {{ return 1 }}\nfunc f(a: int!): int! {{ {body} }}\nfunc _g() {{ f(1) }}");
+            let expected: &[&str] = if is_endless { &["E: `f` calls itself whatever happens: it never ends"] } else { &[] };
+            assert_diagnostics(&code, expected);
+        };
+        for endless in [
+            "return f(a - 1)",
+            "if (a > 1) { return f(1) }\nreturn f(2)",
+            "const x = f(a)\nreturn x",
+            "while (f(a) > 1) { return 1 }\nreturn 2",
+            "switch (a) { case 1: return f(1); default: return f(2) }",
+            "return a + f(a) * 2",
+        ] {
+            check(endless, true);
+        }
+        for finite in [
+            "if (a > 1) { return f(a - 1) }\nreturn 2",
+            "return ? a > 1 : f(a - 1) : 0",
+            "if (a > 1 && f(a - 1) > 2) { return 1 }\nreturn 2",
+            "if (a < 0) { throw error(\"A\") }\nreturn f(a - 1)",
+            "foreach (const i in 0..a) { f(i as int!) }\nreturn 1",
+            "while (a > 1) { a = f(a - 1) }\nreturn 1",
+            "try { return f(a) } catch (_e: error) { return 1 }",
+            "const g = lambda(x: int!): int! { return f(x) }\nreturn g(a) - 1",
+        ] {
+            check(finite, false);
+        }
+    }
+
+    #[test]
+    fn unused_parameters_and_private_members_are_reported() {
+        let unused = |code: &str| -> Vec<String> {
+            let mut context = Context::init(code.to_string());
+            let mut root = Parser::init(&mut context).parse();
+            let mut analyzer = Analyzer::init(&mut context);
+            analyzer.require_program_structure = false;
+            analyzer.analyze_root(&mut root).unwrap();
+            assert!(context.diagnostic_bag.diagnostics.iter().all(|d| d.severity != Severity::Error), "{code}");
+            context.diagnostic_bag.diagnostics.iter().map(|d| d.message.clone()).collect()
+        };
+        assert_eq!(unused("func _f(a: int!, _b: int!, c: int! = 2): int! { return c }"), ["Unused parameter `a`"]);
+        // Something else decides the parameters of a function used as a value.
+        assert_eq!(unused("func f(a: int!): int! { return 1 }\nconst _g = f"), Vec::<String>::new());
+        assert_eq!(unused("const _g = lambda(a: int!): int! { return 1 }"), Vec::<String>::new());
+        let structure = |members: &str| {
+            unused(&format!("struct S {{\n{members}\npublic constructor(a: int!) {{ this.x = a }}\n}}\nconst _s = S(1)"))
+        };
+        assert_eq!(
+            structure("private var x: int!\nprivate var y: int! = 2\nprivate var _z: int! = 2\nprivate func m() {}\npublic func n() {}"),
+            ["Unused private attribute `y` of `S`", "Unused private method `m` of `S`"]
+        );
+        assert_eq!(
+            structure("private var x: int!\nprivate var y: int! = 2\nprivate func m(): int! { return this.y }\npublic func n(): int! { return this.m() }"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn suspicious_comparisons_are_reported() {
+        let check = |condition: &str, expected: &[&str]| {
+            assert_diagnostics(
+                &format!("func f(): int! {{ return 1 }}\nfunc _f(x: int!, u: uint!, n: int, d: float!, s: string!, a: any) {{ const _c = {condition}\nconst _v = f() + x + u + d + (n ?? 0)\nAPICA::LognInfo(s, a) }}"),
+                expected,
+            );
+        };
+        let compares = |condition: &str, result: &str| check(condition, &[&format!("W: This comparison is always {result}")]);
+        compares("x == x", "true: it compares a value with itself");
+        compares("s.length < s.length", "false: it compares a value with itself");
+        compares("u >= 0", "true: a `uint` is never negative");
+        compares("0 > u", "false: a `uint` is never negative");
+        compares("x == null", "false: a value of type <int!> is never null");
+        compares("null != s", "true: a value of type <string!> is never null");
+        check("x > 1 && x > 1", &["W: Both operands are the same"]);
+        check("x > 5 && x < 2", &["W: This condition is always false: its comparisons exclude each other"]);
+        check("x == 1 && x == 2", &["W: This condition is always false"]);
+        check("x != 1 || x != 2", &["W: This condition is always true: its comparisons cover every value"]);
+        check("x > 2 || 5 > x", &["W: This condition is always true"]);
+        check("d * 3 == 0.3", &["W: `==` is not reliable on a computed float"]);
+        check("0.3 != d + x", &["W: `!=` is not reliable on a computed float"]);
+        for fine in [
+            "n == null", "a == null", "u > 0", "u == 0", "x >= 0", "d == d", "f() == f()", "x > 2 && x < 5", "x < 2 || x > 5",
+            "x >= 2 && x <= 2", "x != 1 && x != 2", "x == 1 || x == 2", "d == 0.5", "d * 2 == 5.0", "d / 8 == 5.0",
+            "d % 1.0 == 0.0", "x > 1 && u < 1", "d > 1.0 && d < 1.5", "x > 4 && x < 6",
+        ] {
+            check(fine, &[]);
+        }
+    }
+
+    #[test]
+    fn suspicious_branches_and_assignments_are_reported() {
+        let check = |body: &str, expected: &[&str]| {
+            assert_diagnostics(&format!("func f(): int! {{ return 1 }}\nfunc _f(x: int!, y: int!) {{ var l = [x, y]\n{body}\nl.clear() }}"), expected);
+        };
+        check("if (x > 1) { f() } else { f() }", &["W: Both branches of this `if` do the same thing"]);
+        check("if (x > 1) { x = 1 } else { x = 2 }", &[]);
+        check("if (x > 1) { f() } else if (y > 1) { x++ } else if (x > 1) { y++ }", &["W: already tested by a previous `if`"]);
+        check("if (f() > 1) { f() } else if (f() > 1) { x++ }", &[]);
+        check("if (x > 1) { f() } else if ((x = f()) > 2) { x++ } else if (x > 1) { y++ }", &[]);
+        check("if (x > 1) {}", &["W: This `if` has an empty body and is not compiled"]);
+        check("if (f() > 1) {}", &["W: This `if` has an empty body"]);
+        check("if (x > 1) {} else f()", &[]);
+        check("x = x", &["W: This assignment gives a variable its own value and is not compiled"]);
+        check("l[0] = l[0]", &["W: This assignment gives a variable its own value"]);
+        check("x = y; l[0] = l[1]", &[]);
+        check("try { f() } catch (e: error) {}", &["W: This `catch` hides the error"]);
+        check("try { f() } catch (_e: error) {}", &[]);
+
+        let emit = |body: &str| {
+            compile(&format!(
+                "specs {{ id: \"a\", title: \"a\", version: \"1\" }}\nentry init {{\nvar x: int! = APICA::RandomInt(0, 9)\nx++\n{body}\n}}\nentry update {{}}\nentry quit {{}}\n"
+            ))
+        };
+        assert_eq!(emit("x = x; if (x > 2) {}"), emit(""));
+        assert_ne!(emit("if (x++ > 2) {}"), emit(""));
+    }
+
+    #[test]
+    fn a_loop_whose_condition_cannot_change_is_reported() {
+        let check = |body: &str, expected: &[&str]| {
+            assert_diagnostics(
+                &format!("var count: int! = 0\nfunc f(): int! {{ count++; return 1 }}\nfunc add(r: reference<int!>!) {{ (*r)++ }}\nfunc _f(x: int!, y: int!, l: list<int!>!) {{ {body}\nl.clear(); x = y }}"),
+                expected,
+            );
+        };
+        let frozen = |names: &str| format!("W: This loop never ends once it starts: nothing in it changes {names}");
+        check("while (x > 100) { f() }", &[&frozen("`x`")]);
+        check("while (x > y) { f() }", &[&frozen("`x` or `y`")]);
+        check("for (var i = 0; i < 3; x++) f()", &[&frozen("`i`"), "W: is never mutated"]);
+        check("while (l.isEmpty()) f()", &[&frozen("`l`")]);
+        for fine in [
+            "while (x > 100) x--",
+            "while (x > 100) { if (f() > 2) break }",
+            "while (x > 100) { throw error(\"A\") }",
+            "while (x > 100) { if (f() > 2) return }",
+            "while (x > y) y++",
+            "while (count < 3) f()",
+            "while (f() > 2) f()",
+            "while (l.length() < 3) l.push(1)",
+            "while (l[0] < 3) l[0]++",
+            "while (x < 100) add(&x)",
+            "const r = &x\nwhile (x < 100) (*r)++",
+            "while (!APICA::IsKeyPressed(APICA::Key.A)) f()",
+            "while (x++ < 100) f()",
+        ] {
+            check(fine, &[]);
+        }
+    }
+
+    #[test]
+    fn integer_overflows_between_constants_are_reported() {
+        let overflow = "W: This operation overflows its integer type";
+        assert_diagnostics("const _a = 2 - 3", &[overflow]);
+        assert_diagnostics("const _a = 18446744073709551615 * 2", &[overflow]);
+        assert_diagnostics("const _a = -9223372036854775807 - 5", &[overflow]);
+        assert_diagnostics("const _a = 3 - 2 + 4 * 5", &[]);
+        assert_diagnostics("const _a = -2 - 3", &[]);
+    }
+
+    fn program(functions: &str, body: &str) -> Vec<u8> {
+        compile(&format!(
+            "specs {{ id: \"a\", title: \"a\", version: \"1\" }}\n{functions}\nentry init {{\n{body}\n}}\nentry update {{}}\nentry quit {{}}\n"
+        ))
+    }
+
+    #[test]
+    fn static_members_are_checked() {
+        let check = |members: &str, body: &str, expected: &[&str]| {
+            assert_diagnostics(
+                &format!(
+                    "struct S {{\n{members}\npublic static const MAX: int! = 3\npublic static var _count: int! = 0\nprivate static func secret(): int! {{ return 1 }}\npublic static func twice(x: int!): int! {{ return x * S.secret() }}\npublic var life: int! = S.MAX\npublic constructor() {{}}\npublic func go() {{ this.life++ }}\n}}\nfunc _f(s: struct<S>!) {{\n{body}\n}}"
+                ),
+                expected,
+            );
+        };
+        check("", "S._count++; S._count = S.MAX + S.twice(2); const f = S.twice; APICA::LognInfo(f(1), &S._count)", &[]);
+        check("public static func make(): struct<S>! { return S() }", "S.make().go()", &["E: modifies its instance"]);
+        check("", "S.MAX = 4", &["E: Cannot assign to constant `S.MAX`"]);
+        check("", "S.twice = 4", &["E: `S.twice` is a function"]);
+        check("", "S.twice(\"a\")", &["E: Argument for `x` in `S.twice` expects <int!>"]);
+        check("", "APICA::LognInfo(S.secret())", &["E: The static method `secret` of `S` is private"]);
+        check("", "APICA::LognInfo(S.MIX)", &["E: `S` has no static member `MIX`, did you mean `MAX`?"]);
+        check("", "APICA::LognInfo(S.life)", &["E: `life` belongs to the instances of `S`"]);
+        check("", "S.go()", &["E: `go` belongs to the instances of `S`"]);
+        check("", "APICA::LognInfo(S?.MAX)", &["E: write `S.MAX`"]);
+        check("", "APICA::LognInfo(s.MAX)", &["E: `MAX` is static: write `S.MAX`"]);
+        check("", "s.twice(1)", &["E: `twice` is static: call it with `S.twice(…)`"]);
+        check("public static func bad(): int! { return this.life }", "", &["E: `this` does not exist here", "E: Unknown member property `life`"]);
+        check("public static func MAX() {}", "", &["E: `S` already has a member named `MAX`"]);
+        check("public static var life: int! = 0", "", &["E: `S` already has a member named `life`"]);
+        check("public static constructor(_x: int!) {}", "", &["E: it cannot be `static`"]);
+        check("static const X: int! = 0", "", &["E: must be declared `public` or `private`"]);
+        check("public static var total: int! = 0", "APICA::LognInfo(S.total)", &["W: Static attribute `S.total` is never mutated"]);
+        check("", "while (S._count < 3) {}", &["W: nothing in it changes `S._count`"]);
+        let members = "struct S { private static const a: int! = 0; private static func b() {}; private static const _c: int! = 0; public static const d: int! = 0; public constructor() {} }";
+        let unused: Vec<_> = analyzer_warnings(members);
+        assert_eq!(unused, ["Unused private static attribute `a` of `S`", "Unused private static method `b` of `S`"]);
+    }
+
+    fn analyzer_warnings(code: &str) -> Vec<String> {
+        let mut context = Context::init(code.to_string());
+        let mut root = Parser::init(&mut context).parse();
+        let mut analyzer = Analyzer::init(&mut context);
+        analyzer.require_program_structure = false;
+        analyzer.analyze_root(&mut root).unwrap();
+        context.diagnostic_bag.diagnostics.iter().map(|d| d.message.clone()).collect()
+    }
+
+    #[test]
+    fn do_while_is_checked() {
+        let check = |body: &str, expected: &[&str]| {
+            assert_diagnostics(&format!("func _f(x: int!): int! {{\n{body}\n}}"), expected);
+        };
+        check("do { x++ } while (x < 3)\nreturn x", &[]);
+        // The body always runs.
+        check("do { return x } while (x++ < 3)", &["W: never"]);
+        check("do { x++ } while (false)\nreturn x", &["W: runs only once"]);
+        check("do { x++ }\nreturn x", &["E: Expected 'while' after the body of 'do'", "E: Statements must be separated"]);
+        check("do { APICA::QuitApp() } while (x < 3)\nreturn x", &["W: nothing in it changes `x`"]);
+        assert!(!diagnostics("func _f(): int! { do { APICA::QuitApp() } while (APICA::RandomInt(0, 3) < 1) }").is_empty());
+    }
+
+    #[test]
+    fn unknown_names_are_suggested() {
+        let check = |code: &str, hint: &str| {
+            let found = diagnostics(code);
+            assert!(found.iter().any(|message| message.ends_with(hint)), "{code}\n{found:#?}");
+        };
+        check("func _f() { APICA::LognInfo(APICA::IsKeyPresed(APICA::Key.A)) }", ", did you mean `IsKeyPressed`?");
+        check("func _f() { APICA::LognInfo(APICA::IsKeyPressed(APICA::Key.Spcae)) }", ", did you mean `Space`?");
+        check("func _f() { IsKeyPressed(APICA::Key.A) }", ", did you mean `APICA::IsKeyPressed`?");
+        check("func _f(count: int!) { APICA::LognInfo(coutn) }", ", did you mean `count`?");
+        check("func compute() {}\nfunc _f() { compte() }", ", did you mean `compute`?");
+        check("func _f(_x: strng) {}", ", did you mean `string`?");
+        check("struct Enemy { public constructor() {} }\nfunc _f(_x: struct<Enmy>) {}", ", did you mean `Enemy`?");
+        check("struct Enemy { public var life: int! = 0; public constructor() {} }\nfunc _f(x: struct<Enemy>!) { x.lif = 2 }", ", did you mean `life`?");
+        // Nothing looks like it.
+        assert!(diagnostics("func _f() { zzzzzz() }").iter().all(|message| !message.contains("did you mean")));
+    }
+
+    #[test]
+    fn gameplay_builtins_are_checked() {
+        let check = |body: &str, expected: &[&str]| {
+            assert_diagnostics(
+                &format!("var speed: float! = 0.0\nvar text: string! = \"\"\nfunc tick() {{}}\nfunc give(): int! {{ return 1 }}\nfunc _f() {{\n{body}\nspeed++; text += \"a\"\n}}"),
+                expected,
+            );
+        };
+        check("APICA::After(1, tick); const t = APICA::Every(0.5, lambda() { tick() }); APICA::CancelTimer(t)", &[]);
+        check("APICA::Tween(&speed, 3, 1, APICA::Easing.Linear)", &[]);
+        // A local is gone before the tween ends.
+        check("var x: float! = 0.0\nAPICA::Tween(&x, 3, 1, APICA::Easing.Linear)", &["E: local"]);
+        assert!(!diagnostics("var text: string! = \"\"\nfunc _f() { APICA::Tween(&text, 3, 1, APICA::Easing.Linear) }").is_empty());
+        check("var config = APICA::ParticleConfig()\nconfig.count = 3\nAPICA::EmitParticles(1, 2, config)", &[]);
+        check("APICA::EmitParticles(1, 2, 3)", &["E: expects"]);
+        check("APICA::BindAction(\"a\", [APICA::Key.A], [APICA::GamepadButton.South])", &[]);
+        check("APICA::BindAction(\"a\", [APICA::GamepadButton.South], [])", &["E: expects"]);
+        check("const p: list<uint!>! = APICA::FindPath([0, 1], 2, 0, 1, [])\nAPICA::LognInfo(p)", &[]);
+    }
+
+    #[test]
+    fn paired_list_methods_are_typed() {
+        let check = |body: &str, expected: &[&str]| {
+            assert_diagnostics(&format!("func add(a: int!, b: int!): int! {{ return a + b }}\nfunc name(a: int!): string! {{ return $\"{{a}}\" }}\nfunc _f(l: list<int!>!, s: list<string!>!) {{\n{body}\n}}"), expected);
+        };
+        check("const a: int! = l.reduce(0, add)\nAPICA::LognInfo(a)", &[]);
+        check("const d: list<int!>! = l.distinct()\nAPICA::LognInfo(d)", &[]);
+        check("const g: dict<string!, list<int!>!>! = l.groupBy(name)\nAPICA::LognInfo(g)", &[]);
+        check("const f: list<int!>! = l.zip(l, add)\nAPICA::LognInfo(f)", &[]);
+        for wrong in ["l.reduce(0, name)", "s.reduce(0, add)", "l.groupBy(add)", "l.zip(3, add)", "l.zip(l, name)", "l.zip(s, add)", "l.distinct(1)"] {
+            assert!(!diagnostics(&format!("func add(a: int!, b: int!): int! {{ return a + b }}\nfunc name(a: int!): string! {{ return $\"{{a}}\" }}\nfunc _f(l: list<int!>!, s: list<string!>!) {{ APICA::LognInfo({wrong}) }}")).is_empty(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn builtins_with_constants_are_computed() {
+        for (written, value) in [
+            ("APICA::Sqrt(16)", "4.0"), ("APICA::Max(2, 3)", "3"), ("\"a\".toUpper()", "\"A\""), ("\"été\".length", "3 as uint!"),
+            ("\"a-b\".replace(\"-\", \"+\")", "\"a+b\""), ("LIST.length()", "2 as uint!"), ("LIST.isEmpty", "false"),
+        ] {
+            let emit = |expression: &str| program("const LIST: list<int!>! = [1, 2]", &format!("APICA::LognInfo({expression}, LIST)"));
+            assert_eq!(emit(written), emit(value), "{written}");
+        }
+        // What fails is left to the program, and a variable list is not known.
+        let length = program("var l: list<int!>! = [1]", "l.push(2); APICA::LognInfo(l.length)");
+        assert_ne!(length, program("var l: list<int!>! = [1]", "l.push(2); APICA::LognInfo(1 as uint!)"));
+        program("", "APICA::LognInfo(APICA::Sqrt(-1))");
+    }
+
+    #[test]
+    fn unchanged_expressions_leave_the_loops() {
+        let emit = |body: &str| program("var total: int! = 0\nfunc touch() { total += APICA::RandomInt(0, 2) }", &format!("var a: int! = APICA::RandomInt(0, 9)\na++\nvar i: int! = 0\n{body}\nAPICA::LognInfo(a)")).len();
+        let by_hand = emit("const k: int! = a * 3 + 1\nwhile (i < 9) { i++; APICA::LognInfo(k, i, k) }");
+        assert_eq!(emit("while (i < 9) { i++; APICA::LognInfo(a * 3 + 1, i, a * 3 + 1) }"), by_hand);
+        // Changed by the loop, by a function it calls, or able to fail.
+        for kept in ["a++; APICA::LognInfo(a * 3 + 1, i)", "touch(); APICA::LognInfo(total * 3 + 1, i)", "APICA::LognInfo(1 / a, i)"] {
+            let expression = kept.split("LognInfo(").nth(1).unwrap().split(',').next().unwrap();
+            let moved = emit(&format!("const k = {expression}\nwhile (i < 9) {{ i++; {} }}", kept.replace(expression, "k")));
+            assert_ne!(emit(&format!("while (i < 9) {{ i++; {kept} }}")), moved, "{kept}");
+        }
+    }
+
+    #[test]
+    fn repeated_texts_are_shared() {
+        let code = |texts: &str| program("", &format!("APICA::LognInfo({texts})"));
+        let count = |bytecode: &[u8], text: &str| bytecode.windows(text.len()).filter(|w| *w == text.as_bytes()).count();
+        assert_eq!(count(&code("\"something\", \"something\", \"something\""), "something"), 1);
+        assert_eq!(count(&code("\"something\", \"other\""), "other"), 1);
+    }
+
+    #[test]
+    fn instructions_are_fused() {
+        use apica_common::bytecodes::ApicaBytecode as A;
+        let has = |body: &str, operator: A| {
+            program("", &format!("var x: int! = APICA::RandomInt(0, 9)\nvar l: list<int!>! = [x]\nl.push(1)\nx++\n{body}\nAPICA::LognInfo(x, l)")).contains(&(operator as u8))
+        };
+        assert!(has("x = x * 2 + 7", A::Operation));
+        assert!(has("if (x < 120) x++", A::JumpOnOperation));
+        assert!(has("x += 120", A::UpdateVariable));
+        assert!(has("APICA::LognInfo(l[x])", A::ElementGet));
+        assert!(has("APICA::LognInfo(l.length)", A::BuiltinMethodCallThrough));
+    }
+
+    #[test]
+    fn functions_only_dead_code_uses_are_not_emitted() {
+        let dead = "func dead() { APICA::LognInfo(1); deeper() }\nfunc deeper() { APICA::LognInfo(2) }\n";
+        assert_eq!(program(dead, "if (false) dead()\nAPICA::QuitApp()"), program("", "APICA::QuitApp()"));
+        assert_eq!(program(&format!("{dead}func f() {{ return; dead() }}"), "f()"), program("func f() { return }", "f()"));
+        assert_ne!(program(dead, "dead()"), program("", ""));
+    }
+
+    #[test]
+    fn operations_that_change_nothing_are_not_emitted() {
+        let emit = |expression: &str| {
+            program("", &format!("const x: int! = APICA::RandomInt(0, 9)\nconst u = x as uint!\nconst f = x as float!\nconst n: int = x\nconst b = x > 2\nconst m: bool = b\nAPICA::LognInfo({expression})\nAPICA::LognInfo(u, f, n, b, m)"))
+        };
+        for (written, expected) in [
+            ("x * 1", "x"), ("1 * x", "x"), ("x / 1", "x"), ("x + 0", "x"), ("0 + x", "x"), ("x - 0", "x"), ("u * 1", "u"),
+            ("f * 1", "f"), ("f / 1.0", "f"), ("!!b", "b"), ("b == true", "b"), ("false != b", "b"), ("b == false", "!b"),
+            ("b != true", "!b"),
+        ] {
+            assert_eq!(emit(written), emit(expected), "{written}");
+        }
+        // The result has another type, or another value.
+        for (written, other) in [
+            ("0 - x", "x"), ("1 / x", "x"), ("x * 1.0", "x"), ("u * -1", "u"), ("f + 0", "f"), ("n * 1", "n"), ("m == true", "m"), ("!!m", "m"),
+        ] {
+            assert_ne!(emit(written), emit(other), "{written}");
+        }
+    }
+
+    #[test]
+    fn small_functions_are_inlined() {
+        let call = apica_common::bytecodes::ApicaBytecode::Call as u8;
+        let calls = |functions: &str, body: &str| program(functions, body).contains(&call);
+        let body = "var y: int! = APICA::RandomInt(7, 9)\ny++\nAPICA::LognInfo(f(y))";
+        for inlined in ["return x * 2", "return ? x > 2 : 1 : x", "const _unused = 1\nreturn x % 7"] {
+            let has_call = calls(&format!("func f(x: int!): int! {{ {inlined} }}"), body);
+            assert_eq!(has_call, inlined.starts_with("const"), "{inlined}");
+        }
+        // What can throw, does something, or is long stays a function.
+        for kept in [
+            "return [1, 2][x as uint!]", "return x / x", "x++; return x", "return f2(x)",
+            "return x + x + x + x + x + x + x + x + x",
+        ] {
+            let functions = format!("func f2(x: int!): int! {{ APICA::QuitApp(); return x }}\nfunc f(x: int!): int! {{ {kept} }}");
+            assert!(calls(&functions, body), "{kept}");
+        }
+    }
+
+    #[test]
+    fn constant_collections_of_a_loop_are_built_once() {
+        // The code is the one that declares the list by hand, up to the number of the variable.
+        let length = |body: &str| program("", &format!("var x: int! = APICA::RandomInt(0, 9)\nx++\n{body}")).len();
+        assert_eq!(length("while (x < 9) { x++; APICA::LognInfo([1, 2]) }"), length("const l = [1, 2]\nwhile (x < 9) { x++; APICA::LognInfo(l) }"));
+        // Built once for both, and before the outer loop.
+        assert_eq!(
+            length("while (x < 9) { x++; foreach (const i in 0..x as uint!) APICA::LognInfo([1, 2], i, [1, 2]) }"),
+            length("const l = [1, 2]\nwhile (x < 9) { x++; foreach (const i in 0..x as uint!) APICA::LognInfo(l, i, l) }")
+        );
+    }
+
+    #[test]
+    fn builtin_methods_have_camel_case_names() {
+        for name in crate::utils::constants::ALL_BUILTIN_METHOD_NAMES {
+            assert!(name.chars().all(char::is_alphanumeric), "{name}");
+            let method = crate::utils::constants::lookup_builtin_method(name).expect(name);
+            assert_eq!(method.bytecode.source_name(), *name);
+        }
+        let check = |expression: &str, error: &str| {
+            assert_diagnostics(&format!("func _f(s: string!) {{ APICA::LognInfo({expression}) }}"), &[error]);
+        };
+        check("s.to_upper()", "E: Unknown builtin method `to_upper`: it is now `toUpper`");
+        check("s.is_empty", "E: Unknown member property `is_empty`: it is now `isEmpty`");
+        check("s.last_index_of(\"a\")", "E: it is now `lastIndexOf`");
+        check("s.to_nothing()", "E: Unknown builtin method `to_nothing`");
+        assert!(!diagnostics("func _f(s: string!) { APICA::LognInfo(s.to_nothing()) }")[0].contains("it is now"));
+
+        let emit = |value: &str| {
+            compile(&format!(
+                "specs {{ id: \"a\", title: \"a\", version: \"1\" }}\nentry init {{ const t: string = APICA::GetAppVersion(\"a\")\nAPICA::LognInfo({value}) }}\nentry update {{}}\nentry quit {{}}\n"
+            ))
+        };
+        assert_eq!(emit("t.isEmpty"), emit("t.isEmpty()"));
+        assert_eq!(emit("t?.length"), emit("t?.length()"));
+    }
+
+    #[test]
+    fn a_repeated_key_is_reported() {
+        let check = |dict: &str, expected: &[&str]| {
+            assert_diagnostics(&format!("func f(): uint! {{ return 1 }}\nfunc _f() {{ const _d = {dict}; f() }}"), expected);
+        };
+        check("[\"a\": 1, \"b\": 2]", &[]);
+        check("[\"a\": 1, \"a\": 2]", &["W: The key `a` is repeated: this value is replaced by a later one and is not compiled"]);
+        check("[1: 1, 2: 1, 1: f(), 1: 2]", &["W: later one and is not compiled", "W: is replaced by a later one"]);
+
+        let emit = |dict: &str| {
+            compile(&format!(
+                "specs {{ id: \"a\", title: \"a\", version: \"1\" }}\nentry init {{\nAPICA::LognInfo({dict})\n}}\nentry update {{}}\nentry quit {{}}\n"
+            ))
+        };
+        assert_eq!(emit("[\"a\": 1, \"b\": 3, \"a\": 2]"), emit("[\"b\": 3, \"a\": 2]"));
+    }
+
+    #[test]
+    fn a_switch_on_an_enumeration_handles_every_member() {
+        let check = |body: &str, expected: &[&str]| {
+            assert_diagnostics(
+                &format!("enum Color {{ Red, Green, Blue, Last = 2 }}\nfunc _f(c: enum<Color>!, n: enum<Color>): int! {{ {body} }}"),
+                expected,
+            );
+        };
+        // `Last` is another name of `Blue`.
+        check("switch (c) { case Color.Red: return 1; case Color.Green, Color.Blue: return 2 }", &[]);
+        check("switch (c) { case Color.Red: return 1; default: return 2 }", &[]);
+        check("switch (n) { case Color.Red, null: return 1; case Color.Green, Color.Last: return 2 }", &[]);
+        check("switch (c) { case Color.Red: return 1 }", &["E: This `switch` on <enum<Color>!> has no `default`: `Green` and `Blue` are not handled"]);
+        check("switch (n) { case Color.Red, Color.Green, Color.Blue: return 1 }", &["E: `null` is not handled"]);
+        assert_diagnostics(
+            "func _f(k: enum<APICA::Key>!) { switch (k) { case APICA::Key.A: return } }",
+            &["E: `B`, `C`, `D`, `E`, `F` and 57 others are not handled"],
+        );
+        assert_diagnostics(
+            "enum Kind { A, B }\nstruct _S { public var hp: int!\npublic constructor(k: enum<Kind>!) { switch (k) { case Kind.A: this.hp = 1; case Kind.B: this.hp = 2 } } }",
+            &[],
+        );
+
+        // The last case needs no comparison.
+        let emit = |last: &str| {
+            compile(&format!(
+                "specs {{ id: \"a\", title: \"a\", version: \"1\" }}\nenum Kind {{ A, B }}\nvar kind: enum<Kind>! = Kind.A\nentry init {{\nkind = Kind.B\nswitch (kind) {{ case Kind.A: APICA::LognInfo(1); {last}: APICA::LognInfo(2) }}\n}}\nentry update {{}}\nentry quit {{}}\n"
+            ))
+        };
+        assert_eq!(emit("case Kind.B"), emit("default"));
     }
 
     #[test]
@@ -1078,8 +1874,9 @@ mod tests {
         use apica_common::bytecodes::ApicaBytecode as A;
         let code = "specs { id: \"a\", title: \"a\", version: \"1\" }\nenum Color { Blue, Red }\nfunc f(x: uint!): enum<Color>! { return x as enum<Color> }\nentry init { APICA::LognInfo(f(1)) }\nentry update {}\nentry quit {}\n";
         let bytecode = compile(code);
-        // The checker is the first function: right after the version, a `Jump`.
-        assert_eq!(bytecode[8], A::Jump as u8);
+        // The checker is the first function: right after the version and the table of two
+        // texts, a `Jump`.
+        assert_eq!(&bytecode[8..11], &[A::TextTable as u8, 2, 0]);
         // `f` is function 1 and calls the checker (function 0) with one argument.
         assert!(bytecode.windows(4).any(|w| w == [A::Call as u8, 0, 0, 1]));
         assert!(bytecode.windows(4).any(|w| w == [A::Call as u8, 1, 0, 1]));
@@ -1097,7 +1894,7 @@ mod tests {
     #[test]
     fn calls_use_the_index_of_emitted_functions() {
         // `unused` is not emitted, so `used` is the first function the VM sees.
-        let code = "specs { id: \"a\", title: \"a\", version: \"1\" }\nfunc unused(): int! { return 1 }\nfunc used(): int! { return 2 }\nentry init { APICA::LognInfo(used()) }\nentry update {}\nentry quit {}\n";
+        let code = "specs { id: \"a\", title: \"a\", version: \"1\" }\nfunc unused(): int! { return 1 }\nfunc used(): int! { APICA::QuitApp(); return 2 }\nentry init { APICA::LognInfo(used()) }\nentry update {}\nentry quit {}\n";
         let bytecode = compile(code);
         let call = apica_common::bytecodes::ApicaBytecode::Call as u8;
         let pos = bytecode.iter().position(|&b| b == call).expect("a Call opcode");

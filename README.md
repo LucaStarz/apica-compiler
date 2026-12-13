@@ -30,6 +30,7 @@ Commands:
   init        Initialize a new Apica workspace
   build       Compile Apica source files into bytecode
   pack        Package a bytecode file and its assets into an Apica Distribuable (.apd)
+  doc         Write the documentation of the source files into an HTML page
   lsp         Start the Apica Language Server
   version     Print the compiler version
   help        Print this help message
@@ -38,6 +39,7 @@ Options:
   -i <path>   Input main source file path   (default: src/main.apc)
   -o <path>   Output bytecode file path     (default: out.apb)
               pack: output .apd file path   (default: the input with .apd)
+              doc: output HTML file path    (default: doc.html)
   -a <dirs>   pack: asset directories, separated by ';'
   --nodes     Display the generated AST nodes
   --werror    Treat warnings as errors
@@ -70,6 +72,20 @@ directories. A relative directory keeps its path in the archive (`res/images` st
 `res/images`), so the application finds its assets where it found them during
 development; any other directory is stored under its own name. The menu installs an
 `.apd` into `apps/<NAME>/` with `APICA::LoadNewApicaDistribuable()`.
+
+### Documenting a program
+
+```sh
+apic doc -i src/main.apc -o doc/index.html
+```
+
+`apic doc` writes one HTML page holding the documentation of the main file and of all the
+files it imports: structures, enumerations, functions, constants, variables and entrypoints,
+with their signatures and the comments that document them. The page has its own style (light
+and dark), a search field and links between the items; it needs no other file and no network.
+The main file can also be a library, without `specs` nor entrypoints. Code that does not
+compile is refused, and a `@param` that names no parameter is a warning (an error with
+`--werror`). See [Documentation comments](#documentation-comments).
 
 ## A minimal program
 
@@ -143,6 +159,97 @@ branch has its own variables. A case value can be any expression (`switch (true)
 conditions as cases works); one that cannot match the type of the value, or a repeated
 constant, is a compile error.
 
+### Do while
+
+```apica
+do {
+    dice = APICA::RandomInt(1, 6)
+} while (dice == last)
+```
+
+The body runs once before the condition is tested for the first time. `break` leaves the loop,
+and `continue` goes to the test. The condition does not see the variables declared in the body.
+
+### Conditions known at compile time
+
+```apica
+const DEBUG: bool! = false
+
+entry update {
+    if (DEBUG) APICA::LognInfo("frame")    // warning: never runs, not compiled
+}
+```
+
+A condition made of literals and constants is computed by the compiler, which leaves out the
+code that can never run and reports it with a warning:
+
+- the branch of an `if` or of a ternary that is never chosen;
+- a `while` or `for` whose condition is false from the start (`for (var i = 3; i < 3; i++)`), a
+  `foreach` over an empty range, list, dict or string;
+- the branches of a `switch` on a known value that cannot run.
+
+A condition that is always true is not tested at run time either: `while (true)` costs nothing,
+without any warning. `false && x` and `true || x` do not evaluate `x`.
+
+### Mistakes found by the compiler
+
+These are errors:
+
+- a function or a lambda whose return type is not nullable (`int!`) and that can end without
+  `return`. A `throw`, an endless loop or a `switch` that always runs a branch also count;
+- an operation that always fails: `x / 0`, `x % 0`, `x << -1`, `x + null`, `[1, 2][5]`, or an
+  element missing from a constant list or dict. Code that a known condition excludes is not
+  concerned: `if (STEP != 0) x / STEP` compiles when `STEP` is 0;
+- a reference to a constant that could be used to modify it: `&LIST` can only be given to a
+  function that just reads its parameter, not to one that modifies it, keeps it or returns it,
+  nor be stored in a variable;
+- a function that calls itself whatever happens, and so never ends;
+- a `switch` on an enumeration without `default` that does not handle every member, and `null`
+  if the value can be null. `default:` with nothing after it ignores the others.
+
+These are warnings:
+
+| Code | Is it compiled? |
+| --- | --- |
+| after a `return`, `throw`, `break`, `continue` or an endless loop | no |
+| `if (x = 3)`, an assignment in a condition | yes |
+| `x == 3` or `name.toUpper()` on its own line: the value is not used | no, unless it can throw or call a function |
+| `["a": 1, "a": 2]`: the last value of a repeated key wins | the value replaced is not, unless it can throw or call a function |
+| `x = x` | no for a variable, yes for an element or an attribute |
+| `if (x > 3) {}`, with nothing in it | no, unless the condition can throw or call a function |
+| a comparison with a known result: `x == x`, `x >= 0` on a `uint`, `x == null` on a type that is never null, `x > 5 && x < 2` | yes |
+| an `if` and its `else` that do the same thing, or an `else if` whose condition was already tested | yes |
+| `catch (e: error) {}`, which hides the error: name the variable `_e` if it is deliberate | yes |
+| a loop that nothing can stop: `while (x > 100)` when its body neither changes `x` nor leaves it | yes |
+| `==` or `!=` on a computed float (`a + 0.2 == 0.3`); `x * 2` and `x / 8` are exact | yes |
+| a calculation on integer constants that overflows: `2 - 3` is a `uint` | yes |
+| a parameter, or a `private` attribute or method, that nothing uses: a name starting with `_` is ignored | the method is not |
+
+The editors that use `apic lsp` fade out the code that never runs.
+
+The error on an unknown name suggests the closest one that exists: ``Unknown builtin function
+`APICA::IsKeyPresed`, did you mean `IsKeyPressed`?``
+
+### What the compiler simplifies
+
+None of this changes what a program does:
+
+- a function that nothing reaches is not compiled, even if code that never runs calls it;
+- a call to a function or a method that is only `return expression` is replaced with the
+  expression, when it is short, calls nothing and cannot throw: `double(x)` costs the same as
+  `x * 2`;
+- a builtin function or a reading method called with constants is computed by the compiler, when
+  it depends on nothing else: `APICA::Sqrt(2)`, `"a".toUpper()`, `LEVELS.length` on a constant
+  list. One that fails (`APICA::Sqrt(-1)`) is left to the program, which can catch the error;
+- the lists and dicts made of constants only that each turn of a loop uses are built once,
+  before the loop, and so are the calculations that give the same result at each turn
+  (`width * 2 - margin`), when they cannot throw;
+- each text is written once in the bytecode, however many times the program uses it, and the
+  operations on variables, the comparisons that decide a jump and the updates such as `i++` or
+  `x += 2` are one instruction each;
+- `x * 1`, `x / 1`, `x + 0`, `x - 0`, `!!b`, `b == true` and `b == false` are replaced with `x`,
+  `b` or `!b` when the type of the result stays the same.
+
 ### Leaving a `try`
 
 `finally` runs however its `try` is left: at its end, after a `catch`, when an error goes
@@ -159,7 +266,7 @@ const level = cached ?? load_level() ?? 1
 `value ?? fallback` is the value, or the fallback when the value is null. The fallback is only
 evaluated when it is needed, and must have the type of the value. The result cannot be null
 when the fallback cannot. `??` binds less than every other operator but the assignments:
-`a ?? b + 1` is `a ?? (b + 1)`. `name?.to_upper()` is null when `name` is, instead of
+`a ?? b + 1` is `a ?? (b + 1)`. `name?.toUpper()` is null when `name` is, instead of
 throwing; `?.` calls the builtin methods, not those of the structures. A missing key of a
 dict is still a `KeyError`, not `null`.
 
@@ -249,7 +356,7 @@ a plain number needs `HexColor` or `as builtin<color>`. Named colours are consta
 arguments and return a `float` if one of them is a float, else an `int` if one is an
 int, else a `uint`. The other maths builtins take and return floats
 (`SmoothStep`, `Fract`, `Hypot`, `Remap`…). `FormatFloat(x, decimals)` gives a
-`string!`, and the string methods `to_int`, `to_uint` and `to_float` read a number
+`string!`, and the string methods `toInt`, `toUint` and `toFloat` read a number
 from a text, `null` when it is not one.
 
 ### Input, polygons and canvases
@@ -277,6 +384,34 @@ Gamepad buttons and axes are the builtin enumerations `APICA::GamepadButton` (`S
 take the corners as a `list<float!>` of x, y pairs. `CreateCanvas(width, height)`
 returns a `builtin<canvas>`, the resource the other canvas builtins expect.
 
+### Timers, particles, paths and actions
+
+```apica
+var x: float! = 0.0
+var sparks = APICA::ParticleConfig()
+
+entry init {
+    APICA::After(2.0, start)                                    // once, in two seconds
+    const timer = APICA::Every(0.5, lambda() { spawn() })       // twice a second
+    APICA::Tween(&x, 100.0, 0.5, APICA::Easing.Bounce)          // x goes to 100 in half a second
+
+    sparks.count = 40
+    sparks.color_end = APICA::RED
+    APICA::BindAction("jump", [APICA::Key.Space, APICA::Key.Up], [APICA::GamepadButton.South])
+}
+
+entry update {
+    if (APICA::IsActionJustPressed("jump")) APICA::EmitParticles(x, 200, sparks)
+    APICA::DrawParticles()
+}
+```
+
+`After` and `Every` take a function without parameters, and give a `builtin<timer>!` for
+`CancelTimer`. `Tween` takes a reference to a number that still exists at the next frame: a
+global variable, or an attribute or an element of one. A local is a compile error.
+`FindPath(tiles, columns, start, end, solid_tiles)` gives a `list<uint!>!`. See the README of
+[apica-system](https://github.com/LucaStarz/apica-system) for what they do.
+
 ### Text, clipping and blending
 
 ```apica
@@ -299,15 +434,15 @@ APICA::SetBlendMode(APICA::BlendMode.Alpha)
 ### Collection methods
 
 These methods read the list, string or dictionary they are called on (`length` and
-`is_empty` can also be read without parentheses):
+`isEmpty` can also be read without parentheses):
 
 | Receiver        | Method                                                                         |
 | --------------- | ------------------------------------------------------------------------------ |
-| any of them     | `length(): uint!`, `is_empty(): bool!`                                         |
-| `string`        | `contains(text): bool!`, `starts_with(text)`, `ends_with(text)`, `index_of(text): uint` and `last_index_of(text): uint` (a character index, `null` if absent), `count(text): uint!`, `to_upper()`, `to_lower()`, `trim()`, `trim_start()`, `trim_end()`, `replace(from, to)`, `substring(start, end)`, `split(separator): list<string!>!`, `repeat(count)`, `pad_left(width, fill)`, `pad_right(width, fill)`, `char_at(index): char!`, `chars(): list<char!>!` |
-| `string`, `char` | `is_digit(): bool!`, `is_alpha()`, `is_whitespace()` (on a string: every character, and at least one) |
-| `list<T>`       | `contains(value: T): bool!`, `index_of(value: T): uint` and `last_index_of(value: T): uint` (`null` if absent), `count(value: T): uint!`, `random_choice(): T`, `first(): T`, `last(): T`, `min(): T`, `max(): T` (`null` for an empty list), `sum()` (a list of numbers: their type, `0` when empty), `slice(start, end): list<T>!`, `join(separator): string!` |
-| `dict<K, V>`    | `keys(): list<K!>!` (sorted), `values(): list<V>!` (in the order of the keys), `has_key(key: K): bool!`, `get(key: K, default: V): V` |
+| any of them     | `length(): uint!`, `isEmpty(): bool!`                                         |
+| `string`        | `contains(text): bool!`, `startsWith(text)`, `endsWith(text)`, `indexOf(text): uint` and `lastIndexOf(text): uint` (a character index, `null` if absent), `count(text): uint!`, `toUpper()`, `toLower()`, `trim()`, `trimStart()`, `trimEnd()`, `replace(from, to)`, `substring(start, end)`, `split(separator): list<string!>!`, `repeat(count)`, `padLeft(width, fill)`, `padRight(width, fill)`, `charAt(index): char!`, `chars(): list<char!>!` |
+| `string`, `char` | `isDigit(): bool!`, `isAlpha()`, `isWhitespace()` (on a string: every character, and at least one) |
+| `list<T>`       | `contains(value: T): bool!`, `indexOf(value: T): uint` and `lastIndexOf(value: T): uint` (`null` if absent), `count(value: T): uint!`, `randomChoice(): T`, `first(): T`, `last(): T`, `min(): T`, `max(): T` (`null` for an empty list), `sum()` (a list of numbers: their type, `0` when empty), `slice(start, end): list<T>!`, `distinct(): list<T>!` (without the repeated elements, in the order of the first ones), `join(separator): string!` |
+| `dict<K, V>`    | `keys(): list<K!>!` (sorted), `values(): list<V>!` (in the order of the keys), `hasKey(key: K): bool!`, `get(key: K, default: V): V` |
 
 These methods of a `list<T>` call a function on each element, in order. The function (a
 named one or a lambda) takes one element:
@@ -319,9 +454,12 @@ named one or a lambda) takes one element:
 | `find(f: function<bool!, T>): T`          | the first element `f` accepts, `null` without one  |
 | `any(f: function<bool!, T>): bool!`       | whether `f` accepts an element (`false` when empty) |
 | `all(f: function<bool!, T>): bool!`       | whether `f` accepts every element (`true` when empty) |
-| `sort_by(f: function<K, T>)`              | nothing: sorts the list by the key `f` returns     |
+| `sortBy(f: function<K, T>)`              | nothing: sorts the list by the key `f` returns     |
+| `reduce(start: R, f: function<R, R, T>): R` | what `f` returns for the result so far and each element: `start` first, then what it returned (`start` when empty) |
+| `zip(other: list<U>, f: function<R, T, U>): list<R>!` | what `f` returns for each pair of elements at the same index, up to the end of the shorter list |
+| `groupBy(f: function<K, T>): dict<K, list<T>!>!` | the elements by the key `f` returns, in order |
 
-`find`, `any` and `all` stop at the first element that decides. `sort_by` modifies its
+`find`, `any` and `all` stop at the first element that decides. `sortBy` modifies its
 receiver like `sort`, orders keys of the same types (numbers, strings, characters,
 booleans), and keeps the order of elements with equal keys. An exception thrown by the
 function goes through the method and leaves the list unchanged.
@@ -329,23 +467,27 @@ function goes through the method and leaves the list unchanged.
 ```apica
 func is_alive(e: struct<Enemy>!): bool! { return e.life > 0 }
 
-enemies.sort_by(lambda(e: struct<Enemy>!): float! { return e.y })   // draw order
+enemies.sortBy(lambda(e: struct<Enemy>!): float! { return e.y })   // draw order
 const names: list<string!>! = enemies.filter(is_alive).map(lambda(e: struct<Enemy>!): string! { return e.name })
 if (!enemies.any(is_alive)) win()
+
+func add(total: int!, x: int!): int! { return total + x }
+const total: int! = [1, 2, 3].reduce(0, add)                          // 6
+const by_kind = enemies.groupBy(lambda(e: struct<Enemy>!): string! { return e.kind })
 ```
 
 A `text` argument is a `string` or a `char`. `substring(start, end)` and
 `slice(start, end)` count from the start, `end` excluded, from the end when negative;
-`char_at(-1)` is the last character. An empty separator splits every character.
-`join` writes every element like `as string`. `pad_left` and `pad_right` fill with one
-character up to `width` characters; `repeat`, `pad_left`, `pad_right` and `join` make
+`charAt(-1)` is the last character. An empty separator splits every character.
+`join` writes every element like `as string`. `padLeft` and `padRight` fill with one
+character up to `width` characters; `repeat`, `padLeft`, `padRight` and `join` make
 at most 16 MiB of text. `min` and `max` order like `sort`; `sum` wraps around like `+`.
 
 These methods modify the list, string or dictionary they are called on:
 
 | Receiver        | Method                                                                         |
 | --------------- | ------------------------------------------------------------------------------ |
-| `list<T>`       | `push(value: T)`, `insert(index, value: T)`, `pop(): T`, `remove_at(index): T`, `clear()`, `reverse()`, `sort()`, `shuffle()`, `extend(other: list<T>)`, `fill(value: T)` |
+| `list<T>`       | `push(value: T)`, `insert(index, value: T)`, `pop(): T`, `removeAt(index): T`, `clear()`, `reverse()`, `sort()`, `shuffle()`, `extend(other: list<T>)`, `fill(value: T)` |
 | `string`        | `push(text)` (a `string` or a `char`), `pop(): char!`, `clear()`               |
 | `dict<K, V>`    | `remove(key: K): V` (`null` for a missing key), `clear()`, `merge(other: dict<K, V>)` (its entries replace those with the same key) |
 
@@ -375,7 +517,7 @@ entry init {
 
 `&` takes a reference to a variable, an attribute (`&player.hp`), an element of a list
 (`&numbers[0]`) or a value of a dict (`&scores["Zoe"]`), which must exist. The reference
-follows the position or the key, not the element: after `numbers.remove_at(0)`, it designates
+follows the position or the key, not the element: after `numbers.removeAt(0)`, it designates
 the element that took the place. Using it when nothing is there any more throws an
 `IndexOutOfBoundsError` or a `KeyError`.
 
@@ -390,12 +532,12 @@ entry init {
         APICA::LognInfo(check_age(-3))
     } catch (e: AgeError) {
         APICA::LognWarning(e.details())
-        APICA::LognInfo(e.stack_trace) // where it comes from, the innermost call first
+        APICA::LognInfo(e.stackTrace) // where it comes from, the innermost call first
     }
 }
 ```
 
-An error has a `name`, `details` and a `stack_trace`, a list of lines such as
+An error has a `name`, `details` and a `stackTrace`, a list of lines such as
 `check_age (src/main.apc:2)`, empty when the application was built with `--no-debug`. An
 error thrown again keeps its first stack trace.
 
@@ -463,8 +605,8 @@ enumeration `APICA::Key`, mouse buttons `APICA::MouseButton`.
 What the system loads for an application has its own type, written `builtin<…>`:
 `builtin<spritesheet>` (`LoadSpritesheet2D`, `LoadAppIcon`), `builtin<font>`
 (`LoadFont`, a font file or an image, and `APICA::DEFAULT_FONT` for the built-in one), `builtin<shader>`
-(`LoadShader`), `builtin<sound>` (`LoadSound`), `builtin<file>` (`OpenFile`) and
-`builtin<canvas>` (`CreateCanvas`); colours are
+(`LoadShader`), `builtin<sound>` (`LoadSound`), `builtin<file>` (`OpenFile`),
+`builtin<canvas>` (`CreateCanvas`) and `builtin<timer>` (`After`, `Every`, `Tween`); colours are
 `builtin<color>` (see above). In
 bytecode they are plain `uint!` identifiers, but the compiler keeps them apart: a font
 cannot be passed where a sound is expected, nor a number where a font is expected. A
@@ -589,6 +731,41 @@ entry init {
 - `export struct` makes a structure usable from the files importing this one:
   `Geometry::Point(1, 2)`, `struct<Geometry::Point>`.
 
+#### Static members
+
+A `static` member belongs to the structure, not to its instances:
+
+```apica
+struct Enemy {
+    public static const MAX_LIFE: int! = 10
+    public static var alive: int! = 0
+
+    public var life: int! = Enemy.MAX_LIFE
+
+    public constructor() { Enemy.alive++ }
+
+    public static func wave(count: int!): list<struct<Enemy>!>! {
+        var enemies: list<struct<Enemy>!>! = []
+        for (var i = 0; i < count; i++) enemies.push(Enemy())
+        return enemies
+    }
+}
+
+entry init {
+    const enemies = Enemy.wave(3)
+    APICA::LognInfo(Enemy.alive, " / ", Enemy.MAX_LIFE)
+}
+```
+
+- It is always written with the name of its structure, inside it too: `Enemy.alive`, neither
+  `alive` nor `this.alive`. A static function has no `this`.
+- `public` and `private` mean the same as for the other members.
+- A static attribute is a global variable: its type can be left out when it has a value, and it
+  is initialized where its structure is declared, before the globals that follow.
+- The static members of an exported structure are reached through the import
+  (`Game::Enemy.wave(3)`). Like any variable of another file, a static attribute is only
+  modified by its own file.
+
 ### Imports
 
 A file uses the exports of other files by importing them. Paths are relative to the
@@ -620,6 +797,48 @@ exported. Each
 file has its own names, the imported files are initialized before the code using them,
 and the whole program compiles to a single `.apb`.
 
+### Documentation comments
+
+The documentation follows [Doxygen](https://www.doxygen.nl/manual/docblocks.html). It is used
+by `apic doc` and by the language server.
+
+```apica
+/**
+ * @brief Length of a path.
+ *
+ * Adds the distances between the points, see `distance`.
+ *
+ * @param points The points, in order.
+ * @param[in] scale Multiplies the result.
+ * @return The length, in pixels.
+ * @throws MathError when the result is too big
+ * @note The points are not modified.
+ */
+export func path_length(points: list<int!>!, scale: int! = 1): int! {
+    return points.length() as int! * scale
+}
+
+/// State of a door.
+enum Door {
+    Open,   ///< Lets everybody through.
+    Closed, /**< Nobody passes. */
+}
+```
+
+- `/** … */`, `/*! … */`, `///` and `//!` document the declaration right below them.
+  `/**< … */`, `/*!< … */`, `///<` and `//!<` document what precedes them on the line: an
+  attribute, a member of an enumeration, a parameter…
+- Without any of those, the `//` comments right above a declaration are its documentation.
+- Commands start with `@` or `\`: `@brief`, `@details`, `@param`, `@return`, `@retval`,
+  `@throws`, `@note`, `@warning`, `@deprecated`, `@see`, `@since`, `@version`, `@date`,
+  `@author`, `@copyright`, `@todo`, `@bug`, `@pre`, `@post`, `@invariant`, `@par`, `@example`,
+  and `@code` … `@endcode`. Without `@brief`, the first paragraph is the short description.
+- `@p name`, `@c value`, `@b word`, `@e word` and `@ref Item` apply to one word. `name()`,
+  `#name` and `` `name` `` link to the item they name, `Alias::name` to an imported one.
+- The text is in Markdown: lists, `` `code` ``, `**bold**`, `*italic*`, links and blocks of
+  code between ```` ``` ````. HTML is shown as it is written.
+- `@file` documents the file, and so does a first comment that belongs to no declaration.
+
 ## Pipeline
 
 | Stage    | File                   | Role                                                                 |
@@ -628,7 +847,9 @@ and the whole program compiles to a single `.apb`.
 | Parser   | `src/core/parser.rs`   | Builds the AST (`src/nodes/`) and reports syntax errors              |
 | Program  | `src/core/program.rs`  | Loads the imported files, dependencies first                         |
 | Analyzer | `src/core/analyzer.rs` | Scopes, types, mandatory blocks, unused symbols, constant folding    |
+| Lints    | `src/core/lints/`      | Suspicious code: comparisons, branches, loops, recursion, references |
 | Emitter  | `src/core/emitter.rs`  | Writes the `.apb` bytecode                                           |
+| Docs     | `src/core/docs/`       | Reads the documentation comments, writes the page of `apic doc`      |
 | LSP      | `src/core/lsp/`        | Diagnostics, hover, completion and semantic tokens over stdio        |
 
 ## Language server
@@ -636,10 +857,12 @@ and the whole program compiles to a single `.apb`.
 `apic lsp` starts a JSON-RPC language server on stdin/stdout for `.apc` files:
 
 - diagnostics, with unused symbols marked as unnecessary;
-- hover with types, signatures and the `//` comments written above a declaration;
-- context-aware completion (`APICA::` builtins, `.` methods, types after `:` / `<` /
+- hover with types, signatures and the [documentation](#documentation-comments) of the item;
+- context-aware completion (`APICA::` builtins, `.` methods, the static members of a structure, types after `:` / `<` /
   `as`, `specs` fields, keyword snippets, symbols visible at the cursor);
-- signature help while typing call arguments;
+- completion of the commands (`@param`, `@return`…) and of the names of the parameters inside a
+  documentation comment;
+- signature help while typing call arguments, with the documentation of each parameter;
 - go to definition, find references, document highlights and rename;
 - document outline (specs, functions, entrypoints, globals);
 - semantic highlighting that tells parameters, constants, variables and builtins apart.
@@ -655,7 +878,8 @@ cargo test
 
 `tests/compile_scripts.rs` compiles every `tests/apc/**/*.apc` file with `--werror`:
 each one must compile without errors or warnings. Files imported by these tests live
-in `tests/modules/`.
+in `tests/modules/`, and code that never runs, which compiles with warnings, in
+`tests/warnings/`.
 
 Every push to `main` runs the tests. When the version in `Cargo.toml` changes, it also
 builds `apic` for every platform and publishes a release tagged `vX.Y.Z` with the

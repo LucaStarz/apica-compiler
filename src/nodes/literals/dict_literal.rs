@@ -4,7 +4,9 @@ use apica_common::utils::InternalError;
 use apica_common::values::TypeValue;
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
-use crate::nodes::node::{Node, NodeInfo};
+use crate::core::effects;
+use crate::nodes::node::{Node, NodeContent, NodeInfo};
+use crate::nodes::operations::certain_errors::are_same_key;
 use crate::utils::indent::calculate_indent;
 
 #[derive(Debug, Clone)]
@@ -100,6 +102,8 @@ impl NodeDictLiteral {
             }
         }
 
+        self.remove_repeated_keys(analyzer);
+
         self.key_type = inferred_key
             .unwrap_or_else(|| Analyzer::make_simple_type(TypeBytecode::Any, true));
         self.value_type = inferred_val
@@ -111,6 +115,36 @@ impl NodeDictLiteral {
             vec![self.key_type.clone(), self.value_type.clone()],
         );
         Ok(())
+    }
+
+    /// Warns about the keys written several times: the last value wins. The entries that it
+    /// replaces are left out when computing their value does nothing.
+    fn remove_repeated_keys(&mut self, analyzer: &mut Analyzer) {
+        let literal = |node: &Node| match &node.effective().content {
+            NodeContent::Literal(literal) => Some(literal.value.clone()),
+            _ => None,
+        };
+        let keys: Vec<_> = self.entries.iter().map(|(key, _)| literal(key)).collect();
+        let mut index = 0;
+        self.entries.retain(|(key, value)| {
+            let current = keys[index].as_ref();
+            index += 1;
+            let is_replaced = current
+                .is_some_and(|current| keys[index..].iter().flatten().any(|later| are_same_key(current, later)));
+            if !is_replaced {
+                return true;
+            }
+            let is_removed = effects::is_inert(value);
+            let consequence = if is_removed { " and is not compiled" } else { "" };
+            analyzer.report_warning(
+                key.position,
+                format!(
+                    "The key `{}` is repeated: this value is replaced by a later one{consequence}",
+                    current.map(apica_common::operations::repr_value).unwrap_or_default()
+                ),
+            );
+            !is_removed
+        });
     }
 
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {

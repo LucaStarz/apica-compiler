@@ -4,12 +4,12 @@ version = 4
 
 [[package]]
 name = "apica-common"
-version = "0.12.0"
-source = "git+https://github.com/LucaStarz/apica-common.git?tag=v0.12.0#f015b7f0272f63f2f69a2d132a9a909401988b4f"
+version = "0.13.0"
+source = "git+https://github.com/LucaStarz/apica-common.git?tag=v0.13.0#b6ddc9583772428e2182a4c95518199729052483"
 
 [[package]]
 name = "apica-compiler"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "apica-common",
  "zip",

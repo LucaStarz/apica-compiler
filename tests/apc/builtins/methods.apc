@@ -25,46 +25,46 @@ struct Save {
 
 entry init {
     const n: int! = 10
-    assert_true(n.bin_repr() == "0b1010", "bin_repr")
-    assert_true(n.oct_repr() == "0o12", "oct_repr")
-    assert_true(n.hex_repr() == "0xa", "hex_repr")
+    assert_true(n.binRepr() == "0b1010", "binRepr")
+    assert_true(n.octRepr() == "0o12", "octRepr")
+    assert_true(n.hexRepr() == "0xa", "hexRepr")
 
     const s: string! = "Apica"
-    assert_true(s.length() == 5 && !s.is_empty(), "string length / is_empty")
+    assert_true(s.length() == 5 && !s.isEmpty(), "string length / isEmpty")
 
     const l: list<int!>! = [1, 2, 3]
-    assert_true(l.length() == 3 && !l.is_empty(), "list length / is_empty")
+    assert_true(l.length() == 3 && !l.isEmpty(), "list length / isEmpty")
 
     const d: dict<string!, int!>! = ["a": 1]
-    assert_true(d.length() == 1 && !d.is_empty(), "dict length / is_empty")
+    assert_true(d.length() == 1 && !d.isEmpty(), "dict length / isEmpty")
 
     // Strings.
     const text: string! = "  Hello, World  "
     assert_true(text.trim() == "Hello, World", "trim")
-    assert_true(text.to_upper() == "  HELLO, WORLD  " && text.to_lower() == "  hello, world  ", "to_upper / to_lower")
+    assert_true(text.toUpper() == "  HELLO, WORLD  " && text.toLower() == "  hello, world  ", "toUpper / toLower")
     assert_true(text.contains("World") && !text.contains('z'), "contains on a string")
-    assert_true(text.trim().starts_with("Hel") && text.trim().ends_with('d'), "starts_with / ends_with")
+    assert_true(text.trim().startsWith("Hel") && text.trim().endsWith('d'), "startsWith / endsWith")
     const parts: list<string!>! = "a,b,,c".split(",")
     assert_true(parts.length() == 4 && parts[1] == "b" && parts[2] == "", "split")
     assert_true("a-b-c".replace("-", "+") == "a+b+c", "replace")
     assert_true("hello".substring(1, 3) == "el" && "hello".substring(-3, 5) == "llo", "substring")
-    assert_true("hello".index_of('l') == 2 && "hello".index_of("z") == null, "index_of on a string")
+    assert_true("hello".indexOf('l') == 2 && "hello".indexOf("z") == null, "indexOf on a string")
 
     assert_true("ab".repeat(3) == "ababab" && "ab".repeat(0) == "", "repeat")
-    assert_true("7".pad_left(3, '0') == "007" && "ab".pad_right(4, ".") == "ab.." && "long".pad_left(2, ' ') == "long", "pad_left / pad_right")
-    assert_true("héllo".char_at(1) == 'é' && "héllo".char_at(-1) == 'o', "char_at")
+    assert_true("7".padLeft(3, '0') == "007" && "ab".padRight(4, ".") == "ab.." && "long".padLeft(2, ' ') == "long", "padLeft / padRight")
+    assert_true("héllo".charAt(1) == 'é' && "héllo".charAt(-1) == 'o', "charAt")
     assert_true("abc".chars() as string == "[a, b, c]", "chars")
-    assert_true("banana".count("an") == 2 && "banana".last_index_of('a') == 5 && "abc".last_index_of("z") == null, "count / last_index_of on a string")
-    assert_true("0123".is_digit() && !"12a".is_digit() && !"".is_digit() && '5'.is_digit(), "is_digit")
-    assert_true("Été".is_alpha() && !'1'.is_alpha() && " \t".is_whitespace(), "is_alpha / is_whitespace")
-    assert_true("  a  ".trim_start() == "a  " && "  a  ".trim_end() == "  a", "trim_start / trim_end")
+    assert_true("banana".count("an") == 2 && "banana".lastIndexOf('a') == 5 && "abc".lastIndexOf("z") == null, "count / lastIndexOf on a string")
+    assert_true("0123".isDigit() && !"12a".isDigit() && !"".isDigit() && '5'.isDigit(), "isDigit")
+    assert_true("Été".isAlpha() && !'1'.isAlpha() && " \t".isWhitespace(), "isAlpha / isWhitespace")
+    assert_true("  a  ".trimStart() == "a  " && "  a  ".trimEnd() == "  a", "trimStart / trimEnd")
     var bad_index = false
     try {
-        APICA::LognInfo("abc".char_at(3))
+        APICA::LognInfo("abc".charAt(3))
     } catch (e: IndexOutOfBoundsError) {
         bad_index = true
     }
-    assert_true(bad_index, "char_at out of bounds")
+    assert_true(bad_index, "charAt out of bounds")
 
     // Lists.
     const numbers: list<int!>! = [4, 7, 4]
@@ -72,19 +72,19 @@ entry init {
     assert_true(numbers.slice(1, 3) as string == "[7, 4]" && numbers.slice(-2, 3) as string == "[7, 4]", "slice")
     assert_true(numbers.first() == 4 && numbers.last() == 4 && numbers.min() == 4 && numbers.max() == 7, "first / last / min / max")
     assert_true(numbers.sum() == 15 && [0.5, 0.25].sum() == 0.75, "sum")
-    assert_true(numbers.count(4) == 2 && numbers.last_index_of(4) == 2, "count / last_index_of on a list")
+    assert_true(numbers.count(4) == 2 && numbers.lastIndexOf(4) == 2, "count / lastIndexOf on a list")
     const none: list<string!>! = []
     assert_true(none.first() == null && none.max() == null, "first / max of an empty list")
     assert_true(numbers.contains(7) && !numbers.contains(5), "contains on a list")
-    assert_true(numbers.index_of(4) == 0 && numbers.index_of(9) == null, "index_of on a list")
-    const picked: int! = numbers.random_choice()
-    assert_true(picked == 4 || picked == 7, "random_choice")
+    assert_true(numbers.indexOf(4) == 0 && numbers.indexOf(9) == null, "indexOf on a list")
+    const picked: int! = numbers.randomChoice()
+    assert_true(picked == 4 || picked == 7, "randomChoice")
 
     // Dictionaries: keys sorted, values in the same order.
     const scores: dict<string!, int!>! = ["bob": 2, "ana": 1, "cid": 3]
     assert_true(scores.keys() as string == "[ana, bob, cid]", "keys")
     assert_true(scores.values() as string == "[1, 2, 3]", "values")
-    assert_true(scores.has_key("bob") && !scores.has_key("zoe"), "has_key")
+    assert_true(scores.hasKey("bob") && !scores.hasKey("zoe"), "hasKey")
     assert_true(scores.get("bob", 0) == 2 && scores.get("zoe", -1) == -1, "get")
     assert_true(APICA::RED == APICA::HexColor(0xFFFF0000) && APICA::WHITE == APICA::RGBColor(255, 255, 255), "colour constants")
 
@@ -117,7 +117,7 @@ entry init {
         APICA::LognInfo(n / zero())
     } catch (e: ZeroDivisionError) {
         assert_true(e.name() == "ZeroDivisionError", "error name()")
-        APICA::LognInfo(e.details(), e.stack_trace())
+        APICA::LognInfo(e.details(), e.stackTrace())
     }
 }
 

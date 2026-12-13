@@ -26,6 +26,13 @@ struct Wave {
     public func strike(i: uint!) { this.enemies[i].hit(1) }
 }
 
+// Only reads what it refers to: it can be given a reference to a constant.
+func sum_of(values: reference<list<uint!>!>!): uint! {
+    var sum: uint! = 0
+    foreach (const value in *values) sum += value
+    return sum
+}
+
 func elements() {
     var list: list<uint!>! = [1, 2, 3]
     increment(&list[0])
@@ -82,8 +89,8 @@ func elements() {
     try { increment(last) } catch (e: IndexOutOfBoundsError) { caught += "removed " }
     const fixed: list<uint!>! = [1]
     assert_true(*(&fixed[0]) == 1, "read through a reference to a constant")
-    try { increment(&fixed[0]) } catch (e: error) { caught += "constant" }
-    assert_true(caught == "index key removed constant" && fixed[0] == 1, $"errors: {caught}")
+    assert_true(sum_of(&fixed) == 1, "a function that only reads can be given one")
+    assert_true(caught == "index key removed ", $"errors: {caught}")
 }
 
 entry init {

@@ -7,7 +7,8 @@ use apica_common::operations::repr_type;
 use apica_common::utils::InternalError;
 use apica_common::values::TypeValue;
 use crate::core::analyzer::Analyzer;
-use crate::nodes::node::{NodeContent, NodeInfo};
+use crate::core::folding;
+use crate::nodes::node::{Node, NodeContent, NodeInfo};
 use crate::nodes::operations::binary_op::NodeBinaryOperation;
 use crate::nodes::operations::place_methods::{CallbackResult, Expected, check_method_arguments, is_sortable};
 use crate::utils::position::Position;
@@ -62,6 +63,10 @@ pub fn is_value_method(method: BuiltinMethodBytecode) -> bool {
             | M::Find
             | M::Any
             | M::All
+            | M::Distinct
+            | M::Reduce
+            | M::Zip
+            | M::GroupBy
     )
 }
 
@@ -138,6 +143,18 @@ fn signature(receiver: &TypeValue, method: BuiltinMethodBytecode) -> Option<(Vec
             vec![Expected::Callback { element: contained(0), result: CallbackResult::Bool }],
             simple(T::Bool),
         ),
+        (T::List, M::Distinct) => {
+            let mut list = receiver.clone();
+            list.is_nullable = false;
+            (vec![], list)
+        }
+        // Typed after their two arguments, see `analyze_paired_method`.
+        (T::List, M::Reduce | M::Zip) => (vec![], Analyzer::make_simple_type(T::Any, true)),
+        // The keys of the result are typed after the function given.
+        (T::List, M::GroupBy) => {
+            let callback = Expected::Callback { element: contained(0), result: CallbackResult::DictKey };
+            (vec![callback], Analyzer::make_simple_type(T::Any, true))
+        }
         (T::Dict, M::Keys) => {
             let mut key = contained(0);
             key.is_nullable = false;
@@ -200,7 +217,24 @@ impl NodeBinaryOperation {
                 format!("Method `{name}` cannot order elements of type {}", repr_type(&result)),
             );
         }
+        if matches!(method, BuiltinMethodBytecode::Reduce | BuiltinMethodBytecode::Zip) {
+            check_method_arguments(name, &mut call.parameters, right.position, None, analyzer)?;
+            let element = receiver.contained.first().cloned();
+            let element = element.unwrap_or_else(|| Analyzer::make_simple_type(TypeBytecode::Any, true));
+            let mut result = paired_result(method, &element, &call.parameters, right.position, analyzer);
+            result.is_nullable |= conditional;
+            info.associated_type = result;
+            return Ok(());
+        }
         check_method_arguments(name, &mut call.parameters, right.position, Some(&expected), analyzer)?;
+        if method == BuiltinMethodBytecode::GroupBy
+            && let Some(NodeContent::Parameter(p)) = call.parameters.first().map(|p| &p.content)
+            && let Some(key) = p.expression.effective().info.associated_type.contained.first()
+        {
+            let mut group = receiver.clone();
+            group.is_nullable = false;
+            result = TypeValue::with_contained(TypeBytecode::Dict, false, vec![key.clone(), group]);
+        }
         if method == BuiltinMethodBytecode::Map
             && let Some(NodeContent::Parameter(p)) = call.parameters.first().map(|p| &p.content)
             && let Some(element) = p.expression.effective().info.associated_type.contained.first()
@@ -210,6 +244,83 @@ impl NodeBinaryOperation {
         }
         result.is_nullable |= conditional;
         info.associated_type = result;
+        folding::fold_method(&self.left, method, &call.parameters, info, pos, analyzer);
         Ok(())
     }
+}
+
+/// Checks the arguments of `list.reduce(initial, function(result, element))` or of
+/// `list.zip(other, function(element, other_element))`, already analyzed, and gives the type of
+/// the result.
+fn paired_result(
+    method: BuiltinMethodBytecode,
+    element: &TypeValue,
+    parameters: &[Node],
+    call_position: Position,
+    analyzer: &mut Analyzer,
+) -> TypeValue {
+    let name = method.source_name();
+    let any = || Analyzer::make_simple_type(TypeBytecode::Any, true);
+    let arguments: Vec<(Position, TypeValue)> = parameters
+        .iter()
+        .filter_map(|parameter| match &parameter.content {
+            NodeContent::Parameter(p) => {
+                Some((parameter.position, p.expression.effective().info.associated_type.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    let [(first_position, first), (function_position, function)] = arguments.as_slice() else {
+        analyzer.report_error(
+            call_position,
+            format!("Method `{name}` takes 2 argument(s), got {}", arguments.len()),
+        );
+        return any();
+    };
+    let is_reduce = method == BuiltinMethodBytecode::Reduce;
+    let other_element = match (is_reduce, first.kind, first.contained.as_slice()) {
+        (false, TypeBytecode::List, [other]) if !first.is_nullable => other.clone(),
+        (false, TypeBytecode::Any, _) | (true, ..) => any(),
+        _ => {
+            analyzer.report_error(*first_position, format!("Argument 1 of `zip` expects a list, got {}", repr_type(first)));
+            return any();
+        }
+    };
+    if function.kind == TypeBytecode::Any {
+        return any();
+    }
+    let returned = match function.contained.as_slice() {
+        [returned, left, right] if function.kind == TypeBytecode::Function && returned.kind != TypeBytecode::Null => {
+            let is_accepted = if is_reduce {
+                // The value that the function returns is the first argument of its next call.
+                left.can_collect(returned) && right.can_collect(element)
+            } else {
+                left.can_collect(element) && right.can_collect(&other_element)
+            };
+            is_accepted.then(|| returned.clone())
+        }
+        _ => None,
+    };
+    let Some(returned) = returned else {
+        let expected = if is_reduce {
+            format!("taking a result and one {}, and returning the next result", repr_type(element))
+        } else {
+            format!("taking one {} and one {}, and returning a value", repr_type(element), repr_type(&other_element))
+        };
+        analyzer.report_error(
+            *function_position,
+            format!("Argument 2 of `{name}` expects a function {expected}, got {}", repr_type(function)),
+        );
+        return any();
+    };
+    if !is_reduce {
+        return TypeValue::with_contained(TypeBytecode::List, false, vec![returned]);
+    }
+    if !Analyzer::is_type_compatible(&returned, first) {
+        analyzer.report_error(
+            *first_position,
+            format!("Argument 1 of `reduce` expects {}, like the function returns, got {}", repr_type(&returned), repr_type(first)),
+        );
+    }
+    returned
 }

@@ -4,11 +4,18 @@ use apica_common::utils::InternalError;
 use apica_common::values::{TypeValue, Value};
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
+use crate::core::folding;
+use crate::core::fused::operation_opcode;
+use crate::core::lints::{branches, comparisons};
 use crate::nodes::literals::literal::NodeLiteral;
+use crate::nodes::declarations::structure::display_name;
 use crate::nodes::node::{Node, NodeContent, NodeInfo};
+use crate::nodes::operations::certain_errors;
+use crate::utils::constants::{lookup_builtin_method, renamed_method_hint};
 use crate::utils::indent::calculate_indent;
 use crate::utils::optimized::OptimizedResultModifier;
 use crate::utils::position::Position;
+use crate::utils::suggest;
 use crate::utils::token::TokenKind;
 
 #[derive(Debug, Clone)]
@@ -28,7 +35,7 @@ impl NodeBinaryOperation {
             return false;
         };
         call.callee.is_none()
-            && crate::utils::constants::lookup_builtin_method(&call.name)
+            && lookup_builtin_method(&call.name)
                 .is_some_and(|m| m.bytecode == apica_common::bytecodes::BuiltinMethodBytecode::Serialize)
             && analyzer.structs.get(struct_key).is_some_and(|s| s.method(&call.name).is_none())
     }
@@ -212,20 +219,52 @@ impl NodeBinaryOperation {
         }
     }
 
-    fn compound_arithmetic_op(op: TokenKind) -> ApicaBytecode {
-        match op {
-            TokenKind::PlusEquals => ApicaBytecode::Add,
-            TokenKind::MinusEquals => ApicaBytecode::Subtract,
-            TokenKind::StarEquals => ApicaBytecode::Multiply,
-            TokenKind::SlashEquals => ApicaBytecode::Divide,
-            TokenKind::PercentEquals => ApicaBytecode::Modulo,
-            TokenKind::LeftShiftEquals => ApicaBytecode::LeftShift,
-            TokenKind::RightShiftEquals => ApicaBytecode::RightShift,
-            TokenKind::AmpersandEquals => ApicaBytecode::BitwiseAnd,
-            TokenKind::PipeEquals => ApicaBytecode::BitwiseOr,
-            TokenKind::HatEquals => ApicaBytecode::BitwiseXor,
-            _ => ApicaBytecode::Add,
+    /// The operand that this operation gives as it is, or its negation: `x * 1`, `x + 0`,
+    /// `ready == true`, `ready == false`.
+    pub(crate) fn simplified(&self) -> Option<(&Node, bool)> {
+        use TypeBytecode as T;
+        let right = self.right.as_deref()?;
+        let constant = |node: &Node| match &node.effective().content {
+            NodeContent::Literal(literal) => Some(literal.value.clone()),
+            _ => None,
+        };
+        let (operand, value, is_left) = match (constant(&self.left), constant(right)) {
+            (None, Some(value)) => (&*self.left, value, true),
+            (Some(value), None) => (right, value, false),
+            _ => return None,
+        };
+        let ty = &operand.effective().info.associated_type;
+        if ty.is_nullable {
+            return None;
         }
+        if let (T::Bool, Value::Boolean(Some(value))) = (ty.kind, &value) {
+            return match self.operator {
+                TokenKind::EqualsEquals => Some((operand, !value)),
+                TokenKind::BangEquals => Some((operand, *value)),
+                _ => None,
+            };
+        }
+        // The constant must not change the type of the result.
+        let number = match (ty.kind, &value) {
+            (T::Int | T::UnsignedInt | T::Float, Value::UnsignedInteger(Some(value))) => *value as f64,
+            (T::Int | T::Float, Value::Integer(Some(value))) => *value as f64,
+            (T::Float, Value::Float(Some(value))) => *value,
+            _ => return None,
+        };
+        let is_neutral = match self.operator {
+            TokenKind::Star => number == 1.0,
+            TokenKind::Slash => is_left && number == 1.0,
+            // `-0.0 + 0` is `0.0`.
+            TokenKind::Plus => number == 0.0 && ty.kind != T::Float,
+            TokenKind::Minus => is_left && number == 0.0 && ty.kind != T::Float,
+            _ => false,
+        };
+        is_neutral.then_some((operand, false))
+    }
+
+    /// Opcode of the operation of a compound assignment.
+    fn compound_arithmetic_op(op: TokenKind) -> ApicaBytecode {
+        operation_opcode(op).unwrap_or(ApicaBytecode::Add)
     }
 
     pub fn show(&self, indent: &str, io: &mut dyn Write) -> Result<(), InternalError> {
@@ -258,6 +297,16 @@ impl NodeBinaryOperation {
         self.emit_settled(emitter)
     }
 
+    /// Emits an assignment to an element whose value is used: `x = list[i] = v`. The element is
+    /// read again, its index being evaluated only once.
+    pub(crate) fn emit_assigned_value(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
+        let settled = emitter.settle_place(&self.left)?;
+        let place = settled.as_ref().unwrap_or(&self.left);
+        let assignment = Self { left: Box::new(place.clone()), ..self.clone() };
+        assignment.emit_settled(emitter)?;
+        place.emit(emitter)
+    }
+
     fn emit_settled(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
         let Some(right) = &self.right else {
             let increment = self.operator == TokenKind::PlusPlus;
@@ -283,9 +332,7 @@ impl NodeBinaryOperation {
         };
 
         if let Some(field) = self.field_index {
-            self.left.emit(emitter)?;
-            emitter.write_op(ApicaBytecode::FieldGet)?;
-            return emitter.write_u16(field);
+            return emitter.emit_attribute(self, field);
         }
         if let Some(call) = self.method_call() {
             emitter.emit_place_ref(&self.left)?;
@@ -296,51 +343,63 @@ impl NodeBinaryOperation {
             return self.emit_place_method(method, emitter);
         }
         if matches!(self.operator, TokenKind::Dot | TokenKind::QuestionDot) {
+            // `text.length` is compiled like `text.length()`.
+            let (name, parameters) = match &right.content {
+                NodeContent::FunctionCall(call) => (&call.name, &*call.parameters),
+                NodeContent::VarConstCall(property) => (&property.name, &[][..]),
+                _ => return self.left.emit(emitter),
+            };
+            if self.operator == TokenKind::Dot
+                && let Some(method) = lookup_builtin_method(name)
+                && emitter.emit_method_through(&self.left, method.bytecode, parameters)?
+            {
+                return Ok(());
+            }
             self.left.emit(emitter)?;
-            if let NodeContent::FunctionCall(fn_call) = &right.content {
-                if let Some(m_info) = crate::utils::constants::lookup_builtin_method(&fn_call.name)
-                {
-                    // `?.` on null: null, without evaluating the arguments.
-                    let mut end_patch = None;
-                    if self.operator == TokenKind::QuestionDot {
-                        emitter.write_op(ApicaBytecode::JumpIfNotNull)?;
-                        let call_patch = emitter.emit_jump_placeholder()?;
-                        emitter.write_op(ApicaBytecode::LoadNull)?;
-                        emitter.write_op(ApicaBytecode::Jump)?;
-                        end_patch = Some(emitter.emit_jump_placeholder()?);
-                        emitter.patch_jump(call_patch)?;
-                    }
-                    if fn_call.parameters.is_empty() {
-                        emitter.write_op(ApicaBytecode::BuiltinMethodCall)?;
-                        emitter.write_u32(m_info.bytecode as u32)?;
-                    } else {
-                        for param in &fn_call.parameters {
-                            param.emit(emitter)?;
-                        }
-                        emitter.write_op(ApicaBytecode::BuiltinMethodCallWithArguments)?;
-                        emitter.write_u32(m_info.bytecode as u32)?;
-                        emitter.write_u8(fn_call.parameters.len() as u8)?;
-                    }
-                    return match end_patch {
-                        Some(patch) => emitter.patch_jump(patch),
-                        None => Ok(()),
-                    };
+            if let Some(m_info) = lookup_builtin_method(name) {
+                // `?.` on null: null, without evaluating the arguments.
+                let mut end_patch = None;
+                if self.operator == TokenKind::QuestionDot {
+                    emitter.write_op(ApicaBytecode::JumpIfNotNull)?;
+                    let call_patch = emitter.emit_jump_placeholder()?;
+                    emitter.write_op(ApicaBytecode::LoadNull)?;
+                    emitter.write_op(ApicaBytecode::Jump)?;
+                    end_patch = Some(emitter.emit_jump_placeholder()?);
+                    emitter.patch_jump(call_patch)?;
                 }
-            } else if let NodeContent::VarConstCall(vc) = &right.content {
-                emitter.write_op(if self.operator == TokenKind::QuestionDot {
-                    ApicaBytecode::ConditionalMemberAccess
+                if parameters.is_empty() {
+                    emitter.write_op(ApicaBytecode::BuiltinMethodCall)?;
+                    emitter.write_u32(m_info.bytecode as u32)?;
                 } else {
-                    ApicaBytecode::MemberAccess
-                })?;
-                return emitter.write_string(&vc.name);
+                    for param in parameters {
+                        param.emit(emitter)?;
+                    }
+                    emitter.write_op(ApicaBytecode::BuiltinMethodCallWithArguments)?;
+                    emitter.write_u32(m_info.bytecode as u32)?;
+                    emitter.write_u8(parameters.len() as u8)?;
+                }
+                return match end_patch {
+                    Some(patch) => emitter.patch_jump(patch),
+                    None => Ok(()),
+                };
             }
             return Ok(());
         }
 
         if self.operator == TokenKind::LeftBracket {
-            self.left.emit(emitter)?;
-            right.emit(emitter)?;
-            return emitter.write_op(ApicaBytecode::IndexAccess);
+            return emitter.emit_element(&self.left, right);
+        }
+
+        // `true && x` and `false || x` are `x`; the opposites are folded by the analyzer.
+        if matches!(self.operator, TokenKind::AmpersandAmpersand | TokenKind::PipePipe)
+            && self.left.known_truth() == Some(self.operator == TokenKind::AmpersandAmpersand)
+        {
+            return right.emit(emitter);
+        }
+
+        if let Some((operand, is_negated)) = self.simplified() {
+            operand.emit(emitter)?;
+            return if is_negated { emitter.write_op(ApicaBytecode::LogicalNot) } else { Ok(()) };
         }
 
         if self.operator == TokenKind::AmpersandAmpersand {
@@ -450,6 +509,9 @@ impl NodeBinaryOperation {
             }
         }
 
+        if let Some(operator) = operation_opcode(self.operator) {
+            return emitter.emit_operation(operator, &self.left, right);
+        }
         self.left.emit(emitter)?;
         right.emit(emitter)?;
         if let (TokenKind::As, Some(enum_name)) = (self.operator, Self::enum_cast_target(right)) {
@@ -459,37 +521,10 @@ impl NodeBinaryOperation {
             emitter.write_u16(emitter.enum_checker_slot(enum_name))?;
             return emitter.write_u8(1);
         }
-        let op = match self.operator {
-            TokenKind::As => ApicaBytecode::Cast,
-            TokenKind::Plus => ApicaBytecode::Add,
-            TokenKind::PlusEquals => ApicaBytecode::AddAssignment,
-            TokenKind::Minus => ApicaBytecode::Subtract,
-            TokenKind::MinusEquals => ApicaBytecode::SubtractAssignment,
-            TokenKind::Star => ApicaBytecode::Multiply,
-            TokenKind::StarEquals => ApicaBytecode::MultiplyAssignment,
-            TokenKind::Slash => ApicaBytecode::Divide,
-            TokenKind::SlashEquals => ApicaBytecode::DivideAssignment,
-            TokenKind::Percent => ApicaBytecode::Modulo,
-            TokenKind::PercentEquals => ApicaBytecode::ModuloAssignment,
-            TokenKind::LeftShift => ApicaBytecode::LeftShift,
-            TokenKind::LeftShiftEquals => ApicaBytecode::LeftShiftAssignment,
-            TokenKind::RightShift => ApicaBytecode::RightShift,
-            TokenKind::RightShiftEquals => ApicaBytecode::RightShiftAssignment,
-            TokenKind::Ampersand => ApicaBytecode::BitwiseAnd,
-            TokenKind::AmpersandEquals => ApicaBytecode::BitwiseAndAssignment,
-            TokenKind::Pipe => ApicaBytecode::BitwiseOr,
-            TokenKind::PipeEquals => ApicaBytecode::BitwiseOrAssignment,
-            TokenKind::Hat => ApicaBytecode::BitwiseXor,
-            TokenKind::HatEquals => ApicaBytecode::BitwiseXorAssignment,
-            TokenKind::EqualsEquals => ApicaBytecode::Equals,
-            TokenKind::BangEquals => ApicaBytecode::NotEquals,
-            TokenKind::Less => ApicaBytecode::LessThan,
-            TokenKind::LessEquals => ApicaBytecode::LessOrEquals,
-            TokenKind::Greater => ApicaBytecode::GreaterThan,
-            TokenKind::GreaterEquals => ApicaBytecode::GreaterOrEquals,
-            _ => return Ok(()),
-        };
-        emitter.write_op(op)
+        if self.operator == TokenKind::As {
+            return emitter.write_op(ApicaBytecode::Cast);
+        }
+        Ok(())
     }
 
     /// `Name.Member`: folded into the `uint` value of the member, typed `enum<Name>!`.
@@ -523,7 +558,11 @@ impl NodeBinaryOperation {
         let Some(member) = enumeration.member(&member_call.name) else {
             analyzer.report_error(
                 right.position,
-                format!("Enumeration `{enum_name}` has no member `{}`", member_call.name),
+                format!(
+                    "Enumeration `{enum_name}` has no member `{}`{}",
+                    member_call.name,
+                    suggest::hint(&member_call.name, enumeration.members.iter().map(|member| member.name.as_str()))
+                ),
             );
             return Ok(());
         };
@@ -670,10 +709,16 @@ impl NodeBinaryOperation {
         Analyzer::coerce(right, &info.associated_type);
     }
 
-    /// Whether `node` is `Alias::name`, a name exported by an imported file.
+    /// Whether `node` is `Alias::name`, a name exported by an imported file, or a static
+    /// attribute of an imported structure.
     pub(crate) fn is_imported_name(node: &Node) -> bool {
-        matches!(&node.content, NodeContent::PackageCall(pkg)
-            if pkg.package_name != apica_common::constants::files::BUILTIN_PACKAGE_NAME)
+        match &node.content {
+            NodeContent::PackageCall(pkg) => {
+                pkg.package_name != apica_common::constants::files::BUILTIN_PACKAGE_NAME
+            }
+            NodeContent::VarConstCall(call) => call.name.contains("::"),
+            _ => false,
+        }
     }
 
     /// `PI` when `node` is the builtin constant `APICA::PI`.
@@ -710,10 +755,33 @@ impl NodeBinaryOperation {
         info: &mut NodeInfo,
         analyzer: &mut Analyzer,
     ) -> Result<(), InternalError> {
+        self.analyze_operands(pos, info, analyzer)?;
+        if !analyzer.in_dead_code {
+            comparisons::check(self, pos, analyzer);
+        }
+        if self.operator == TokenKind::Equals
+            && let Some(right) = &self.right
+        {
+            branches::check_assignment(&self.left, right, analyzer);
+        }
+        Ok(())
+    }
+
+    fn analyze_operands(
+        &mut self,
+        pos: Position,
+        info: &mut NodeInfo,
+        analyzer: &mut Analyzer,
+    ) -> Result<(), InternalError> {
         if matches!(self.operator, TokenKind::Dot | TokenKind::QuestionDot)
             && let Some(enum_name) = analyzer.enum_access_target(&self.left) {
                 return self.analyze_enum_member(&enum_name, pos, info, analyzer);
             }
+        if matches!(self.operator, TokenKind::Dot | TokenKind::QuestionDot)
+            && let Some(struct_key) = analyzer.struct_access_target(&self.left)
+        {
+            return self.report_missing_static(&struct_key, info, analyzer);
+        }
 
         let left_is_this = matches!(&self.left.content,
             NodeContent::VarConstCall(vc) if vc.name == crate::nodes::declarations::structure::THIS_NAME);
@@ -750,7 +818,7 @@ impl NodeBinaryOperation {
                     && sym.is_const {
                         analyzer.report_error(
                             pos,
-                            format!("Cannot mutate constant `{}`", sym.name),
+                            format!("Cannot mutate constant `{}`", display_name(&sym.name)),
                         );
                     }
             }
@@ -773,7 +841,7 @@ impl NodeBinaryOperation {
             match &right_node.content {
                 NodeContent::FunctionCall(fn_call) => {
                     if let Some(m_info) =
-                        crate::utils::constants::lookup_builtin_method(&fn_call.name)
+                        lookup_builtin_method(&fn_call.name)
                     {
                         if super::value_methods::is_value_method(m_info.bytecode) {
                             return self.analyze_value_method(m_info.bytecode, pos, info, analyzer);
@@ -785,23 +853,25 @@ impl NodeBinaryOperation {
                             );
                         }
                         info.associated_type = m_info.value_type(self.operator == TokenKind::QuestionDot);
+                        folding::fold_method(&self.left, m_info.bytecode, &[], info, pos, analyzer);
                     } else {
                         analyzer.report_error(
                             right_node.position,
-                            format!("Unknown builtin method `{}`", fn_call.name),
+                            format!("Unknown builtin method `{}`{}", fn_call.name, renamed_method_hint(&fn_call.name)),
                         );
                         info.associated_type = Analyzer::make_simple_type(TypeBytecode::Any, true);
                     }
                 }
                 NodeContent::VarConstCall(vc) => {
-                    if let Some(m_info) = crate::utils::constants::lookup_builtin_method(&vc.name)
+                    if let Some(m_info) = lookup_builtin_method(&vc.name)
                         .filter(|m| m.bytecode.is_property())
                     {
                         info.associated_type = m_info.value_type(self.operator == TokenKind::QuestionDot);
+                        folding::fold_method(&self.left, m_info.bytecode, &[], info, pos, analyzer);
                     } else {
                         analyzer.report_error(
                             right_node.position,
-                            format!("Unknown member property `{}`", vc.name),
+                            format!("Unknown member property `{}`{}", vc.name, renamed_method_hint(&vc.name)),
                         );
                         info.associated_type = Analyzer::make_simple_type(TypeBytecode::Any, true);
                     }
@@ -817,10 +887,18 @@ impl NodeBinaryOperation {
             return Ok(());
         }
 
-        right_node.analyze(analyzer)?;
+        // The right operand of `false && x` and `true || x` is not evaluated.
+        let is_skipped = match self.operator {
+            TokenKind::AmpersandAmpersand => self.left.known_truth() == Some(false),
+            TokenKind::PipePipe => self.left.known_truth() == Some(true),
+            _ => false,
+        };
+        analyzer.analyze_branch(is_skipped, |analyzer| right_node.analyze(analyzer))?;
         let eff_right = right_node.effective().clone();
+        certain_errors::check_operation(self.operator, &eff_left, &eff_right, pos, analyzer);
 
         if self.operator == TokenKind::LeftBracket {
+            certain_errors::check_index(&self.left, right_node, analyzer);
             let idx_ty = &eff_right.info.associated_type;
             let target_ty = &eff_left.info.associated_type;
             info.associated_type = match target_ty.kind {
@@ -1021,7 +1099,7 @@ impl NodeBinaryOperation {
                     if sym.is_const {
                         analyzer.report_error(
                             pos,
-                            format!("Cannot assign to constant {}", sym.name),
+                            format!("Cannot assign to constant `{}`", display_name(&sym.name)),
                         );
                     } else if !Analyzer::is_type_compatible(
                         &sym.var_type,
@@ -1049,6 +1127,22 @@ impl NodeBinaryOperation {
                 );
             }
             info.associated_type = eff_left.info.associated_type;
+            return Ok(());
+        }
+
+        // `false && x` and `true || x`, whatever `x` is: it is not evaluated.
+        let decisive = match self.operator {
+            TokenKind::AmpersandAmpersand => Some(false),
+            TokenKind::PipePipe => Some(true),
+            _ => None,
+        };
+        if decisive.is_some() && self.left.known_truth() == decisive {
+            let value = Value::Boolean(decisive);
+            let mut literal = Node::create(NodeContent::Literal(NodeLiteral { value }), pos);
+            literal.info.associated_type = Analyzer::make_simple_type(TypeBytecode::Bool, false);
+            literal.info.optimized_modifier = OptimizedResultModifier::LITERAL;
+            info.associated_type = literal.info.associated_type.clone();
+            info.optimized_result = Some(Box::new(literal));
             return Ok(());
         }
 

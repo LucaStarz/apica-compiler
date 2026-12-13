@@ -1,6 +1,7 @@
 use apica_common::bytecodes::{BuiltinFunctionBytecode, TypeBytecode};
 use apica_common::constants::app_info::APP_INFO_STRUCT_NAME;
 use apica_common::constants::move_result::MOVE_RESULT_STRUCT_NAME;
+use apica_common::constants::particles::PARTICLE_CONFIG_STRUCT_NAME;
 use apica_common::values::{HandleType, TypeValue};
 
 #[derive(Debug, Clone, Copy)]
@@ -9,7 +10,8 @@ pub struct BuiltinParamInfo {
     pub param_type: TypeBytecode,
     pub is_nullable: bool,
     pub is_variadic: bool,
-    /// Enumeration whose values the parameter takes (`APICA::Key` for the keys).
+    /// Enumeration whose values the parameter takes (`APICA::Key` for the keys); for a list, the
+    /// one of its elements, and for a `struct`, its structure.
     pub enum_name: Option<&'static str>,
     /// Resource the parameter designates (`font`, `file`…), a `uint` at runtime.
     pub handle: Option<HandleType>,
@@ -21,12 +23,31 @@ impl BuiltinParamInfo {
     /// Type of the arguments the parameter accepts.
     pub fn type_value(&self) -> TypeValue {
         match (self.enum_name, self.handle, self.element) {
+            (Some(name), _, _) if self.param_type == TypeBytecode::List => {
+                let element = TypeValue::enumeration(name, false);
+                TypeValue::with_contained(TypeBytecode::List, self.is_nullable, vec![element])
+            }
+            (Some(name), _, _) if self.param_type == TypeBytecode::Struct => {
+                TypeValue::structure(name.to_string(), self.is_nullable)
+            }
             (Some(name), _, _) => TypeValue::enumeration(name, self.is_nullable),
             (None, Some(handle), _) => TypeValue::handle(handle, self.is_nullable),
             (None, None, Some(element)) => TypeValue::with_contained(
                 self.param_type,
                 self.is_nullable,
                 vec![TypeValue::new(element, false)],
+            ),
+            // A function that takes nothing, whatever it returns.
+            (None, None, None) if self.param_type == TypeBytecode::Function => TypeValue::with_contained(
+                TypeBytecode::Function,
+                self.is_nullable,
+                vec![TypeValue::new(TypeBytecode::Null, true)],
+            ),
+            // What `APICA::Tween` changes: any number, see `package_call`.
+            (None, None, None) if self.param_type == TypeBytecode::Reference => TypeValue::with_contained(
+                TypeBytecode::Reference,
+                self.is_nullable,
+                vec![TypeValue::new(TypeBytecode::Float, false)],
             ),
             (None, None, None) => TypeValue::new(self.param_type, self.is_nullable),
         }
@@ -59,6 +80,8 @@ pub enum ReturnDetail {
     Handle(HandleType),
     /// A list of non-null strings: `return_type` is `list`.
     StringList,
+    /// A list of non-null `uint`s: `return_type` is `list`.
+    UintList,
     /// Numeric builtin (`APICA::Abs`, `APICA::Min`…): every parameter takes a non-null
     /// `int`, `uint` or `float`, and the result is a `float` if an argument is a
     /// float, else an `int` if one is an int, else a `uint`. `return_type` (`any`) is
@@ -79,6 +102,11 @@ impl BuiltinFunctionInfo {
                 self.return_type,
                 self.is_nullable,
                 vec![TypeValue::new(TypeBytecode::String, false)],
+            ),
+            ReturnDetail::UintList => TypeValue::with_contained(
+                self.return_type,
+                self.is_nullable,
+                vec![TypeValue::new(TypeBytecode::UnsignedInt, false)],
             ),
             ReturnDetail::Structure(name) => TypeValue::structure(name.to_string(), self.is_nullable),
             ReturnDetail::StructList(name) => TypeValue::with_contained(
@@ -333,6 +361,44 @@ const fn member(name: &'static str, enum_name: &'static str) -> BuiltinParamInfo
 const fn list_of(name: &'static str, element: TypeBytecode) -> BuiltinParamInfo {
     BuiltinParamInfo { element: Some(element), ..param(name, TypeBytecode::List) }
 }
+
+/// Non-null parameter `name` taking a non-null list of values of the enumeration `enum_name`.
+const fn members(name: &'static str, enum_name: &'static str) -> BuiltinParamInfo {
+    BuiltinParamInfo { enum_name: Some(enum_name), ..param(name, TypeBytecode::List) }
+}
+
+/// Non-null parameter `name` taking an instance of the builtin structure `struct_name`.
+const fn instance(name: &'static str, struct_name: &'static str) -> BuiltinParamInfo {
+    BuiltinParamInfo { enum_name: Some(struct_name), ..param(name, TypeBytecode::Struct) }
+}
+
+const P_AFTER: &[BuiltinParamInfo] = &[param("delay", TypeBytecode::Float), param("action", TypeBytecode::Function)];
+const P_EVERY: &[BuiltinParamInfo] = &[param("interval", TypeBytecode::Float), param("action", TypeBytecode::Function)];
+const P_TWEEN: &[BuiltinParamInfo] = &[
+    param("target", TypeBytecode::Reference),
+    param("end", TypeBytecode::Float),
+    param("duration", TypeBytecode::Float),
+    member("easing", crate::core::analyzer::EASING_ENUM_NAME),
+];
+const P_TIMER: &[BuiltinParamInfo] = &[handle("timer", HandleType::Timer)];
+const P_EMIT_PARTICLES: &[BuiltinParamInfo] = &[
+    param("x", TypeBytecode::Float),
+    param("y", TypeBytecode::Float),
+    instance("config", PARTICLE_CONFIG_STRUCT_NAME),
+];
+const P_FIND_PATH: &[BuiltinParamInfo] = &[
+    list_of("tiles", TypeBytecode::UnsignedInt),
+    param("columns", TypeBytecode::UnsignedInt),
+    param("start", TypeBytecode::UnsignedInt),
+    param("end", TypeBytecode::UnsignedInt),
+    list_of("solids", TypeBytecode::UnsignedInt),
+];
+const P_BIND_ACTION: &[BuiltinParamInfo] = &[
+    param("name", TypeBytecode::String),
+    members("keys", crate::core::analyzer::KEY_ENUM_NAME),
+    members("buttons", crate::core::analyzer::GAMEPAD_BUTTON_ENUM_NAME),
+];
+const P_ACTION: &[BuiltinParamInfo] = &[param("name", TypeBytecode::String)];
 
 /// Parameter of a numeric builtin (`ReturnDetail::Numeric`): any non-null number.
 const fn number(name: &'static str) -> BuiltinParamInfo {
@@ -1038,6 +1104,35 @@ pub fn lookup_builtin_function(name: &str) -> Option<BuiltinFunctionInfo> {
         "WorldToScreenY" => plain(B::WorldToScreenY, T::Float, false, P_WORLD_POINT),
         "SetCameraBounds" => plain(B::SetCameraBounds, T::Null, true, P_CAMERA_BOUNDS),
         "SetCameraRotation" => plain(B::SetCameraRotation, T::Null, true, P_CAMERA_ROTATION),
+
+        "After" => resource(B::After, HandleType::Timer, P_AFTER),
+        "Every" => resource(B::Every, HandleType::Timer, P_EVERY),
+        "Tween" => resource(B::Tween, HandleType::Timer, P_TWEEN),
+        "CancelTimer" => plain(B::CancelTimer, T::Null, true, P_TIMER),
+        "IsTimerActive" => plain(B::IsTimerActive, T::Bool, false, P_TIMER),
+        "ParticleConfig" => BuiltinFunctionInfo {
+            bytecode: B::ParticleConfig,
+            return_type: T::Struct,
+            is_nullable: false,
+            params: &[],
+            return_detail: R::Structure(PARTICLE_CONFIG_STRUCT_NAME),
+        },
+        "EmitParticles" => plain(B::EmitParticles, T::Null, true, P_EMIT_PARTICLES),
+        "DrawParticles" => plain(B::DrawParticles, T::Null, true, &[]),
+        "ClearParticles" => plain(B::ClearParticles, T::Null, true, &[]),
+        "GetParticleCount" => plain(B::GetParticleCount, T::UnsignedInt, false, &[]),
+        "FindPath" => BuiltinFunctionInfo {
+            bytecode: B::FindPath,
+            return_type: T::List,
+            is_nullable: false,
+            params: P_FIND_PATH,
+            return_detail: R::UintList,
+        },
+        "BindAction" => plain(B::BindAction, T::Null, true, P_BIND_ACTION),
+        "IsActionPressed" => plain(B::IsActionPressed, T::Bool, false, P_ACTION),
+        "IsActionJustPressed" => plain(B::IsActionJustPressed, T::Bool, false, P_ACTION),
+        "IsActionJustReleased" => plain(B::IsActionJustReleased, T::Bool, false, P_ACTION),
+        "IsActionReleased" => plain(B::IsActionReleased, T::Bool, false, P_ACTION),
         _ => return None,
     };
     Some(info)
@@ -1372,6 +1467,22 @@ pub const ALL_BUILTIN_NAMES: &[&str] = &[
     "WorldToScreenY",
     "SetCameraBounds",
     "SetCameraRotation",
+    "After",
+    "Every",
+    "Tween",
+    "CancelTimer",
+    "IsTimerActive",
+    "ParticleConfig",
+    "EmitParticles",
+    "DrawParticles",
+    "ClearParticles",
+    "GetParticleCount",
+    "FindPath",
+    "BindAction",
+    "IsActionPressed",
+    "IsActionJustPressed",
+    "IsActionJustReleased",
+    "IsActionReleased",
 ];
 
 /// Name of the builtin error constructor: `error(name: string!, details: string = null): error!`.

@@ -9,7 +9,8 @@ use crate::nodes::node::{Node, NodeContent, NodeInfo};
 use crate::utils::indent::calculate_indent;
 use crate::utils::constants::ERROR_CONSTRUCTOR_NAME;
 use crate::utils::position::Position;
-use crate::nodes::declarations::structure::{MEMBER_SEPARATOR, display_function_name};
+use crate::utils::suggest;
+use crate::nodes::declarations::structure::{MEMBER_SEPARATOR, display_name};
 
 #[derive(Debug, Clone)]
 pub enum CompiledArg {
@@ -118,7 +119,8 @@ impl NodeFunctionCall {
                         ),
                     );
                 } else {
-                    analyzer.report_error(pos, format!("Undefined function `{}`", self.name));
+                    let hint = analyzer.name_hint(&self.name);
+                    analyzer.report_error(pos, format!("Undefined function `{}`{hint}", self.name));
                 }
                 info.associated_type = Analyzer::make_simple_type(TypeBytecode::Any, true);
                 return Ok(());
@@ -154,8 +156,9 @@ impl NodeFunctionCall {
                     analyzer.report_error(
                         param_node.position,
                         format!(
-                            "Unknown parameter `{arg_name}` for function `{}`",
-                            display_function_name(&self.name)
+                            "Unknown parameter `{arg_name}` for function `{}`{}",
+                            display_name(&self.name),
+                            suggest::hint(arg_name, func_sym.params.iter().map(|param| param.name.as_str()))
                         ),
                     );
                     continue;
@@ -174,7 +177,7 @@ impl NodeFunctionCall {
                         param_node.position,
                         format!(
                             "Duplicate argument `{arg_name}` in call to `{}`",
-                            display_function_name(&self.name)
+                            display_name(&self.name)
                         ),
                     );
                     continue;
@@ -187,7 +190,7 @@ impl NodeFunctionCall {
                         param_node.position,
                         format!(
                             "Parameter `{arg_name}` of `{}` expects {}, got {}",
-                            display_function_name(&self.name),
+                            display_name(&self.name),
                             apica_common::operations::repr_type(expected),
                             apica_common::operations::repr_type(actual)
                         ),
@@ -207,7 +210,7 @@ impl NodeFunctionCall {
                 if next_positional >= func_sym.params.len() {
                     analyzer.report_error(
                         param_node.position,
-                        format!("Too many arguments in call to `{}`", display_function_name(&self.name)),
+                        format!("Too many arguments in call to `{}`", display_name(&self.name)),
                     );
                     continue;
                 }
@@ -220,7 +223,7 @@ impl NodeFunctionCall {
                         format!(
                             "Argument for `{}` in `{}` expects {}, got {}",
                             fp.name,
-                            display_function_name(&self.name),
+                            display_name(&self.name),
                             apica_common::operations::repr_type(&fp.param_type),
                             apica_common::operations::repr_type(actual)
                         ),
@@ -256,7 +259,7 @@ impl NodeFunctionCall {
                     pos,
                     format!(
                         "Missing required argument `{}` in call to `{}`",
-                        fp.name, display_function_name(&self.name)
+                        fp.name, display_name(&self.name)
                     ),
                 );
                 return Ok(());
@@ -408,6 +411,9 @@ impl NodeFunctionCall {
             }
             if self.is_error_constructor {
                 return emitter.write_op(ApicaBytecode::BuildError);
+            }
+            if let Some(index) = self.func_index.filter(|&index| emitter.is_inlined(index)) {
+                return emitter.emit_inlined(index);
             }
             emitter.write_op(ApicaBytecode::Call)?;
             emitter.write_u16(emitter.function_slot(self.func_index.unwrap_or(0)))?;

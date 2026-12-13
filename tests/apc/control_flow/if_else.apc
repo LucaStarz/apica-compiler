@@ -9,6 +9,9 @@ func assert_true(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
+// A value the compiler does not know: the conditions on it are tested at run time.
+func unknown(value: any): any { return value }
+
 func classify_number(n: int!): string! {
     if (n < 0) {
         return "negative"
@@ -28,7 +31,7 @@ entry init {
     assert_true(classify_number(42) == "large", "classify 42")
 
     var branch_result: int! = 0
-    const flag: bool! = true
+    const flag = unknown(true)
     if (flag) {
         const local_a: int! = 10
         branch_result = local_a + 5
@@ -39,7 +42,7 @@ entry init {
     assert_true(branch_result == 15, "if true branch executed")
 
     var single_line: string! = "init"
-    if (false) single_line = "wrong"
+    if (unknown(false)) single_line = "wrong"
     else single_line = "ok"
     assert_true(single_line == "ok", "single-line if/else")
 
@@ -54,7 +57,7 @@ entry init {
     if (!empty_str && filled_str)
         truthy_checks++
 
-    const null_val: int = null
+    const null_val = unknown(null)
     if (null_val) {
         APICA::LognError("null should evaluate to false")
     } else {
@@ -69,8 +72,8 @@ entry init {
     assert_true(truthy_checks == 5, "all implicit truthiness checks passed")
 
     // 5. Conditions imbriquées
-    const x: int! = 10
-    const y: int! = 20
+    const x: int! = unknown(10) as int!
+    const y: int! = unknown(20) as int!
     var nested: string! = ""
     if (x > 5) {
         if (y < 15) {

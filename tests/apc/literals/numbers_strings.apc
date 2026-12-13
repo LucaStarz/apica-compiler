@@ -36,7 +36,7 @@ entry init {
     assert_true(unicode.length() == 3, "string length counts code points")
 
     const empty: string! = ""
-    assert_true(empty.is_empty(), "empty string is_empty()")
+    assert_true(empty.isEmpty(), "empty string isEmpty()")
 }
 
 entry update {

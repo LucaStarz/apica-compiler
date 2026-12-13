@@ -9,6 +9,7 @@ use apica_common::values::TypeValue;
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
 use crate::core::structures::PlaceRoot;
+use crate::nodes::declarations::structure::display_name;
 use crate::nodes::node::{Node, NodeContent, NodeInfo};
 use crate::nodes::operations::binary_op::NodeBinaryOperation;
 use crate::utils::position::Position;
@@ -30,10 +31,12 @@ pub(crate) enum Expected {
 pub(crate) enum CallbackResult {
     /// A `bool` (`filter`, `find`, `any`, `all`).
     Bool,
-    /// A value `sort` can order (`sort_by`).
+    /// A value `sort` can order (`sortBy`).
     Key,
     /// Any value (`map`).
     Value,
+    /// A value that can be the key of a dict (`groupBy`).
+    DictKey,
 }
 
 impl Expected {
@@ -59,6 +62,7 @@ impl Expected {
                         CallbackResult::Bool => matches!(returned.kind, TypeBytecode::Bool | TypeBytecode::Any),
                         CallbackResult::Key => is_sortable(returned),
                         CallbackResult::Value => returned.kind != TypeBytecode::Null,
+                        CallbackResult::DictKey => is_dict_key(returned),
                     }
             }
         }
@@ -77,6 +81,7 @@ impl Expected {
                     CallbackResult::Bool => "a <bool>",
                     CallbackResult::Key => "a number, a <string>, a <char> or a <bool>",
                     CallbackResult::Value => "a value",
+                    CallbackResult::DictKey => "a non-null <int>, <uint>, <bool>, <char> or <string>",
                 }
             ),
         }
@@ -210,7 +215,7 @@ impl NodeBinaryOperation {
             ),
             PlaceRoot::Variable { name: variable, is_const } => {
                 if *is_const {
-                    analyzer.report_error(pos, format!("Cannot modify the constant `{variable}` with `{name}`"));
+                    analyzer.report_error(pos, format!("Cannot modify the constant `{}` with `{name}`", display_name(variable)));
                 } else {
                     let variable = variable.clone();
                     analyzer.mark_symbol_mutated(&variable);
@@ -242,6 +247,20 @@ impl NodeBinaryOperation {
         emitter.write_u32(method as u32)?;
         emitter.write_u8(argc)
     }
+}
+
+/// Whether a value of type `ty` can be the key of a dict.
+fn is_dict_key(ty: &TypeValue) -> bool {
+    ty.kind == TypeBytecode::Any
+        || !ty.is_nullable
+            && matches!(
+                ty.kind,
+                TypeBytecode::Int
+                    | TypeBytecode::UnsignedInt
+                    | TypeBytecode::Bool
+                    | TypeBytecode::Char
+                    | TypeBytecode::String
+            )
 }
 
 /// Whether `sort` orders a list of `element`: numbers, strings, characters, booleans.

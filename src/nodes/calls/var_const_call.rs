@@ -4,6 +4,7 @@ use apica_common::utils::InternalError;
 use apica_common::values::TypeValue;
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
+use crate::nodes::declarations::structure::{MemberKind, display_name};
 use crate::nodes::literals::literal::NodeLiteral;
 use crate::nodes::node::{Node, NodeContent, NodeInfo};
 use crate::utils::optimized::OptimizedResultModifier;
@@ -35,7 +36,7 @@ impl NodeVarConstCall {
                 format!(
                     "`{}` is a function, not a variable: it cannot be assigned, incremented \
                      or referenced",
-                    self.name
+                    display_name(&self.name)
                 ),
             );
         }
@@ -71,6 +72,8 @@ impl NodeVarConstCall {
         let Some(sym) = analyzer.lookup_symbol(&self.name).cloned() else {
             if let Some(func) = analyzer.lookup_function(&self.name).cloned() {
                 analyzer.mark_function_used(&self.name);
+                let key = analyzer.qualify(&self.name);
+                analyzer.functions_as_values.insert(key);
                 if !self.name.contains("::") {
                     analyzer.add_reference(pos, func.position, true);
                 }
@@ -90,9 +93,14 @@ impl NodeVarConstCall {
                     ),
                 );
             } else if self.name == crate::nodes::declarations::structure::THIS_NAME {
+                let is_static = analyzer.current_member.as_ref().is_some_and(|m| m.kind == MemberKind::Static);
                 analyzer.report_error(
                     pos,
-                    "`this` only exists in the constructors and methods of a structure",
+                    if is_static {
+                        "`this` does not exist here: a static member belongs to the structure, not to an instance"
+                    } else {
+                        "`this` only exists in the constructors and methods of a structure"
+                    },
                 );
             } else if analyzer.current_member.as_ref().is_some_and(|m| {
                 analyzer.structs.get(&m.struct_key).is_some_and(|s| s.field(&self.name).is_some())
@@ -105,7 +113,8 @@ impl NodeVarConstCall {
                     ),
                 );
             } else {
-                analyzer.report_error(pos, format!("Undefined identifier `{}`", self.name));
+                let hint = analyzer.name_hint(&self.name);
+                analyzer.report_error(pos, format!("Undefined identifier `{}`{hint}", display_name(&self.name)));
             }
             info.associated_type = Analyzer::make_simple_type(TypeBytecode::Any, true);
             return Ok(());
