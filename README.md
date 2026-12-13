@@ -100,7 +100,8 @@ entry quit {}
 
 The language supports typed and non-nullable (`!`) variables and constants, globals,
 functions with default parameters, lists and dictionaries, references (`&` / `*`),
-`if` / `else`, `while`, `for`, `break` / `continue`, `try` / `catch` / `finally`,
+`if` / `else`, `switch` / `case` / `default` (see below), `while`, `for`,
+`break` / `continue`, `try` / `catch` / `finally`,
 `throw` with `error(name, details)`, ternaries (`? cond : a : b`), `typeof<…>`,
 casts (`x as float`), formatted strings (`$"Hello {name}!"`), function values and
 lambdas, enumerations (see below). Builtin functions
@@ -108,6 +109,34 @@ live in the `APICA::` package (logging, window, keyboard, mouse, sprites, fonts,
 shaders, shapes, colours, camera, audio, time, random, maths, animation, collisions,
 conversions, files…), with the constants `APICA::PI`, `APICA::TAU`,
 `APICA::DEFAULT_FONT` and the colours below.
+
+### Switch
+
+```apica
+enum State { Title, Playing, Paused, GameOver }
+
+global var state: enum<State>! = State.Title
+
+entry update {
+    switch (state) {
+        case State.Title, State.GameOver:
+            if (APICA::IsKeyJustPressed(APICA::Key.Enter)) state = State.Playing
+        case State.Playing:
+            const speed: float! = 60.0 * APICA::GetDeltaTime()
+            APICA::LognInfo(speed)
+        default: APICA::LognInfo("paused")
+    }
+}
+```
+
+The value is evaluated once and compared (`==`) with the case values in order; the first
+branch with an equal value runs, and `default` runs when there is none, wherever it is
+written. A branch ends at the next `case` or `default`: it never falls through, and no
+`break` is needed. `break` and `continue` in a branch act on the enclosing loop, as
+anywhere else in it. Several values of one branch are separated by commas, and each
+branch has its own variables. A case value can be any expression (`switch (true)` with
+conditions as cases works); one that cannot match the type of the value, or a repeated
+constant, is a compile error.
 
 ### Numbers and randomness
 
@@ -171,6 +200,25 @@ Gamepad buttons and axes are the builtin enumerations `APICA::GamepadButton` (`S
 take the corners as a `list<float!>` of x, y pairs. `CreateCanvas(width, height)`
 returns a `builtin<canvas>`, the resource the other canvas builtins expect.
 
+### Text, clipping and blending
+
+```apica
+const WHITE_TEXT: builtin<color>! = APICA::WHITE
+APICA::DisplayTextAlignedAt(font, "GAME OVER", 160, 40, 16, APICA::TextAlign.Center, WHITE_TEXT)
+APICA::DisplayTextWrappedAt(font, description, 8, 8, 120, 8, WHITE_TEXT)   // at most 120 wide
+const height: float! = APICA::MeasureWrappedTextHeight(font, description, 120, 8)
+
+APICA::BeginClip(8, 8, 120, 60)                  // draws stay in this rectangle
+APICA::EndClip()
+
+APICA::SetBlendMode(APICA::BlendMode.Additive)   // lights add up
+APICA::DrawCircleAt(x, y, 12, APICA::ORANGE)
+APICA::SetBlendMode(APICA::BlendMode.Alpha)
+```
+
+`APICA::TextAlign` (`Left`, `Center`, `Right`) and `APICA::BlendMode` (`Alpha`,
+`Additive`, `Subtract`) are builtin enumerations.
+
 ### Collection methods
 
 These methods read the list, string or dictionary they are called on (`length` and
@@ -183,6 +231,31 @@ These methods read the list, string or dictionary they are called on (`length` a
 | `string`, `char` | `is_digit(): bool!`, `is_alpha()`, `is_whitespace()` (on a string: every character, and at least one) |
 | `list<T>`       | `contains(value: T): bool!`, `index_of(value: T): uint` and `last_index_of(value: T): uint` (`null` if absent), `count(value: T): uint!`, `random_choice(): T`, `first(): T`, `last(): T`, `min(): T`, `max(): T` (`null` for an empty list), `sum()` (a list of numbers: their type, `0` when empty), `slice(start, end): list<T>!`, `join(separator): string!` |
 | `dict<K, V>`    | `keys(): list<K!>!` (sorted), `values(): list<V>!` (in the order of the keys), `has_key(key: K): bool!`, `get(key: K, default: V): V` |
+
+These methods of a `list<T>` call a function on each element, in order. The function (a
+named one or a lambda) takes one element:
+
+| Method                                    | Result                                             |
+| ----------------------------------------- | -------------------------------------------------- |
+| `map(f: function<R, T>): list<R>!`        | what `f` returns for each element                  |
+| `filter(f: function<bool!, T>): list<T>!` | the elements `f` accepts                           |
+| `find(f: function<bool!, T>): T`          | the first element `f` accepts, `null` without one  |
+| `any(f: function<bool!, T>): bool!`       | whether `f` accepts an element (`false` when empty) |
+| `all(f: function<bool!, T>): bool!`       | whether `f` accepts every element (`true` when empty) |
+| `sort_by(f: function<K, T>)`              | nothing: sorts the list by the key `f` returns     |
+
+`find`, `any` and `all` stop at the first element that decides. `sort_by` modifies its
+receiver like `sort`, orders keys of the same types (numbers, strings, characters,
+booleans), and keeps the order of elements with equal keys. An exception thrown by the
+function goes through the method and leaves the list unchanged.
+
+```apica
+func is_alive(e: struct<Enemy>!): bool! { return e.life > 0 }
+
+enemies.sort_by(lambda(e: struct<Enemy>!): float! { return e.y })   // draw order
+const names: list<string!>! = enemies.filter(is_alive).map(lambda(e: struct<Enemy>!): string! { return e.name })
+if (!enemies.any(is_alive)) win()
+```
 
 A `text` argument is a `string` or a `char`. `substring(start, end)` and
 `slice(start, end)` count from the start, `end` excluded, from the end when negative;
@@ -340,7 +413,10 @@ end), `WriteFile(f, text)` and `WriteLine(f, text)` write, `CloseFile(f)` closes
 the application directory; directories end with `/`) and `CreateDirectory(path)` need
 no open file. Paths are relative, use `/` and cannot contain `..`; the bytecode
 (`.apb`), distribuables (`.apd`) and the icon of the application can be read but not
-written or deleted. Every failure throws `FileError`.
+written, renamed or deleted. `CopyFile(from, to)` and `RenameFile(from, to)` replace an
+existing file `to` (`RenameFile` also moves directories), `DirectoryExists(path)` tells
+whether `path` is a directory and `GetFileSize(path)` gives the size of a file in bytes.
+Every failure throws `FileError`.
 
 `value.serialize()` turns any value but a function, a reference, a type or an error
 into text that keeps its exact type; `text.deserialize()` gives the value back, as

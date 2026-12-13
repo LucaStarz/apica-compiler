@@ -1,5 +1,6 @@
 use apica_common::bytecodes::{BuiltinFunctionBytecode, TypeBytecode};
 use apica_common::constants::app_info::APP_INFO_STRUCT_NAME;
+use apica_common::constants::move_result::MOVE_RESULT_STRUCT_NAME;
 use apica_common::values::{HandleType, TypeValue};
 
 #[derive(Debug, Clone, Copy)]
@@ -51,6 +52,8 @@ pub enum ReturnDetail {
     Enumeration(&'static str),
     /// A list of non-null instances of this structure: `return_type` is `list`.
     StructList(&'static str),
+    /// An instance of this structure: `return_type` is `struct`.
+    Structure(&'static str),
     /// A resource (`font`, `file`…): the type is the handle, `return_type` (`uint`)
     /// its runtime value.
     Handle(HandleType),
@@ -77,6 +80,7 @@ impl BuiltinFunctionInfo {
                 self.is_nullable,
                 vec![TypeValue::new(TypeBytecode::String, false)],
             ),
+            ReturnDetail::Structure(name) => TypeValue::structure(name.to_string(), self.is_nullable),
             ReturnDetail::StructList(name) => TypeValue::with_contained(
                 self.return_type,
                 self.is_nullable,
@@ -533,6 +537,121 @@ const P_MOUSE_BUTTON: &[BuiltinParamInfo] = &[BuiltinParamInfo {
     element: None,
 }];
 
+const P_TEXT_ALIGNED: &[BuiltinParamInfo] = &[
+    handle("font", HandleType::Font),
+    param("text", TypeBytecode::String),
+    param("x", TypeBytecode::Float),
+    param("y", TypeBytecode::Float),
+    param("size", TypeBytecode::Float),
+    member("align", crate::core::analyzer::TEXT_ALIGN_ENUM_NAME),
+    handle("color", HandleType::Color),
+];
+const P_TEXT_WRAPPED: &[BuiltinParamInfo] = &[
+    handle("font", HandleType::Font),
+    param("text", TypeBytecode::String),
+    param("x", TypeBytecode::Float),
+    param("y", TypeBytecode::Float),
+    param("max_width", TypeBytecode::Float),
+    param("size", TypeBytecode::Float),
+    handle("color", HandleType::Color),
+];
+const P_MEASURE_WRAPPED: &[BuiltinParamInfo] = &[
+    handle("font", HandleType::Font),
+    param("text", TypeBytecode::String),
+    param("max_width", TypeBytecode::Float),
+    param("size", TypeBytecode::Float),
+];
+const P_RECT: &[BuiltinParamInfo] = &[
+    param("x", TypeBytecode::Float),
+    param("y", TypeBytecode::Float),
+    param("width", TypeBytecode::Float),
+    param("height", TypeBytecode::Float),
+];
+const P_LINES: &[BuiltinParamInfo] = &[
+    param("ax1", TypeBytecode::Float),
+    param("ay1", TypeBytecode::Float),
+    param("ax2", TypeBytecode::Float),
+    param("ay2", TypeBytecode::Float),
+    param("bx1", TypeBytecode::Float),
+    param("by1", TypeBytecode::Float),
+    param("bx2", TypeBytecode::Float),
+    param("by2", TypeBytecode::Float),
+];
+const P_LINE_RECT: &[BuiltinParamInfo] = &[
+    param("x1", TypeBytecode::Float),
+    param("y1", TypeBytecode::Float),
+    param("x2", TypeBytecode::Float),
+    param("y2", TypeBytecode::Float),
+    param("x", TypeBytecode::Float),
+    param("y", TypeBytecode::Float),
+    param("width", TypeBytecode::Float),
+    param("height", TypeBytecode::Float),
+];
+const P_POINT_POLYGON: &[BuiltinParamInfo] = &[
+    param("px", TypeBytecode::Float),
+    param("py", TypeBytecode::Float),
+    list_of("points", TypeBytecode::Float),
+];
+const P_VIBRATE: &[BuiltinParamInfo] = &[
+    param("gamepad", TypeBytecode::UnsignedInt),
+    param("strength", TypeBytecode::Float),
+    param("seconds", TypeBytecode::Float),
+];
+const P_BLEND_MODE: &[BuiltinParamInfo] = &[member("mode", crate::core::analyzer::BLEND_MODE_ENUM_NAME)];
+const P_FROM_TO: &[BuiltinParamInfo] = &[param("from", TypeBytecode::String), param("to", TypeBytecode::String)];
+
+const P_SHADER_FLOAT: &[BuiltinParamInfo] = &[
+    handle("shader", HandleType::Shader),
+    param("index", TypeBytecode::UnsignedInt),
+    param("value", TypeBytecode::Float),
+];
+const P_SHADER_COLOR: &[BuiltinParamInfo] = &[
+    handle("shader", HandleType::Shader),
+    param("index", TypeBytecode::UnsignedInt),
+    handle("color", HandleType::Color),
+];
+const P_TILEMAP: &[BuiltinParamInfo] = &[
+    handle("spritesheet", HandleType::Spritesheet),
+    list_of("tiles", TypeBytecode::Int),
+    param("columns", TypeBytecode::UnsignedInt),
+    param("x", TypeBytecode::Float),
+    param("y", TypeBytecode::Float),
+    param("tile_width", TypeBytecode::Float),
+    param("tile_height", TypeBytecode::Float),
+];
+const P_DRAW_SPRITE_REGION: &[BuiltinParamInfo] = &[
+    handle("spritesheet", HandleType::Spritesheet),
+    param("source_x", TypeBytecode::Float),
+    param("source_y", TypeBytecode::Float),
+    param("source_width", TypeBytecode::Float),
+    param("source_height", TypeBytecode::Float),
+    param("x", TypeBytecode::Float),
+    param("y", TypeBytecode::Float),
+    param("width", TypeBytecode::Float),
+    param("height", TypeBytecode::Float),
+];
+const P_DRAW_GRADIENT: &[BuiltinParamInfo] = &[
+    param("x", TypeBytecode::Float),
+    param("y", TypeBytecode::Float),
+    param("width", TypeBytecode::Float),
+    param("height", TypeBytecode::Float),
+    handle("from", HandleType::Color),
+    handle("to", HandleType::Color),
+    param("vertical", TypeBytecode::Bool),
+];
+const P_KEY_NAME: &[BuiltinParamInfo] = &[member("key", crate::core::analyzer::KEY_ENUM_NAME)];
+const P_MOVE_RECT: &[BuiltinParamInfo] = &[
+    param("x", TypeBytecode::Float),
+    param("y", TypeBytecode::Float),
+    param("width", TypeBytecode::Float),
+    param("height", TypeBytecode::Float),
+    param("dx", TypeBytecode::Float),
+    param("dy", TypeBytecode::Float),
+    list_of("obstacles", TypeBytecode::Float),
+];
+const P_SOUND_PAN: &[BuiltinParamInfo] = &[handle("sound", HandleType::Sound), param("pan", TypeBytecode::Float)];
+const P_FADE: &[BuiltinParamInfo] = &[param("volume", TypeBytecode::Float), param("seconds", TypeBytecode::Float)];
+
 const P_GAMEPAD: &[BuiltinParamInfo] = &[param("gamepad", TypeBytecode::UnsignedInt)];
 const P_GAMEPAD_BUTTON: &[BuiltinParamInfo] = &[
     param("gamepad", TypeBytecode::UnsignedInt),
@@ -829,6 +948,55 @@ pub fn lookup_builtin_function(name: &str) -> Option<BuiltinFunctionInfo> {
         "Remap" => plain(B::Remap, T::Float, false, P_REMAP),
         "FormatFloat" => plain(B::FormatFloat, T::String, false, P_FORMAT_FLOAT),
         "GetActualTimestamp" => plain(B::GetActualTimestamp, T::UnsignedInt, false, &[]),
+
+        "DisplayTextAlignedAt" => plain(B::DisplayTextAlignedAt, T::Null, true, P_TEXT_ALIGNED),
+        "DisplayTextWrappedAt" => plain(B::DisplayTextWrappedAt, T::Null, true, P_TEXT_WRAPPED),
+        "MeasureWrappedTextHeight" => plain(B::MeasureWrappedTextHeight, T::Float, false, P_MEASURE_WRAPPED),
+        "BeginClip" => plain(B::BeginClip, T::Null, true, P_RECT),
+        "EndClip" => plain(B::EndClip, T::Null, true, &[]),
+
+        "UninstallApp" => plain(B::UninstallApp, T::Null, true, P_APP_NAME),
+        "IsWindowFocused" => plain(B::IsWindowFocused, T::Bool, false, &[]),
+        "GetAppName" => plain(B::GetAppName, T::String, false, &[]),
+        "GetOwnVersion" => plain(B::GetOwnVersion, T::String, false, &[]),
+
+        "CheckLinesCollision" => plain(B::CheckLinesCollision, T::Bool, false, P_LINES),
+        "CheckLineRectCollision" => plain(B::CheckLineRectCollision, T::Bool, false, P_LINE_RECT),
+        "IsPointInPolygon" => plain(B::IsPointInPolygon, T::Bool, false, P_POINT_POLYGON),
+        "GetMouseDeltaX" => plain(B::GetMouseDeltaX, T::Float, false, &[]),
+        "GetMouseDeltaY" => plain(B::GetMouseDeltaY, T::Float, false, &[]),
+        "VibrateGamepad" => plain(B::VibrateGamepad, T::Null, true, P_VIBRATE),
+        "SetBlendMode" => plain(B::SetBlendMode, T::Null, true, P_BLEND_MODE),
+
+        "RenameFile" => plain(B::RenameFile, T::Null, true, P_FROM_TO),
+        "CopyFile" => plain(B::CopyFile, T::Null, true, P_FROM_TO),
+        "DirectoryExists" => plain(B::DirectoryExists, T::Bool, false, P_PATH),
+        "GetFileSize" => plain(B::GetFileSize, T::UnsignedInt, false, P_PATH),
+
+        "SetShaderFloat" => plain(B::SetShaderFloat, T::Null, true, P_SHADER_FLOAT),
+        "SetShaderColor" => plain(B::SetShaderColor, T::Null, true, P_SHADER_COLOR),
+        "DrawTilemapAt" => plain(B::DrawTilemapAt, T::Null, true, P_TILEMAP),
+        "DrawSprite2DRegionAt" => plain(B::DrawSprite2DRegionAt, T::Null, true, P_DRAW_SPRITE_REGION),
+        "DrawGradientRectangleAt" => plain(B::DrawGradientRectangleAt, T::Null, true, P_DRAW_GRADIENT),
+        "SaveScreenshot" => plain(B::SaveScreenshot, T::Null, true, P_PATH),
+        "GetLastKeyPressed" => BuiltinFunctionInfo {
+            bytecode: B::GetLastKeyPressed,
+            return_type: T::UnsignedInt,
+            is_nullable: true,
+            params: &[],
+            return_detail: R::Enumeration(crate::core::analyzer::KEY_ENUM_NAME),
+        },
+        "GetKeyName" => plain(B::GetKeyName, T::String, false, P_KEY_NAME),
+        "MoveRect" => BuiltinFunctionInfo {
+            bytecode: B::MoveRect,
+            return_type: T::Struct,
+            is_nullable: false,
+            params: P_MOVE_RECT,
+            return_detail: R::Structure(MOVE_RESULT_STRUCT_NAME),
+        },
+        "SetSoundPan" => plain(B::SetSoundPan, T::Null, true, P_SOUND_PAN),
+        "FadeMusic" => plain(B::FadeMusic, T::Null, true, P_FADE),
+        "GetMusicLength" => plain(B::GetMusicLength, T::Float, true, &[]),
         _ => return None,
     };
     Some(info)
@@ -1125,6 +1293,38 @@ pub const ALL_BUILTIN_NAMES: &[&str] = &[
     "Remap",
     "FormatFloat",
     "GetActualTimestamp",
+    "DisplayTextAlignedAt",
+    "DisplayTextWrappedAt",
+    "MeasureWrappedTextHeight",
+    "BeginClip",
+    "EndClip",
+    "UninstallApp",
+    "IsWindowFocused",
+    "GetAppName",
+    "GetOwnVersion",
+    "CheckLinesCollision",
+    "CheckLineRectCollision",
+    "IsPointInPolygon",
+    "GetMouseDeltaX",
+    "GetMouseDeltaY",
+    "VibrateGamepad",
+    "SetBlendMode",
+    "RenameFile",
+    "CopyFile",
+    "DirectoryExists",
+    "GetFileSize",
+    "SetShaderFloat",
+    "SetShaderColor",
+    "DrawTilemapAt",
+    "DrawSprite2DRegionAt",
+    "DrawGradientRectangleAt",
+    "SaveScreenshot",
+    "GetLastKeyPressed",
+    "GetKeyName",
+    "MoveRect",
+    "SetSoundPan",
+    "FadeMusic",
+    "GetMusicLength",
 ];
 
 /// Name of the builtin error constructor: `error(name: string!, details: string = null): error!`.

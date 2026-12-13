@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0]
+
+Requires `apica-common` 0.11.0.
+
+### Added
+
+- `switch (value) { case a, b: …  default: … }`. Branches never fall through and need no
+  `break`; `break` and `continue` in a branch act on the enclosing loop. A case value that
+  cannot match, a repeated constant and a second `default` are errors. It compiles to
+  comparisons and jumps: the bytecode has no new instruction.
+- `break` or `continue` out of a loop, and `case` or `default` out of a `switch`, have
+  their own error message.
+- Completion snippets for `switch`, `case` and `default`.
+- List methods taking a function of one element, named or lambda: `map` (the new list is
+  typed after what the function returns), `filter`, `find`, `any`, `all`, and `sort_by`
+  (modifying the list, ordered by the key the function returns). The parameter and the
+  return type of the function are checked.
+- Text builtins `DisplayTextAlignedAt` with the builtin enumeration `APICA::TextAlign`
+  (`Left`, `Center`, `Right`), `DisplayTextWrappedAt` and `MeasureWrappedTextHeight`;
+  `BeginClip` and `EndClip`.
+- `SetBlendMode` with the builtin enumeration `APICA::BlendMode` (`Alpha`, `Additive`,
+  `Subtract`).
+- `CheckLinesCollision`, `CheckLineRectCollision`, `IsPointInPolygon`, `GetMouseDeltaX`,
+  `GetMouseDeltaY` and `VibrateGamepad`.
+- `UninstallApp`, `IsWindowFocused`, `GetAppName` and `GetOwnVersion`.
+- File builtins `RenameFile`, `CopyFile`, `DirectoryExists` and `GetFileSize`.
+- `SetShaderFloat`, `SetShaderColor`, `DrawTilemapAt`, `DrawSprite2DRegionAt`,
+  `DrawGradientRectangleAt` and `SaveScreenshot`.
+- `GetLastKeyPressed` (an `enum<APICA::Key>`, null when none) and `GetKeyName`.
+- `MoveRect` and the builtin structure `APICA::MoveResult` it returns.
+- `SetSoundPan`, `FadeMusic` and `GetMusicLength`.
+- Completion of the error name `AppUninstallError`.
+
 ## [0.10.0]
 
 Requires `apica-common` 0.10.0 (bytecode version 4).
@@ -429,7 +462,9 @@ nodes are reorganised by category.
   and the old `nodes::specials` nodes.
 - The previous `ci-cd.yml` workflow (replaced by `release.yml`).
 
-[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.11.0
+[0.10.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.10.0
 [0.9.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.9.0
 [0.8.1]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.8.1
 [0.8.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.8.0

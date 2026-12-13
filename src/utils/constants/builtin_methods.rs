@@ -86,6 +86,12 @@ pub fn lookup_builtin_method(name: &str) -> Option<BuiltinMethodInfo> {
         "to_int" => method(M::ToInt, T::Int, true, ""),
         "to_uint" => method(M::ToUint, T::UnsignedInt, true, ""),
         "to_float" => method(M::ToFloat, T::Float, true, ""),
+        "map" => method(M::Map, T::List, false, "function"),
+        "filter" => method(M::Filter, T::List, false, "condition"),
+        "find" => method(M::Find, T::Any, true, "condition"),
+        "any" => method(M::Any, T::Bool, false, "condition"),
+        "all" => method(M::All, T::Bool, false, "condition"),
+        "sort_by" => method(M::SortBy, T::Null, true, "key"),
         _ => return None,
     };
     Some(info)
@@ -151,4 +157,10 @@ pub const ALL_BUILTIN_METHOD_NAMES: &[&str] = &[
     "to_int",
     "to_uint",
     "to_float",
+    "map",
+    "filter",
+    "find",
+    "any",
+    "all",
+    "sort_by",
 ];

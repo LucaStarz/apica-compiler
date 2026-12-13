@@ -9,7 +9,7 @@ use apica_common::values::TypeValue;
 use crate::core::analyzer::Analyzer;
 use crate::nodes::node::{NodeContent, NodeInfo};
 use crate::nodes::operations::binary_op::NodeBinaryOperation;
-use crate::nodes::operations::place_methods::{Expected, check_method_arguments, is_sortable};
+use crate::nodes::operations::place_methods::{CallbackResult, Expected, check_method_arguments, is_sortable};
 use crate::utils::position::Position;
 use crate::utils::token::TokenKind;
 
@@ -57,6 +57,11 @@ pub fn is_value_method(method: BuiltinMethodBytecode) -> bool {
             | M::ToInt
             | M::ToUint
             | M::ToFloat
+            | M::Map
+            | M::Filter
+            | M::Find
+            | M::Any
+            | M::All
     )
 }
 
@@ -114,6 +119,25 @@ fn signature(receiver: &TypeValue, method: BuiltinMethodBytecode) -> Option<(Vec
             total.is_nullable = is_any;
             (vec![], total)
         }
+        // The elements of the result are typed after the function given, see
+        // `analyze_value_method`.
+        (T::List, M::Map) => {
+            let callback = Expected::Callback { element: contained(0), result: CallbackResult::Value };
+            (vec![callback], list_of(Analyzer::make_simple_type(T::Any, true)))
+        }
+        (T::List, M::Filter) => {
+            let mut list = receiver.clone();
+            list.is_nullable = false;
+            (vec![Expected::Callback { element: contained(0), result: CallbackResult::Bool }], list)
+        }
+        (T::List, M::Find) => (
+            vec![Expected::Callback { element: contained(0), result: CallbackResult::Bool }],
+            nullable(contained(0)),
+        ),
+        (T::List, M::Any | M::All) => (
+            vec![Expected::Callback { element: contained(0), result: CallbackResult::Bool }],
+            simple(T::Bool),
+        ),
         (T::Dict, M::Keys) => {
             let mut key = contained(0);
             key.is_nullable = false;
@@ -177,6 +201,13 @@ impl NodeBinaryOperation {
             );
         }
         check_method_arguments(name, &mut call.parameters, right.position, Some(&expected), analyzer)?;
+        if method == BuiltinMethodBytecode::Map
+            && let Some(NodeContent::Parameter(p)) = call.parameters.first().map(|p| &p.content)
+            && let Some(element) = p.expression.effective().info.associated_type.contained.first()
+            && element.kind != TypeBytecode::Null
+        {
+            result = TypeValue::with_contained(TypeBytecode::List, false, vec![element.clone()]);
+        }
         result.is_nullable |= conditional;
         info.associated_type = result;
         Ok(())

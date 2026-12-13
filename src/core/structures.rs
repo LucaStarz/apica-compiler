@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use apica_common::bytecodes::TypeBytecode;
 use apica_common::constants::app_info::{APP_INFO_FIELDS, APP_INFO_STRUCT_NAME};
+use apica_common::constants::move_result::{MOVE_RESULT_FIELDS, MOVE_RESULT_STRUCT_NAME};
 use apica_common::operations::repr_type;
 use apica_common::utils::InternalError;
 use apica_common::values::TypeValue;
@@ -57,20 +58,19 @@ pub struct StructSymbol {
 }
 
 impl StructSymbol {
-    /// `APICA::AppInfo`: read-only public attributes, no constructor (only the system
-    /// builds instances).
-    pub fn builtin_app_info() -> Self {
+    /// The builtin structure `name`: read-only public attributes (name and type), no
+    /// constructor (only the system builds instances).
+    fn builtin(name: &str, fields: impl Iterator<Item = (&'static str, TypeValue)>) -> Self {
         Self {
-            name: APP_INFO_STRUCT_NAME.to_string(),
+            name: name.to_string(),
             position: Position::empty(),
-            fields: APP_INFO_FIELDS
-                .iter()
-                .map(|field| StructFieldSymbol {
-                    name: field.name.to_string(),
+            fields: fields
+                .map(|(name, field_type)| StructFieldSymbol {
+                    name: name.to_string(),
                     position: Position::empty(),
                     is_public: true,
                     is_const: true,
-                    field_type: TypeValue::new(field.field_type, field.spec.is_some()),
+                    field_type,
                     default_value: None,
                     has_default: false,
                 })
@@ -82,8 +82,14 @@ impl StructSymbol {
 
     /// Every builtin structure, by name.
     pub fn builtins() -> HashMap<String, Self> {
-        let app_info = Self::builtin_app_info();
-        HashMap::from([(app_info.name.clone(), app_info)])
+        let app_info = APP_INFO_FIELDS
+            .iter()
+            .map(|field| (field.name, TypeValue::new(field.field_type, field.spec.is_some())));
+        let move_result = MOVE_RESULT_FIELDS.iter().map(|&(name, kind)| (name, TypeValue::new(kind, false)));
+        [Self::builtin(APP_INFO_STRUCT_NAME, app_info), Self::builtin(MOVE_RESULT_STRUCT_NAME, move_result)]
+            .into_iter()
+            .map(|symbol| (symbol.name.clone(), symbol))
+            .collect()
     }
 
     pub fn field(&self, name: &str) -> Option<(usize, &StructFieldSymbol)> {
@@ -718,13 +724,17 @@ impl Analyzer<'_> {
 }
 
 /// Whether running `node` always assigns `this.field` (a sequence that assigns it, or
-/// an `if` / `else` whose both branches do).
+/// an `if` / `else` or a `switch` with a `default` whose every branch does).
 fn assigns_field(node: &Node, field: &str) -> bool {
     match &node.content {
         NodeContent::Compound(compound) => compound.nodes.iter().any(|n| assigns_field(n, field)),
         NodeContent::IfElse(if_else) => {
             assigns_field(&if_else.if_body, field)
                 && if_else.else_body.as_deref().is_some_and(|e| assigns_field(e, field))
+        }
+        NodeContent::Switch(switch) => {
+            switch.cases.iter().all(|case| assigns_field(&case.body, field))
+                && switch.default_body.as_deref().is_some_and(|d| assigns_field(d, field))
         }
         NodeContent::BinaryOp(op) if op.operator == TokenKind::Equals => {
             let NodeContent::BinaryOp(access) = &op.left.content else {

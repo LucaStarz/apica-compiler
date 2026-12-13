@@ -17,6 +17,7 @@ use crate::nodes::control_flow::_for::NodeFor;
 use crate::nodes::control_flow::_return::NodeReturn;
 use crate::nodes::control_flow::_while::NodeWhile;
 use crate::nodes::control_flow::if_else::NodeIfElse;
+use crate::nodes::control_flow::switch::{NodeSwitch, SwitchCase};
 use crate::nodes::control_flow::throw::NodeThrow;
 use crate::nodes::control_flow::try_catch::{CatchClause, NodeTryCatch};
 use crate::nodes::declarations::data::{NodeData, NodeDataContent};
@@ -111,6 +112,7 @@ impl<'a> Parser<'a> {
             TokenKind::Specifications => return self.parse_specifications(modifier),
             TokenKind::Global => return self.parse_global_scope(modifier),
             TokenKind::If => return self.parse_if_statement(modifier),
+            TokenKind::Switch => return self.parse_switch_statement(modifier),
             TokenKind::While => return self.parse_while_statement(modifier),
             TokenKind::For => return self.parse_for_statement(modifier),
             TokenKind::Var => self.parse_var_const_declaration(false),
@@ -367,6 +369,15 @@ impl<'a> Parser<'a> {
             TokenKind::Typeof => self.parse_typeof(current.position),
             TokenKind::Lambda => self.parse_lambda(current.position),
 
+            TokenKind::Break | TokenKind::Continue => {
+                self.report_error(current.position, par_err::PAR_JUMP_OUT_OF_LOOP);
+                Node::create(NodeContent::Bad, current.position)
+            }
+            TokenKind::Case | TokenKind::Default => {
+                self.report_error(current.position, par_err::PAR_CASE_OUT_OF_SWITCH);
+                Node::create(NodeContent::Bad, current.position)
+            }
+
             _ => {
                 self.report_error(
                     current.position,
@@ -534,6 +545,144 @@ impl<'a> Parser<'a> {
             }),
             if_pos,
         )
+    }
+
+    /// `switch (value) { case a, b: …  default: … }`
+    fn parse_switch_statement(&mut self, modifier: ParserModifier) -> Node {
+        let start_pos = self.get().position;
+        self.advance();
+        self.skip_new_lines();
+        self.match_token(
+            TokenKind::LeftParenthesis,
+            par_err::PAR_SWITCH_WITHOUT_LEFT_PARENTHESIS,
+        );
+        self.skip_new_lines();
+        let value = self.parse_statement(ParserModifier {
+            inner_scope: true,
+            ..Default::default()
+        });
+        self.skip_new_lines();
+        self.match_token(
+            TokenKind::RightParenthesis,
+            par_err::PAR_UNTERMINATED_SWITCH_VALUE,
+        );
+        self.skip_new_lines();
+        if self.get().kind != TokenKind::LeftBrace {
+            let pos = self.get().position;
+            self.report_error(pos, par_err::PAR_SWITCH_WITHOUT_COMPOUND);
+            return Node::create(NodeContent::Bad, start_pos);
+        }
+        self.advance();
+
+        let mut cases = Vec::new();
+        let mut default_body: Option<Box<Node>> = None;
+        let mut reported_statement = false;
+        loop {
+            while matches!(self.get().kind, TokenKind::NewLine | TokenKind::SemiColon) {
+                self.advance();
+            }
+            let current = self.get();
+            match current.kind {
+                TokenKind::RightBrace | TokenKind::EndOfFile => break,
+                TokenKind::Case => {
+                    self.advance();
+                    let values = self.parse_case_values();
+                    let body = Box::new(self.parse_switch_branch(modifier));
+                    cases.push(SwitchCase { values, body });
+                }
+                TokenKind::Default => {
+                    self.advance();
+                    let body = Box::new(self.parse_switch_branch(modifier));
+                    if default_body.is_some() {
+                        self.report_error(current.position, par_err::PAR_DUPLICATE_DEFAULT);
+                    } else {
+                        default_body = Some(body);
+                    }
+                }
+                _ => {
+                    // Reported once: the statements up to the next branch are skipped.
+                    if !reported_statement {
+                        self.report_error(current.position, par_err::PAR_SWITCH_CASE_AWAITED);
+                        reported_statement = true;
+                    }
+                    self.parse_statement(Self::branch_modifier(modifier));
+                }
+            }
+        }
+
+        let end_pos = self.get().position;
+        self.match_token(TokenKind::RightBrace, par_err::PAR_SWITCH_UNTERMINATED);
+        if cases.is_empty() && default_body.is_none() && !reported_statement {
+            self.report_error(start_pos, par_err::PAR_SWITCH_WITHOUT_CASE);
+        }
+
+        Node::create(
+            NodeContent::Switch(NodeSwitch {
+                value: Box::new(value),
+                cases,
+                default_body,
+            }),
+            Position::from(start_pos, end_pos),
+        )
+    }
+
+    /// Values of a `case`, separated by commas, up to its `:`.
+    fn parse_case_values(&mut self) -> Vec<Node> {
+        let mut values = Vec::new();
+        loop {
+            self.skip_new_lines();
+            let current = self.get();
+            if matches!(
+                current.kind,
+                TokenKind::Colon | TokenKind::Comma | TokenKind::RightBrace | TokenKind::EndOfFile
+            ) {
+                self.report_error(current.position, par_err::PAR_CASE_WITHOUT_VALUE);
+            } else {
+                values.push(self.parse_binary_unary_expression(0));
+            }
+            if self.get().kind != TokenKind::Comma {
+                return values;
+            }
+            self.advance();
+        }
+    }
+
+    /// `:` then the statements of a branch, up to the next `case` or `default` or the end
+    /// of the `switch`. They form a block: a branch has its own variables.
+    fn parse_switch_branch(&mut self, modifier: ParserModifier) -> Node {
+        let start_pos = self.get().position;
+        self.match_token(TokenKind::Colon, par_err::PAR_CASE_WITHOUT_COLON);
+
+        let inner_modifier = Self::branch_modifier(modifier);
+        let mut nodes = Vec::new();
+        let mut end_pos = start_pos;
+        loop {
+            while matches!(self.get().kind, TokenKind::NewLine | TokenKind::SemiColon) {
+                self.advance();
+            }
+            if matches!(
+                self.get().kind,
+                TokenKind::Case | TokenKind::Default | TokenKind::RightBrace | TokenKind::EndOfFile
+            ) {
+                break;
+            }
+            let statement = self.parse_statement(inner_modifier);
+            end_pos = statement.position;
+            nodes.push(statement);
+        }
+        Node::create(
+            NodeContent::Compound(NodeCompound { nodes }),
+            Position::from(start_pos, end_pos),
+        )
+    }
+
+    fn branch_modifier(modifier: ParserModifier) -> ParserModifier {
+        ParserModifier {
+            full_statement: true,
+            inner_scope: true,
+            global_scope: false,
+            ..modifier
+        }
     }
 
     fn parse_while_statement(&mut self, modifier: ParserModifier) -> Node {
@@ -2341,6 +2490,34 @@ try {
 
         let (ctx, _) = parse_helper("entry init { const a = 1 const b = 2 }\n");
         assert!(ctx.diagnostic_bag.error_count > 0, "missing separator must still be an error");
+    }
+
+    #[test]
+    fn parser_switch() {
+        let (ctx, root) = parse_helper("switch (x) {\n    case 1, 2:\n        a\n        b\n    default: c\n}\n");
+        assert_eq!(ctx.diagnostic_bag.error_count, 0);
+        let expected = concat!(
+        "ROOT\n",
+        "  NodeSwitch\n",
+        "    NodeVarConstCall<name: x>\n",
+        "    SwitchCase<values: 2>\n",
+        "      NodeLiteral<value: 1>\n",
+        "      NodeLiteral<value: 2>\n",
+        "      NodeCompound\n",
+        "        NodeVarConstCall<name: a>\n",
+        "        NodeVarConstCall<name: b>\n",
+        "    SwitchDefault\n",
+        "      NodeCompound\n",
+        "        NodeVarConstCall<name: c>\n",
+        "  NodeEndOfFile\n"
+        );
+        assert_eq!(show(&root), expected);
+
+        // Unfinished code, as typed in an editor, is reported and ends.
+        for code in ["switch", "switch (", "switch (x", "switch (x) {", "switch (x) { case", "switch (x) { case 1", "switch (x) { case 1:", "switch (x) { default", "switch (x) { : }", "switch (x) { case 1,: }"] {
+            let (ctx, _) = parse_helper(code);
+            assert!(ctx.diagnostic_bag.error_count > 0, "{code}");
+        }
     }
 
     #[test]

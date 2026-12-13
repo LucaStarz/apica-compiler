@@ -88,3 +88,17 @@ pub const PAR_IMPORT_WITHOUT_AS: &str = "Expected `as` after the path of the imp
 pub const PAR_IMPORT_WITHOUT_ALIAS: &str = "Expected the name of the import after `as`";
 pub const PAR_UNTERMINATED_IMPORT: &str = "Expected ')' to close the import list";
 pub const PAR_MEMBER_NAME_AWAITED: &str = "Expected a member name after `.`";
+
+pub const PAR_SWITCH_WITHOUT_LEFT_PARENTHESIS: &str = "Expected `(` after `switch`";
+pub const PAR_UNTERMINATED_SWITCH_VALUE: &str = "Expected `)` after the value of the `switch`";
+pub const PAR_SWITCH_WITHOUT_COMPOUND: &str = "Expected '{' before the cases of the `switch`";
+pub const PAR_SWITCH_UNTERMINATED: &str = "Expected '}' to close the `switch`";
+pub const PAR_SWITCH_WITHOUT_CASE: &str = "`switch` has no `case` nor `default`";
+pub const PAR_SWITCH_CASE_AWAITED: &str = "Expected `case` or `default` in the `switch`";
+pub const PAR_CASE_WITHOUT_VALUE: &str = "Expected a value after `case`";
+pub const PAR_CASE_WITHOUT_COLON: &str = "Expected ':' before the statements of the branch";
+pub const PAR_DUPLICATE_DEFAULT: &str = "`switch` already has a `default`";
+pub const PAR_CASE_OUT_OF_SWITCH: &str =
+    "`case` and `default` can only be used directly in a `switch`";
+pub const PAR_JUMP_OUT_OF_LOOP: &str =
+    "`break` and `continue` can only be used in a loop (a `case` ends by itself, without `break`)";

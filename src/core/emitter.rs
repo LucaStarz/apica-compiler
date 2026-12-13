@@ -235,16 +235,22 @@ impl Emitter {
             }
             _ => {
                 node.emit(self)?;
-                self.temporaries += 1;
-                let entry = self.declare_variable(&format!("@temporary{}", self.temporaries));
-                self.write_op(ApicaBytecode::DeclareVar)?;
-                self.write_u16(entry.slot)?;
-                self.write_bool(entry.is_global)?;
+                let entry = self.store_temporary()?;
                 self.write_op(ApicaBytecode::ReferenceOf)?;
                 self.write_bool(entry.is_global)?;
                 self.write_u16(entry.slot)
             }
         }
+    }
+
+    /// Pops the value on the stack into a new hidden variable of the current scope.
+    pub fn store_temporary(&mut self) -> Result<VariableEntry, InternalError> {
+        self.temporaries += 1;
+        let entry = self.declare_variable(&format!("@temporary{}", self.temporaries));
+        self.write_op(ApicaBytecode::DeclareVar)?;
+        self.write_u16(entry.slot)?;
+        self.write_bool(entry.is_global)?;
+        Ok(entry)
     }
 
     /// Emits `node` as a statement: a value it leaves on the stack is popped, so loops

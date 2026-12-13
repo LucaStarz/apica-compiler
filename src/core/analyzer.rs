@@ -57,6 +57,10 @@ pub const FILE_MODE_ENUM_NAME: &str = "APICA::FileMode";
 pub const GAMEPAD_BUTTON_ENUM_NAME: &str = "APICA::GamepadButton";
 /// Name of the builtin enumeration of gamepad axes, `enum<APICA::GamepadAxis>`.
 pub const GAMEPAD_AXIS_ENUM_NAME: &str = "APICA::GamepadAxis";
+/// Name of the builtin enumeration of text alignments, `enum<APICA::TextAlign>`.
+pub const TEXT_ALIGN_ENUM_NAME: &str = "APICA::TextAlign";
+/// Name of the builtin enumeration of blend modes, `enum<APICA::BlendMode>`.
+pub const BLEND_MODE_ENUM_NAME: &str = "APICA::BlendMode";
 /// Every builtin enumeration.
 pub const BUILTIN_ENUM_NAMES: &[&str] = &[
     KEY_ENUM_NAME,
@@ -65,6 +69,8 @@ pub const BUILTIN_ENUM_NAMES: &[&str] = &[
     FILE_MODE_ENUM_NAME,
     GAMEPAD_BUTTON_ENUM_NAME,
     GAMEPAD_AXIS_ENUM_NAME,
+    TEXT_ALIGN_ENUM_NAME,
+    BLEND_MODE_ENUM_NAME,
 ];
 
 #[derive(Debug, Clone)]
@@ -183,6 +189,30 @@ impl EnumSymbol {
         }
     }
 
+    /// `APICA::TextAlign`: `Left`, `Center` and `Right`.
+    pub fn builtin_text_aligns() -> Self {
+        Self {
+            name: TEXT_ALIGN_ENUM_NAME.to_string(),
+            position: None,
+            members: apica_common::constants::text_align::ALL_TEXT_ALIGNS
+                .iter()
+                .map(|&align| EnumMemberSymbol { name: format!("{align:?}"), value: align as u64, position: None })
+                .collect(),
+        }
+    }
+
+    /// `APICA::BlendMode`: `Alpha`, `Additive` and `Subtract`.
+    pub fn builtin_blend_modes() -> Self {
+        Self {
+            name: BLEND_MODE_ENUM_NAME.to_string(),
+            position: None,
+            members: apica_common::constants::blend_mode::ALL_BLEND_MODES
+                .iter()
+                .map(|&mode| EnumMemberSymbol { name: format!("{mode:?}"), value: mode as u64, position: None })
+                .collect(),
+        }
+    }
+
     /// Every builtin enumeration, by name.
     pub fn builtins() -> HashMap<String, Self> {
         [
@@ -192,6 +222,8 @@ impl EnumSymbol {
             Self::builtin_file_modes(),
             Self::builtin_gamepad_buttons(),
             Self::builtin_gamepad_axes(),
+            Self::builtin_text_aligns(),
+            Self::builtin_blend_modes(),
         ]
             .into_iter()
             .map(|e| (e.name.clone(), e))
@@ -761,6 +793,11 @@ impl<'a> Analyzer<'a> {
                 self.mark_unused_node(&mut ie.if_body);
                 if let Some(eb) = &mut ie.else_body {
                     self.mark_unused_node(eb);
+                }
+            }
+            NodeContent::Switch(switch) => {
+                for body in switch.bodies_mut() {
+                    self.mark_unused_node(body);
                 }
             }
             NodeContent::While(w) => self.mark_unused_node(&mut w.body),

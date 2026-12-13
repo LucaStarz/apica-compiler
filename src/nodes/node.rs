@@ -13,6 +13,7 @@ use crate::nodes::control_flow::_for::NodeFor;
 use crate::nodes::control_flow::_return::NodeReturn;
 use crate::nodes::control_flow::_while::NodeWhile;
 use crate::nodes::control_flow::if_else::NodeIfElse;
+use crate::nodes::control_flow::switch::NodeSwitch;
 use crate::nodes::control_flow::throw::NodeThrow;
 use crate::nodes::control_flow::try_catch::NodeTryCatch;
 use crate::nodes::declarations::data::NodeData;
@@ -75,6 +76,7 @@ pub enum NodeContent {
     Continue,
     Break,
     IfElse(NodeIfElse),
+    Switch(NodeSwitch),
     While(NodeWhile),
     For(NodeFor),
     TryCatch(NodeTryCatch),
@@ -176,6 +178,7 @@ impl Node {
                 writeln!(io, "{indent}NodeBreak").map_err(|_| InternalError::WriteFailed)
             }
             NodeContent::IfElse(node) => node.show(indent, io),
+            NodeContent::Switch(node) => node.show(indent, io),
             NodeContent::While(node) => node.show(indent, io),
             NodeContent::For(node) => node.show(indent, io),
             NodeContent::TryCatch(node) => node.show(indent, io),
@@ -225,6 +228,7 @@ impl Node {
             NodeContent::Continue => emitter.emit_continue(),
             NodeContent::Break => emitter.register_break(),
             NodeContent::IfElse(node) => node.emit(emitter),
+            NodeContent::Switch(node) => node.emit(emitter),
             NodeContent::While(node) => node.emit(emitter),
             NodeContent::For(node) => node.emit(emitter),
             NodeContent::TryCatch(node) => node.emit(emitter),
@@ -265,6 +269,7 @@ impl Node {
             }
             NodeContent::Return(node) => node.analyze(pos, &mut self.info, analyzer)?,
             NodeContent::IfElse(node) => node.analyze(pos, &mut self.info, analyzer)?,
+            NodeContent::Switch(node) => node.analyze(&mut self.info, analyzer)?,
             NodeContent::While(node) => node.analyze(pos, &mut self.info, analyzer)?,
             NodeContent::For(node) => node.analyze(&mut self.info, analyzer)?,
             NodeContent::TryCatch(node) => node.analyze(pos, &mut self.info, analyzer)?,

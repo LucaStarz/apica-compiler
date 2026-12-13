@@ -21,6 +21,66 @@ pub(crate) enum Expected {
     Index,
     /// A `string` or a `char` (added to a string).
     Text,
+    /// A function called with each `element` of a list.
+    Callback { element: TypeValue, result: CallbackResult },
+}
+
+/// What the function given to a list method must return.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallbackResult {
+    /// A `bool` (`filter`, `find`, `any`, `all`).
+    Bool,
+    /// A value `sort` can order (`sort_by`).
+    Key,
+    /// Any value (`map`).
+    Value,
+}
+
+impl Expected {
+    fn accepts(&self, actual: &TypeValue) -> bool {
+        match self {
+            Self::Type(ty) => Analyzer::is_type_compatible(ty, actual),
+            Self::Index => {
+                matches!(actual.kind, TypeBytecode::Int | TypeBytecode::UnsignedInt | TypeBytecode::Any)
+            }
+            Self::Text => {
+                matches!(actual.kind, TypeBytecode::String | TypeBytecode::Char | TypeBytecode::Any)
+            }
+            Self::Callback { element, result } => {
+                if actual.kind == TypeBytecode::Any {
+                    return true;
+                }
+                let (TypeBytecode::Function, [returned, parameter]) = (actual.kind, actual.contained.as_slice())
+                else {
+                    return false;
+                };
+                parameter.can_collect(element)
+                    && match result {
+                        CallbackResult::Bool => matches!(returned.kind, TypeBytecode::Bool | TypeBytecode::Any),
+                        CallbackResult::Key => is_sortable(returned),
+                        CallbackResult::Value => returned.kind != TypeBytecode::Null,
+                    }
+            }
+        }
+    }
+
+    /// What is accepted, for messages.
+    fn describe(&self) -> String {
+        match self {
+            Self::Type(ty) => repr_type(ty),
+            Self::Index => "<int> or <uint>".to_string(),
+            Self::Text => "<string> or <char>".to_string(),
+            Self::Callback { element, result } => format!(
+                "a function taking one {} and returning {}",
+                repr_type(element),
+                match result {
+                    CallbackResult::Bool => "a <bool>",
+                    CallbackResult::Key => "a number, a <string>, a <char> or a <bool>",
+                    CallbackResult::Value => "a value",
+                }
+            ),
+        }
+    }
 }
 
 impl NodeBinaryOperation {
@@ -97,6 +157,9 @@ impl NodeBinaryOperation {
                     );
                 }
                 Some((vec![], nothing))
+            }
+            (TypeBytecode::List, M::SortBy) => {
+                Some((vec![Expected::Callback { element: element(0), result: CallbackResult::Key }], nothing))
             }
             (TypeBytecode::String, M::Push) => Some((vec![Expected::Text], nothing)),
             (TypeBytecode::String, M::Pop) => Some((vec![], Analyzer::make_simple_type(TypeBytecode::Char, false))),
@@ -225,21 +288,8 @@ pub(crate) fn check_method_arguments(
         );
     }
     for (i, ((position, actual), expected)) in actuals.iter().zip(expected).enumerate() {
-        let accepted = match expected {
-            Expected::Type(ty) => Analyzer::is_type_compatible(ty, actual),
-            Expected::Index => {
-                matches!(actual.kind, TypeBytecode::Int | TypeBytecode::UnsignedInt | TypeBytecode::Any)
-            }
-            Expected::Text => {
-                matches!(actual.kind, TypeBytecode::String | TypeBytecode::Char | TypeBytecode::Any)
-            }
-        };
-        if !accepted {
-            let wanted = match expected {
-                Expected::Type(ty) => repr_type(ty),
-                Expected::Index => "<int> or <uint>".to_string(),
-                Expected::Text => "<string> or <char>".to_string(),
-            };
+        if !expected.accepts(actual) {
+            let wanted = expected.describe();
             analyzer.report_error(
                 *position,
                 format!("Argument {} of `{name}` expects {wanted}, got {}", i + 1, repr_type(actual)),

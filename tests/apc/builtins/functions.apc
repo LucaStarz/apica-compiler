@@ -227,6 +227,21 @@ entry init {
     try { APICA::DeleteFile("functions.apb") } catch (e: FileError) { file_errors++ }
     try { APICA::DeleteFile("files_test") } catch (e: FileError) { file_errors++ }
     if (file_errors != 5) APICA::LogError("file errors: ", file_errors, " / 5")
+    APICA::CopyFile("files_test/save.txt", "files_test/backup/save.txt")
+    if (APICA::GetFileSize("files_test/backup/save.txt") != 17 || !APICA::FileExists("files_test/save.txt")) APICA::LogError("CopyFile / GetFileSize")
+    APICA::RenameFile("files_test/backup/save.txt", "files_test/old.txt")
+    if (!APICA::FileExists("files_test/old.txt") || APICA::FileExists("files_test/backup/save.txt")) APICA::LogError("RenameFile")
+    APICA::RenameFile("files_test/backup", "files_test/empty")
+    if (!APICA::DirectoryExists("files_test/empty") || APICA::DirectoryExists("files_test/backup") || APICA::DirectoryExists("files_test/old.txt")) APICA::LogError("DirectoryExists")
+    file_errors = 0
+    try { APICA::CopyFile("files_test/old.txt", "../outside.txt") } catch (e: FileError) { file_errors++ }
+    try { APICA::CopyFile("../outside.txt", "files_test/in.txt") } catch (e: FileError) { file_errors++ }
+    try { APICA::CopyFile("files_test/old.txt", "other.apb") } catch (e: FileError) { file_errors++ }
+    try { APICA::RenameFile("functions.apb", "files_test/moved.txt") } catch (e: FileError) { file_errors++ }
+    try { APICA::RenameFile("files_test/missing.txt", "files_test/new.txt") } catch (e: FileError) { file_errors++ }
+    if (file_errors != 5) APICA::LogError("refused renames and copies: ", file_errors)
+    APICA::DeleteFile("files_test/old.txt")
+    APICA::DeleteFile("files_test/empty")
     APICA::DeleteFile("files_test/save.txt")
     APICA::DeleteFile("files_test")
     if (APICA::FileExists("files_test")) APICA::LogError("DeleteFile")
@@ -275,6 +290,57 @@ entry init {
     if (APICA::Remap(5, 0, 10, 0, 100) != 50.0 || APICA::FormatFloat(1.005, 1) != "1.0" || APICA::FormatFloat(12, 2) != "12.00") APICA::LogError("Remap / FormatFloat")
     if (APICA::GetActualTimestamp() != APICA::GetActualMilliTimestamp() / 1000 && APICA::GetActualTimestamp() < 1700000000) APICA::LogError("GetActualTimestamp")
     if ("42".to_int() != 42 || "-1".to_uint() != null || " 2.5 ".to_float() != 2.5 || "x".to_int() != null) APICA::LogError("to_int / to_uint / to_float")
+
+    // Text layout, clipping and blending.
+    APICA::DisplayTextAlignedAt(APICA::DEFAULT_FONT, "Title\nsubtitle", 160, 8, 8, APICA::TextAlign.Center, APICA::WHITE)
+    APICA::DisplayTextWrappedAt(APICA::DEFAULT_FONT, "The quick brown fox", 8, 8, 80, 8, APICA::WHITE)
+    if (APICA::MeasureWrappedTextHeight(APICA::DEFAULT_FONT, "The quick brown fox", 80, 10) != APICA::MeasureTextHeight(APICA::DEFAULT_FONT, "The\nquick\nbrown\nfox", 10)) APICA::LogError("MeasureWrappedTextHeight")
+    APICA::BeginClip(0, 0, 100, 50)
+    APICA::DrawCircleAt(100, 50, 20, APICA::RED)
+    APICA::EndClip()
+    APICA::SetBlendMode(APICA::BlendMode.Additive)
+    APICA::DrawCircleAt(50, 50, 20, APICA::ORANGE)
+    APICA::SetBlendMode(APICA::BlendMode.Subtract)
+    APICA::SetBlendMode(APICA::BlendMode.Alpha)
+
+    // Collisions, vibration, window and application.
+    if (!APICA::CheckLinesCollision(0, 0, 4, 4, 0, 4, 4, 0) || APICA::CheckLinesCollision(0, 0, 1, 1, 0, 4, 4, 0)) APICA::LogError("CheckLinesCollision")
+    if (!APICA::CheckLineRectCollision(0, 5, 20, 5, 5, 0, 5, 10) || APICA::CheckLineRectCollision(0, 5, 4, 5, 5, 0, 5, 10)) APICA::LogError("CheckLineRectCollision")
+    if (!APICA::IsPointInPolygon(1, 1, [0.0, 0.0, 8.0, 0.0, 0.0, 8.0]) || APICA::IsPointInPolygon(7, 7, [0.0, 0.0, 8.0, 0.0, 0.0, 8.0])) APICA::LogError("IsPointInPolygon")
+    if (APICA::GetMouseDeltaX() != 0.0 || APICA::GetMouseDeltaY() != 0.0) APICA::LogError("GetMouseDelta")
+    APICA::VibrateGamepad(0, 0.5, 0.2)
+    if (!APICA::IsWindowFocused()) APICA::LogError("IsWindowFocused")
+    if (APICA::GetAppName() != "functions" || APICA::GetOwnVersion() != "1.0.0") APICA::LogError("GetAppName / GetOwnVersion: ", APICA::GetAppName())
+    var not_installed = false
+    try { APICA::UninstallApp("Nowhere") } catch (e: AppUninstallError) { not_installed = true }
+    if (!not_installed) APICA::LogError("UninstallApp")
+
+    // Tilemaps, parts of images and gradients.
+    const tileset: builtin<spritesheet>! = APICA::LoadSpritesheet2D("tiles.png", 2, 2)
+    const level: list<int!>! = [0, 1, -1, 2, 3, 0]
+    APICA::DrawTilemapAt(tileset, level, 3, 0, 0, 16, 16)
+    APICA::DrawSprite2DRegionAt(tileset, 4, 4, 20, 8, 0, 0, 40, 16)
+    APICA::DrawGradientRectangleAt(0, 0, 320, 180, APICA::BLUE, APICA::BLACK, true)
+    var bad_map = false
+    try { APICA::DrawTilemapAt(tileset, level, 4, 0, 0, 16, 16) } catch (e: ArgumentError) { bad_map = true }
+    if (!bad_map) APICA::LogError("DrawTilemapAt with an incomplete row")
+    var bad_shot = false
+    try { APICA::SaveScreenshot("../shot.png") } catch (e: FileError) { bad_shot = true }
+    if (!bad_shot) APICA::LogError("SaveScreenshot out of the application")
+
+    // Keys: none pressed without a window.
+    if (APICA::GetLastKeyPressed() != null) APICA::LogError("GetLastKeyPressed")
+    if (APICA::GetKeyName(APICA::Key.LeftCtrl) != "Left Ctrl" || APICA::GetKeyName(APICA::Key.Digit3) != "3") APICA::LogError("GetKeyName")
+
+    // Moves stopped by obstacles: a floor and a wall.
+    const obstacles: list<float!>! = [0.0, 100.0, 200.0, 10.0, 50.0, 0.0, 10.0, 100.0]
+    const move: struct<APICA::MoveResult>! = APICA::MoveRect(0, 80, 10, 10, 100, 30, obstacles)
+    if (move.x != 40.0 || move.y != 90.0) APICA::LogError("MoveRect: ", move.x, ", ", move.y)
+    if (!move.hit_right || !move.hit_bottom || move.hit_left || move.hit_top) APICA::LogError("MoveRect sides")
+
+    // Music: none is played.
+    APICA::FadeMusic(0, 1.5)
+    if (APICA::GetMusicLength() != null) APICA::LogError("GetMusicLength")
 }
 
 entry update {

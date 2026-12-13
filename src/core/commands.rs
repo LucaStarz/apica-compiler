@@ -780,6 +780,66 @@ mod tests {
     }
 
     #[test]
+    fn list_methods_taking_functions_are_type_checked() {
+        let decls = "func double(x: int!): int! { return x * 2 }\nfunc show(x: int!) { APICA::LognInfo(x) }\n\
+            func is_big(x: int!): bool! { return x > 10 }\n\
+            struct Enemy {\n    public var life: int!\n    constructor(life: int!) { this.life = life }\n}\n\
+            func life(e: struct<Enemy>!): int! { return e.life }\n\
+            func alive(e: struct<Enemy>!): bool! { return e.life > 0 }\n";
+        let body_errors = |body: &str| analyzer_errors(&format!("{decls}entry init {{\n{body}\n}}"));
+        let ok = |body: &str| {
+            let errors = body_errors(body);
+            assert!(errors.is_empty(), "{body}: {errors:?}");
+        };
+        ok("const l: list<int!>! = [1, 20]\nconst d: list<int!>! = l.map(double)\nconst b: list<int!>! = l.filter(is_big)\nconst f: int = l.find(is_big)\nconst a: bool! = l.any(is_big) && l.all(is_big)\nAPICA::LognInfo(d, b, f, a)");
+        // The list `map` returns is typed after the function, and calls chain.
+        ok("const l: list<int!>! = [1]\nconst t: list<string!>! = l.filter(lambda(x: int!): bool! { return x > 0 }).map(lambda(x: int!): string! { return x as string })\nAPICA::LognInfo(t)");
+        ok("var enemies: list<struct<Enemy>!>! = [Enemy(3), Enemy(1)]\nenemies.sort_by(life)\nconst lives: list<int!>! = enemies.filter(alive).map(life)\nAPICA::LognInfo(lives)");
+        // A function taking a wider type, and values only known when the program runs.
+        ok("const l: list<int!>! = [1]\nAPICA::LognInfo(l.map(lambda(x: float!): float! { return x / 2 }))");
+        ok("const f: any = double\nconst l: list<int!>! = [1]\nAPICA::LognInfo(l.map(f), l.any(f))");
+
+        let err = |body: &str, expected: &str| {
+            let errors = body_errors(body);
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        let l = "var l: list<int!>! = [1]\n";
+        err(&format!("{l}APICA::LognInfo(l.filter(double))"), "Argument 1 of `filter` expects a function taking one <int!> and returning a <bool>, got <function<int!, int!>!>");
+        err(&format!("{l}APICA::LognInfo(l.map(show))"), "returning a value");
+        err(&format!("{l}APICA::LognInfo(l.map(3))"), "Argument 1 of `map` expects a function");
+        err(&format!("{l}APICA::LognInfo(l.map())"), "Method `map` takes 1 argument(s), got 0");
+        err(&format!("{l}APICA::LognInfo(l.any(lambda(a: int!, b: int!): bool! {{ return a > b }}))"), "a function taking one <int!>");
+        err(&format!("{l}APICA::LognInfo(l.all(lambda(s: string!): bool! {{ return s == \"\" }}))"), "a function taking one <int!>");
+        err(&format!("{l}l.sort_by(lambda(x: int!): list<int!>! {{ return [x] }})"), "returning a number");
+        err(&format!("{l}const s: list<string!>! = l.map(double)"), "Cannot assign expression of type <list<int!>!>");
+        err("const l: list<int!>! = [1]\nl.sort_by(double)", "Cannot modify the constant `l` with `sort_by`");
+        err("APICA::LognInfo(\"abc\".map(double))", "Method `map` is only available on list, not on <string!>");
+    }
+
+    #[test]
+    fn text_game_and_file_builtins_are_type_checked() {
+        let body_errors = |body: &str| analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+        let ok = |body: &str| {
+            let errors = body_errors(body);
+            assert!(errors.is_empty(), "{body}: {errors:?}");
+        };
+        ok("APICA::DisplayTextAlignedAt(APICA::DEFAULT_FONT, \"Hi\", 160, 8, 8, APICA::TextAlign.Center, APICA::WHITE)\nAPICA::DisplayTextWrappedAt(APICA::DEFAULT_FONT, \"Hello world\", 0, 0, 64, 8, APICA::WHITE)\nconst h: float! = APICA::MeasureWrappedTextHeight(APICA::DEFAULT_FONT, \"Hello world\", 64, 8)\nAPICA::BeginClip(0, 0, 10, h)\nAPICA::EndClip()");
+        ok("APICA::UninstallApp(\"Game\")\nconst focused: bool! = APICA::IsWindowFocused()\nconst name: string! = APICA::GetAppName()\nconst version: string! = APICA::GetOwnVersion()\nAPICA::LognInfo(focused, name, version)");
+        ok("const a: bool! = APICA::CheckLinesCollision(0, 0, 4, 4, 0, 4, 4, 0) || APICA::CheckLineRectCollision(0, 0, 4, 4, 1, 1, 2, 2) || APICA::IsPointInPolygon(1, 1, [0.0, 0.0, 4.0, 0.0, 0.0, 4.0])\nconst d: float! = APICA::GetMouseDeltaX() + APICA::GetMouseDeltaY()\nAPICA::LognInfo(a, d)");
+        ok("APICA::VibrateGamepad(0, 0.5, 0.2)\nconst mode: enum<APICA::BlendMode>! = APICA::BlendMode.Additive\nAPICA::SetBlendMode(mode)\nAPICA::SetBlendMode(APICA::BlendMode.Alpha)");
+        ok("APICA::CopyFile(\"a.txt\", \"b.txt\")\nAPICA::RenameFile(\"b.txt\", \"c.txt\")\nconst size: uint! = APICA::GetFileSize(\"c.txt\")\nconst there: bool! = APICA::DirectoryExists(\"saves\")\nAPICA::LognInfo(size, there)");
+
+        let err = |body: &str, expected: &str| {
+            let errors = body_errors(body);
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("APICA::SetBlendMode(2)", "Parameter `mode` of `APICA::SetBlendMode` expects <enum<APICA::BlendMode>!>, got <uint!>");
+        err("APICA::SetBlendMode(APICA::BlendMode.Screen)", "has no member `Screen`");
+        err("APICA::DisplayTextAlignedAt(APICA::DEFAULT_FONT, \"Hi\", 0, 0, 8, APICA::BlendMode.Alpha, APICA::WHITE)", "align");
+        err("APICA::CopyFile(\"a.txt\")", "CopyFile");
+    }
+
+    #[test]
     fn enumerations_are_type_checked() {
         let decls = "enum Color { Blue, Red = 0x23, Green }\nenum Other { A }\n";
         let ok = |body: &str| {
@@ -822,6 +882,72 @@ mod tests {
         declaration_errors("enum E { A = \"x\" }", "must be a constant unsigned integer");
         declaration_errors("enum E { A = -1 }", "must be a constant unsigned integer");
         declaration_errors("enum list { A }", "builtin type name");
+    }
+
+    #[test]
+    fn shader_map_move_and_fade_builtins_are_type_checked() {
+        let errors = |body: &str| analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+        let ok = |body: &str| assert_eq!(errors(body), Vec::<String>::new(), "{body}");
+        ok("const s: builtin<shader>! = APICA::LoadShader(null, \"a.wgsl\")\nAPICA::SetShaderFloat(s, 0, 0.5)\nAPICA::SetShaderColor(s, 1, APICA::RED)");
+        ok("const t: builtin<spritesheet>! = APICA::LoadSpritesheet2D(\"t.png\", 4, 4)\nAPICA::DrawTilemapAt(t, [0, 1, -1, 3], 2, 0, 0, 16, 16)\nconst level: list<uint!>! = [0, 1]\nAPICA::DrawTilemapAt(t, level, 2, 0, 0, 16, 16)\nAPICA::DrawSprite2DRegionAt(t, 0, 0, 8, 8, 1, 2, 16, 16)");
+        ok("APICA::DrawGradientRectangleAt(0, 0, 320, 180, APICA::BLUE, APICA::BLACK, true)\nAPICA::SaveScreenshot(\"shots/a.png\")");
+        ok("const key: enum<APICA::Key> = APICA::GetLastKeyPressed()\nif (key != null) APICA::LognInfo(APICA::GetKeyName(key as enum<APICA::Key>!))\nAPICA::LognInfo(APICA::GetKeyName(APICA::Key.A))");
+        ok("const m: struct<APICA::MoveResult>! = APICA::MoveRect(0, 0, 8, 8, 1, 2, [0.0, 16.0, 8.0, 8.0])\nconst x: float! = m.x\nconst ground: bool! = m.hit_bottom\nAPICA::LognInfo(x, ground)");
+        ok("const s: builtin<sound>! = APICA::LoadSound(\"a.wav\")\nAPICA::SetSoundPan(s, -0.5)\nAPICA::FadeMusic(0, 2)\nconst l: float = APICA::GetMusicLength()\nAPICA::LognInfo(l)");
+
+        let err = |body: &str, expected: &str| {
+            let errors = errors(body);
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("APICA::SetShaderFloat(3, 0, 0.5)", "expects <builtin<shader>!>");
+        err("APICA::DrawTilemapAt(APICA::LoadSpritesheet2D(\"t.png\", 4, 4), [0.5], 1, 0, 0, 16, 16)", "Parameter `tiles`");
+        err("APICA::GetKeyName(3)", "expects <enum<APICA::Key>!>");
+        err("const m = APICA::MoveRect(0, 0, 8, 8, 1, 2, [])\nAPICA::LognInfo(m.hit)", "hit");
+    }
+
+    #[test]
+    fn switch_is_checked() {
+        let decls = "enum Color { Blue, Red }\nenum Other { A }\n";
+        let errors = |body: &str| analyzer_errors(&format!("{decls}entry init {{\n{body}\n}}"));
+        let ok = |body: &str| assert_eq!(errors(body), Vec::<String>::new(), "{body}");
+        ok("switch (APICA::RandomInt(0, 3)) {\n  case 0: APICA::LognInfo(0)\n  case 1, 2:\n    const a = 1\n    APICA::LognInfo(a)\n  default:\n    const a = 2\n    APICA::LognInfo(a)\n}");
+        ok("const c: enum<Color>! = Color.Red\nswitch (c) { case Color.Blue: APICA::LognInfo(1); case Color.Red: APICA::LognInfo(2) }");
+        ok("const t: string = APICA::GetAppVersion(\"A\")\nswitch (t)\n{\n  case null: {}\n  case \"1\",\n    \"2\": { APICA::LognInfo(t) }\n}");
+        ok("for (var i: int! = 0; i < 3; i++) { switch (i) { case 1: continue; case 2: break; default: APICA::LognInfo(i) } }");
+        ok("const x = APICA::RandomInt(0, 3)\nswitch (true) { case x > 2: APICA::LognInfo(x) }");
+        ok("switch (1) { default: }");
+
+        let err = |body: &str, expected: &str| {
+            let errors = errors(body);
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("switch (1) { case \"a\": }", "Case value of type <string!> cannot match a `switch` on <uint!>");
+        err("switch (Color.Red) { case 1: }", "cannot match a `switch` on <enum<Color>!>");
+        err("switch (Color.Red) { case Other.A: }", "cannot match a `switch` on <enum<Color>!>");
+        err("switch (1) { case null: }", "cannot match a `switch`");
+        err("switch (1) { case 1: case 2, 1: }", "Duplicate case value `1`");
+        err("switch (Color.Red) { case Color.Red: case Color.Red: }", "Duplicate case value");
+        err("switch (1) { default: default: }", "`switch` already has a `default`");
+        err("switch (APICA::LognInfo(1)) { default: }", "The expression of `switch` has no value");
+        err("switch (1) { }", "`switch` has no `case` nor `default`");
+        err("switch (1) { APICA::LognInfo(1) }", "Expected `case` or `default`");
+        err("switch (1) { case: }", "Expected a value after `case`");
+        err("switch (1) { case 1 }", "Expected ':'");
+        err("switch (1) { case 1: break }", "can only be used in a loop");
+        err("case 1: APICA::LognInfo(1)", "can only be used directly in a `switch`");
+        err("switch (1) { case 1: const a = 1; case 2: APICA::LognInfo(a) }", "Undefined identifier `a`");
+    }
+
+    #[test]
+    fn switch_assigns_attributes_when_every_branch_does() {
+        let program = |branches: &str| {
+            analyzer_errors(&format!(
+                "struct P {{\n  public var x: int!\n  constructor(a: int!) {{ switch (a) {{ {branches} }} }}\n}}\nentry init {{ const p = P(1)\nAPICA::LognInfo(p.x) }}"
+            ))
+        };
+        assert_eq!(program("case 1: this.x = 1; default: this.x = 2"), Vec::<String>::new());
+        assert!(!program("case 1: this.x = 1").is_empty());
+        assert!(!program("case 1: this.x = 1; default:").is_empty());
     }
 
     #[test]
