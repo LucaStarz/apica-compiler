@@ -1,0 +1,75 @@
+specs {
+    id: "test_precedence",
+    title: "Test Operator Precedence",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func id_int(x: int!): int! {
+    return x
+}
+
+entry init {
+    // Each expression is computed at run time (from variables) and compared with the
+    // same one folded at compile time.
+    const two: int! = id_int(2)
+    const three: int! = id_int(3)
+    const four: int! = id_int(4)
+    const five: int! = id_int(5)
+
+    assert_true(two + three * four == 14 && 2 + 3 * 4 == 14, "* before +")
+    assert_true((two + three) * four == 20 && (2 + 3) * 4 == 20, "parentheses")
+    assert_true(five - three - two == 0 && 5 - 3 - 2 == 0, "- is left associative")
+    assert_true(five * four % three == 2 && 5 * 4 % 3 == 2, "* and % from left to right")
+    assert_true(five + four % three == 6, "% before +")
+
+    assert_true((two + three << two) == 20 && (2 + 3 << 2) == 20, "+ before <<")
+    assert_true((five & three | four) == 5 && (5 & 3 | 4) == 5, "& before |")
+    assert_true((five | three & two) == 7 && (5 | 3 & 2) == 7, "& before |, on the right")
+    assert_true((five ^ three & two) == 7 && (5 ^ 3 & 2) == 7, "& before ^")
+    assert_true((five | three ^ two) == 5 && (5 | 3 ^ 2) == 5, "^ before |")
+    assert_true((two << three >> two) == 4, "shifts from left to right")
+
+    assert_true(two + three > four && four < two * three, "arithmetic before comparisons")
+    assert_true(two < three == true, "< before ==")
+    assert_true(two == 2 && three == 3 || four == 0, "== before &&, && before ||")
+    assert_true(true || false && false, "&& before ||")
+    assert_true((true || false) && !false, "! before &&")
+
+    // Unary operators apply to their operand first, after calls and members.
+    assert_true(-two + three == 1 && -2 + 3 == 1, "unary - before +")
+    assert_true(-two * three == -6, "unary - before *")
+    assert_true(three - -two == 5, "- followed by unary -")
+    assert_true((~two & 0xFF) == 0xFD, "~ before &")
+    assert_true(!(two == three), "! on a comparison")
+    const values: list<int!>! = [7, 8]
+    assert_true(-values[1] == -8 && -id_int(3) == -3, "index and call before unary -")
+    assert_true(!values.is_empty(), "method before !")
+
+    // `as` binds more than the arithmetic operators.
+    assert_true(five as float / 2 == 2.5, "as before /")
+    assert_true("n" + three as string == "n3" && (two + three) as string == "5", "as before +")
+
+    // Steps: the value before or after the change.
+    var n: int! = 5
+    assert_true(n++ * 2 == 10 && n == 6, "postfix step")
+    assert_true(++n * 2 == 14 && n == 7, "prefix step")
+    assert_true(n-- - 1 == 6 && --n == 5, "decrements")
+
+    // Assignments come last.
+    n = 2
+    n *= 3 + 1
+    assert_true(n == 8, "*= applies to the whole right side")
+    n -= 2 - 1
+    assert_true(n == 7, "-= applies to the whole right side")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

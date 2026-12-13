@@ -1,0 +1,87 @@
+specs {
+    id: "test_audio_shaders",
+    title: "Test Audio And Shaders",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+const DIRECTORY: string! = "audio_shaders_test"
+
+func write(path: string!, text: string!) {
+    const file = APICA::OpenFile(path, APICA::FileMode.Overwrite)
+    APICA::WriteFile(file, text)
+    APICA::CloseFile(file)
+}
+
+func refused(action: function<null>!): bool! {
+    try {
+        action()
+    } catch (e: ArgumentError) {
+        return true
+    }
+    return false
+}
+
+global var sound: builtin<sound>! = 0 as builtin<sound>!
+global var shader: builtin<shader>! = 0 as builtin<shader>!
+
+entry init {
+    APICA::CreateDirectory(DIRECTORY)
+    const sound_path: string! = DIRECTORY + "/beep.wav"
+    const shader_path: string! = DIRECTORY + "/flash.wgsl"
+
+    // A WAV file made of text: 8000 samples of 8 bits each second, 64 samples.
+    const header: string! = "RIFF\x64\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1F\x00\x00\x40\x1F\x00\x00\x01\x00\x08\x00" + "data\x40\x00\x00\x00"
+    write(sound_path, header + "@".repeat(64))
+    sound = APICA::LoadSound(sound_path)
+    APICA::SetSoundPitch(sound, 2)
+    APICA::SetSoundPan(sound, -0.5)
+    APICA::PlaySound(sound, 0.5)
+    APICA::LognInfo("sound playing: ", APICA::IsSoundPlaying(sound))
+    APICA::StopSound(sound)
+
+    APICA::PlayMusic(sound, true, 0.25)
+    APICA::SetMusicVolume(0.75)
+    APICA::SeekMusic(0)
+    APICA::PauseMusic()
+    APICA::ResumeMusic()
+    APICA::LognInfo("music: ", APICA::IsMusicPlaying(), " at ", APICA::GetMusicPosition())
+    APICA::StopMusic()
+
+    assert_true(refused(lambda() { APICA::PlaySound(sound, 2) }), "volume above 1")
+    assert_true(refused(lambda() { APICA::SetSoundPitch(sound, 0) }), "pitch of 0")
+    assert_true(refused(lambda() { APICA::SetSoundPan(sound, 1.5) }), "pan above 1")
+    APICA::UnloadSound(sound)
+    assert_true(refused(lambda() { APICA::PlaySound(sound, 1) }), "unloaded sound")
+
+    write(shader_path, `@fragment
+fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    let color = tinted(textureSample(t_diffuse, s_diffuse, in.uv), in);
+    return vec4<f32>(mix(color.rgb, shader_color(0).rgb, shader_float(0)), color.a);
+}`)
+    shader = APICA::LoadShader(null, shader_path)
+    APICA::SetShaderFloat(shader, 0, 0.5)
+    APICA::SetShaderColor(shader, 7, APICA::RED)
+    APICA::UseShader(shader)
+    APICA::DrawRectangleAt(0, 0, 10, 10, APICA::WHITE)
+    APICA::UseShader(0 as builtin<shader>!)
+    assert_true(refused(lambda() { APICA::SetShaderFloat(shader, 16, 1) }), "number 16 of a shader")
+    assert_true(refused(lambda() { APICA::SetShaderColor(shader, 8, APICA::RED) }), "colour 8 of a shader")
+    APICA::UnloadShader(shader)
+    assert_true(refused(lambda() { APICA::SetShaderFloat(shader, 0, 1) }), "unloaded shader")
+    assert_true(refused(lambda() { APICA::LognInfo(APICA::LoadShader(null, "missing.wgsl")) }), "missing shader")
+
+    APICA::DeleteFile(sound_path)
+    APICA::DeleteFile(shader_path)
+    APICA::DeleteFile(DIRECTORY)
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

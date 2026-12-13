@@ -1,0 +1,112 @@
+specs {
+    id: "test_mini_game",
+    title: "Test A Small Game",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+// Several features together, as an application uses them: a turn-based battle.
+
+enum Kind { Warrior, Mage, Healer }
+
+enum Phase { Ready, Fighting, Over }
+
+struct Fighter {
+    public const name: string!
+    public const kind: enum<Kind>!
+    public var hp: int!
+    private var mana: int! = 3
+
+    constructor(name: string!, kind: enum<Kind>!) {
+        this.name = name
+        this.kind = kind
+        switch (kind) {
+            case Kind.Warrior: this.hp = 30
+            case Kind.Mage: this.hp = 15
+            default: this.hp = 20
+        }
+    }
+
+    public func is_alive(): bool! { return this.hp > 0 }
+    public func hurt(amount: int!) { this.hp = APICA::Max(0, this.hp - amount) }
+    public func cast(cost: int!): int! {
+        if (cost > this.mana) throw error("ManaError", $"{this.name} needs {cost - this.mana} more")
+        this.mana -= cost
+        return cost * 6
+    }
+}
+
+global var phase: enum<Phase>! = Phase.Ready
+global var log: list<string!>! = []
+global var turn: uint! = 0
+global var heroes: list<struct<Fighter>!>! = []
+global var boss: struct<Fighter>! = Fighter("Golem", Kind.Warrior)
+
+func alive(f: struct<Fighter>!): bool! { return f.is_alive() }
+func name_of(f: struct<Fighter>!): string! { return f.name }
+func hp_of(f: struct<Fighter>!): int! { return f.hp }
+
+func weakest(team: list<struct<Fighter>!>!): uint! {
+    var best: uint! = 0
+    foreach (const i, f in team) {
+        if (!f.is_alive()) continue
+        if (!team[best].is_alive() || f.hp < team[best].hp) best = i
+    }
+    return best
+}
+
+func attack(fighter: reference<struct<Fighter>!>!) {
+    var damage: int! = 2
+    try {
+        switch (fighter.kind) {
+            case Kind.Warrior: damage = 4
+            case Kind.Mage: damage = fighter.cast(2)
+        }
+    } catch (e: ManaError) {
+        log.push(e.details() ?? "?")
+    } finally {
+        boss.hurt(damage)
+    }
+}
+
+func play_turn() {
+    turn++
+    foreach (const hero in &heroes) {
+        if (hero.is_alive()) attack(hero)
+        if (!boss.is_alive()) {
+            phase = Phase.Over
+            return
+        }
+    }
+    const target: uint! = weakest(heroes)
+    heroes[target].hurt(8)
+    if (!heroes[target].is_alive()) log.push($"{heroes[target].name} is down")
+}
+
+entry init {
+    heroes = [Fighter("Ada", Kind.Mage), Fighter("Bob", Kind.Warrior), Fighter("Cid", Kind.Healer)]
+}
+
+entry update {
+    switch (phase) {
+        case Phase.Ready: phase = Phase.Fighting
+        case Phase.Fighting: play_turn()
+        case Phase.Over:
+            // 18 then 8 then 6 damage: 30 hit points.
+            assert_true(turn == 3 && boss.hp == 0, $"turn {turn}, boss {boss.hp}")
+            assert_true(log as string == "[Ada needs 1 more, Ada is down]", $"log {log}")
+            assert_true(heroes.filter(alive).map(name_of).join("+") == "Bob+Cid", "survivors")
+            heroes.sort_by(hp_of)
+            assert_true(heroes.map(name_of).join(",") == "Ada,Cid,Bob", "ranking")
+            APICA::QuitApp()
+    }
+    if (turn > 10) assert_true(false, "the battle must end")
+}
+
+entry quit {
+    assert_true(phase == Phase.Over, "the game ran to its end")
+}

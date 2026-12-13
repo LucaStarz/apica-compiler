@@ -193,6 +193,25 @@ impl NodeBinaryOperation {
         Ok(())
     }
 
+    /// The place whose expressions the emitted code evaluates twice, to read it then to
+    /// write it: the one a compound assignment or a step modifies, or the collection whose
+    /// element is assigned.
+    fn place_used_twice(&self) -> Option<&Node> {
+        if self.right.is_none() {
+            return Some(&self.left);
+        }
+        if !Analyzer::is_assignment_operator(self.operator) {
+            return None;
+        }
+        if self.operator != TokenKind::Equals {
+            return Some(&self.left);
+        }
+        match &self.left.content {
+            NodeContent::BinaryOp(target) if target.operator == TokenKind::LeftBracket => Some(&target.left),
+            _ => None,
+        }
+    }
+
     fn compound_arithmetic_op(op: TokenKind) -> ApicaBytecode {
         match op {
             TokenKind::PlusEquals => ApicaBytecode::Add,
@@ -222,6 +241,24 @@ impl NodeBinaryOperation {
     }
 
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
+        // `a[f()] += 1` reads and writes `a[f()]`: `f` is called once, before.
+        if let Some(place) = self.place_used_twice()
+            && let Some(settled) = emitter.settle_place(place)?
+        {
+            let mut once = self.clone();
+            if self.operator == TokenKind::Equals
+                && let NodeContent::BinaryOp(target) = &mut once.left.content
+            {
+                *target.left = settled;
+            } else {
+                *once.left = settled;
+            }
+            return once.emit_settled(emitter);
+        }
+        self.emit_settled(emitter)
+    }
+
+    fn emit_settled(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
         let Some(right) = &self.right else {
             let increment = self.operator == TokenKind::PlusPlus;
             if let NodeContent::UnaryOp(deref) = &self.left.content
@@ -263,16 +300,31 @@ impl NodeBinaryOperation {
             if let NodeContent::FunctionCall(fn_call) = &right.content {
                 if let Some(m_info) = crate::utils::constants::lookup_builtin_method(&fn_call.name)
                 {
+                    // `?.` on null: null, without evaluating the arguments.
+                    let mut end_patch = None;
+                    if self.operator == TokenKind::QuestionDot {
+                        emitter.write_op(ApicaBytecode::JumpIfNotNull)?;
+                        let call_patch = emitter.emit_jump_placeholder()?;
+                        emitter.write_op(ApicaBytecode::LoadNull)?;
+                        emitter.write_op(ApicaBytecode::Jump)?;
+                        end_patch = Some(emitter.emit_jump_placeholder()?);
+                        emitter.patch_jump(call_patch)?;
+                    }
                     if fn_call.parameters.is_empty() {
                         emitter.write_op(ApicaBytecode::BuiltinMethodCall)?;
-                        return emitter.write_u32(m_info.bytecode as u32);
+                        emitter.write_u32(m_info.bytecode as u32)?;
+                    } else {
+                        for param in &fn_call.parameters {
+                            param.emit(emitter)?;
+                        }
+                        emitter.write_op(ApicaBytecode::BuiltinMethodCallWithArguments)?;
+                        emitter.write_u32(m_info.bytecode as u32)?;
+                        emitter.write_u8(fn_call.parameters.len() as u8)?;
                     }
-                    for param in &fn_call.parameters {
-                        param.emit(emitter)?;
-                    }
-                    emitter.write_op(ApicaBytecode::BuiltinMethodCallWithArguments)?;
-                    emitter.write_u32(m_info.bytecode as u32)?;
-                    return emitter.write_u8(fn_call.parameters.len() as u8);
+                    return match end_patch {
+                        Some(patch) => emitter.patch_jump(patch),
+                        None => Ok(()),
+                    };
                 }
             } else if let NodeContent::VarConstCall(vc) = &right.content {
                 emitter.write_op(if self.operator == TokenKind::QuestionDot {

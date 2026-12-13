@@ -25,8 +25,16 @@ impl NodeReturn {
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
         if let Some(expr) = &self.expression {
             expr.emit(emitter)?;
+            if emitter.returns_through_finally() {
+                // The value is computed before the `finally` blocks run.
+                let value = emitter.store_temporary()?;
+                emitter.leave_every_try()?;
+                emitter.write_op(if value.is_global { ApicaBytecode::LoadGlobal } else { ApicaBytecode::LoadVar })?;
+                emitter.write_u16(value.slot)?;
+            }
             emitter.write_op(ApicaBytecode::FilledReturn)
         } else {
+            emitter.leave_every_try()?;
             emitter.write_op(ApicaBytecode::BlankReturn)
         }
     }

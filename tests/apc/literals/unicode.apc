@@ -1,0 +1,47 @@
+specs {
+    id: "test_unicode",
+    title: "Test Unicode Text",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+entry init {
+    // Positions and lengths count characters, whatever their size in bytes.
+    const text: string! = "héé€🎮!"
+    assert_true(text.length() == 6, "length")
+    assert_true(text[3] == '€' && text[4] == '🎮' && text[-1] == '!', "indexing")
+    assert_true(text.substring(1, 4) == "éé€" && text.index_of('🎮') == 4, "substring / index_of")
+    assert_true(text.last_index_of("é") == 2 && text.count("é") == 2, "last_index_of / count")
+    assert_true(text.replace("🎮", "") == "héé€!", "replace")
+    assert_true(text.chars().length() == 6, "chars")
+    assert_true("ÉTÉ".to_lower() == "été" && "ñandú".to_upper() == "ÑANDÚ", "upper and lower case")
+    assert_true("€".pad_left(3, '·') == "··€", "pad")
+
+    var reversed: string! = ""
+    foreach (const letter in text) reversed = letter as string! + reversed
+    assert_true(reversed == "!🎮€ééh", "foreach")
+
+    var edited: string! = "日本"
+    edited.push('語')
+    assert_true(edited.length() == 3 && edited.pop() == '語' && edited == "日本", "push / pop")
+
+    // Keys, comparisons and serialization.
+    const capitals: dict<string!, string!>! = ["日本": "東京", "Österreich": "Wien"]
+    assert_true(capitals["日本"] == "東京" && capitals.has_key("Österreich"), "keys of a dictionary")
+    assert_true(text.serialize().deserialize() == text, "serialization")
+    assert_true($"<{'é'}{"🎮"}>" == "<é🎮>", "formatted string")
+    var words: list<string!>! = ["é", "z", "Z", "a"]
+    words.sort()
+    assert_true(words.join("") == "Zazé", "order of the character codes")
+    assert_true('é' as uint! == 0xE9 && '🎮' as uint! == 0x1F3AE, "character codes")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

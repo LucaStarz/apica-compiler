@@ -1,0 +1,43 @@
+specs {
+    id: "test_dates",
+    title: "Test Dates",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+entry init {
+    // 2026-03-07 09:05:03.042 UTC, a Saturday.
+    const date: uint! = 1772874303042
+    assert_true(APICA::GetFormattedDateTime(date, "%Y-%m-%d %H:%M:%S") == "2026-03-07 09:05:03", "date and time")
+    assert_true(APICA::GetFormattedDateTime(date, "%A %-d %B %y") == "Saturday 7 March 26", "names")
+    assert_true(APICA::GetFormattedDateTime(date, "%a %b %e") == "Sat Mar  7", "short names")
+    assert_true(APICA::GetFormattedDateTime(date, "%F %T") == "2026-03-07 09:05:03", "combined specifiers")
+    assert_true(APICA::GetFormattedDateTime(date, "%3f|%j|%u") == "042|066|6", "milliseconds, day of the year and of the week")
+    assert_true(APICA::GetFormattedDateTime(date, "%I:%M %p") == "09:05 AM", "12-hour time")
+    assert_true(APICA::GetFormattedDateTime(date, "100%%") == "100%", "percent sign")
+    assert_true(APICA::GetFormattedDateTime(0, "%F %T") == "1970-01-01 00:00:00", "the first date")
+    assert_true(APICA::GetFormattedDateTime(1709164800000, "%d/%m") == "29/02", "leap year")
+
+    // The present.
+    const before: uint! = APICA::GetActualTimestamp()
+    const now = APICA::ParseUint(APICA::GetActualFormattedDateTime("%s"))
+    assert_true(now != null && now >= before && now <= before + 60, "present timestamp")
+
+    var caught = false
+    try {
+        APICA::LognInfo(APICA::GetFormattedDateTime(date, "%Q"))
+    } catch (e: ArgumentError) {
+        caught = true
+    }
+    assert_true(caught, "unknown specifier")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

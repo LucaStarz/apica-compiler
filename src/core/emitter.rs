@@ -3,9 +3,11 @@ use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
 use apica_common::utils::InternalError;
 use apica_common::values::{TypeValue, Value};
 use std::collections::HashMap;
+use std::rc::Rc;
 use apica_common::bytecodes::format::{BYTECODE_VERSION, MAX_STRING_BYTES, MAX_TYPE_CHILDREN};
 use crate::nodes::compound::NodeCompound;
-use crate::nodes::node::NodeContent;
+use crate::nodes::calls::var_const_call::NodeVarConstCall;
+use crate::nodes::node::{Node, NodeContent};
 use crate::utils::position::Position;
 use crate::utils::source::SourceText;
 
@@ -33,12 +35,46 @@ pub struct VariableEntry {
     pub is_global: bool,
 }
 
+/// A `try` whose body, or one of whose `catch` clauses, is being emitted: a handler is
+/// active, which a `return`, `break` or `continue` has to leave.
+#[derive(Debug, Clone)]
+struct TryContext {
+    finally_body: Option<Rc<Node>>,
+    /// Number of lexical scopes and loops around the `try`.
+    scopes: usize,
+    loops: usize,
+}
+
 /// State of the code enclosing a lambda body, see [`Emitter::enter_function_body`].
 pub struct FunctionBodyContext {
     scopes: Vec<HashMap<String, VariableEntry>>,
     next_local_slot: u16,
     is_global_scope: bool,
     loop_stack: Vec<LoopContext>,
+    try_stack: Vec<TryContext>,
+}
+
+/// Whether evaluating `node` again gives the same value and does nothing else: constants,
+/// variables, and what is read or computed from them.
+fn is_repeatable(node: &Node) -> bool {
+    use crate::utils::token::TokenKind;
+    let node = node.effective();
+    match &node.content {
+        NodeContent::Literal(_) | NodeContent::VarConstCall(_) => true,
+        NodeContent::UnaryOp(op) => {
+            !matches!(op.operator, TokenKind::PlusPlus | TokenKind::MinusMinus) && is_repeatable(&op.operand)
+        }
+        NodeContent::BinaryOp(op) => {
+            !crate::core::analyzer::Analyzer::is_assignment_operator(op.operator)
+                && is_repeatable(&op.left)
+                && (op.field_index.is_some()
+                    || match op.right.as_deref() {
+                        Some(right) => is_repeatable(right),
+                        None => false,
+                    })
+        }
+        _ => false,
+    }
 }
 
 pub struct Emitter<'a> {
@@ -63,6 +99,7 @@ pub struct Emitter<'a> {
     pub next_global_slot: u16,
     pub is_global_scope: bool,
     loop_stack: Vec<LoopContext>,
+    try_stack: Vec<TryContext>,
     pub functions: HashMap<u16, u64>,
     /// Number of hidden variables created for temporary method receivers.
     temporaries: u32,
@@ -89,6 +126,7 @@ impl<'a> Emitter<'a> {
             next_global_slot: 0,
             is_global_scope: true,
             loop_stack: Vec::new(),
+            try_stack: Vec::new(),
             functions: HashMap::new(),
             temporaries: 0,
         }
@@ -221,6 +259,7 @@ impl<'a> Emitter<'a> {
             next_local_slot: self.next_local_slot,
             is_global_scope: self.is_global_scope,
             loop_stack: std::mem::take(&mut self.loop_stack),
+            try_stack: std::mem::take(&mut self.try_stack),
         };
         self.next_local_slot = 0;
         self.is_global_scope = false;
@@ -234,6 +273,7 @@ impl<'a> Emitter<'a> {
         self.next_local_slot = outer.next_local_slot;
         self.is_global_scope = outer.is_global_scope;
         self.loop_stack = outer.loop_stack;
+        self.try_stack = outer.try_stack;
     }
 
     /// Index under which the VM knows the checker function of `enum_name`.
@@ -264,7 +304,7 @@ impl<'a> Emitter<'a> {
     /// assignment. Leaves the old value (postfix) or the new value (prefix) on the stack.
     pub fn emit_reference_step(
         &mut self,
-        reference: &crate::nodes::node::Node,
+        reference: &Node,
         increment: bool,
         postfix: bool,
     ) -> Result<(), InternalError> {
@@ -291,7 +331,7 @@ impl<'a> Emitter<'a> {
     /// the owner of an attribute: a variable (`ReferenceOf`), a reference (`this`, `r`,
     /// `*r`), an attribute (`FieldRef`) or an element (`ElementRef`) of one of them, or a
     /// temporary value, stored in a hidden variable first.
-    pub fn emit_place_ref(&mut self, node: &crate::nodes::node::Node) -> Result<(), InternalError> {
+    pub fn emit_place_ref(&mut self, node: &Node) -> Result<(), InternalError> {
         let target = node.effective();
         if target.info.associated_type.kind == TypeBytecode::Reference {
             return target.emit(self);
@@ -301,7 +341,7 @@ impl<'a> Emitter<'a> {
 
     /// Like [`Self::emit_place_ref`], but a place that holds a reference is designated
     /// itself, not what its reference designates (`&list_of_references[0]`).
-    pub fn emit_slot_ref(&mut self, node: &crate::nodes::node::Node) -> Result<(), InternalError> {
+    pub fn emit_slot_ref(&mut self, node: &Node) -> Result<(), InternalError> {
         use crate::utils::token::TokenKind;
         let target = node.effective();
         match &target.content {
@@ -334,19 +374,69 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Prepares a place that is read then written. When it depends on expressions that must be
+    /// evaluated only once (the indexes of `grid[next()][0]`, the reference of `*next()`),
+    /// stores them in hidden variables and returns the same place using them.
+    pub fn settle_place(&mut self, place: &Node) -> Result<Option<Node>, InternalError> {
+        if is_repeatable(place) {
+            return Ok(None);
+        }
+        let mut settled = place.clone();
+        self.settle_expressions(&mut settled)?;
+        Ok(Some(settled))
+    }
+
+    fn settle_expressions(&mut self, place: &mut Node) -> Result<(), InternalError> {
+        use crate::utils::token::TokenKind;
+        match &mut place.content {
+            NodeContent::BinaryOp(op) if op.field_index.is_some() => self.settle_expressions(&mut op.left),
+            NodeContent::BinaryOp(op) if op.operator == TokenKind::LeftBracket => {
+                self.settle_expressions(&mut op.left)?;
+                match &mut op.right {
+                    Some(index) => self.settle_value(index),
+                    None => Ok(()),
+                }
+            }
+            NodeContent::UnaryOp(op) if op.operator == TokenKind::Star => self.settle_value(&mut op.operand),
+            _ if place.info.associated_type.kind == TypeBytecode::Reference => self.settle_value(place),
+            _ => Ok(()),
+        }
+    }
+
+    /// Evaluates `node` into a hidden variable that replaces it, unless evaluating it again
+    /// makes no difference.
+    fn settle_value(&mut self, node: &mut Node) -> Result<(), InternalError> {
+        if is_repeatable(node) {
+            return Ok(());
+        }
+        node.emit(self)?;
+        let (_, name) = self.store_named_temporary()?;
+        node.content = NodeContent::VarConstCall(NodeVarConstCall::new(name));
+        node.info.optimized_result = None;
+        if let Some(target) = node.info.coerce_to.take() {
+            node.info.associated_type = target;
+        }
+        Ok(())
+    }
+
     /// Pops the value on the stack into a new hidden variable of the current scope.
     pub fn store_temporary(&mut self) -> Result<VariableEntry, InternalError> {
+        Ok(self.store_named_temporary()?.0)
+    }
+
+    fn store_named_temporary(&mut self) -> Result<(VariableEntry, String), InternalError> {
         self.temporaries += 1;
-        let entry = self.declare_variable(&format!("@temporary{}", self.temporaries));
+        let name = format!("@temporary{}", self.temporaries);
+        let entry = self.declare_variable(&name);
         self.write_op(ApicaBytecode::DeclareVar)?;
         self.write_u16(entry.slot)?;
         self.write_bool(entry.is_global)?;
-        Ok(entry)
+        Ok((entry, name))
     }
 
     /// Emits `node` as a statement: a value it leaves on the stack is popped, so loops
     /// and function bodies keep the stack balanced.
-    pub fn emit_statement(&mut self, node: &crate::nodes::node::Node) -> Result<(), InternalError> {
+    pub fn emit_statement(&mut self, node: &Node) -> Result<(), InternalError> {
         node.emit(self)?;
         if node.leaves_value_as_statement() {
             self.write_op(ApicaBytecode::Pop)?;
@@ -588,10 +678,68 @@ impl<'a> Emitter<'a> {
         self.functions.insert(func_index, start_offset);
     }
 
+    /// Opens the code protected by the handler of a `try`; `finally_body` runs when it is
+    /// left by a jump.
+    pub fn push_try(&mut self, finally_body: Option<Rc<Node>>) {
+        self.try_stack.push(TryContext {
+            finally_body,
+            scopes: self.scopes.len(),
+            loops: self.loop_stack.len(),
+        });
+    }
+
+    pub fn pop_try(&mut self) {
+        self.try_stack.pop();
+    }
+
+    /// Index of the first `try` inside the innermost loop.
+    fn tries_of_loop(&self) -> usize {
+        self.try_stack.iter().position(|t| t.loops >= self.loop_stack.len()).unwrap_or(self.try_stack.len())
+    }
+
+    /// Whether a `return` has `finally` blocks to run.
+    pub fn returns_through_finally(&self) -> bool {
+        self.try_stack.iter().any(|t| t.finally_body.is_some())
+    }
+
+    /// Emits what a `return` does before it leaves the function: the `finally` blocks
+    /// around it.
+    pub fn leave_every_try(&mut self) -> Result<(), InternalError> {
+        self.leave_tries(0)
+    }
+
+    /// Closes the handlers of the `try` from the innermost one to `first`, and emits their
+    /// `finally` blocks where they are left. Each block sees the variables, the loops and the
+    /// handlers around its `try`, not those of the jump. Nothing is emitted without a
+    /// `finally`: the runtime discards the handlers that a jump leaves.
+    fn leave_tries(&mut self, first: usize) -> Result<(), InternalError> {
+        if self.try_stack[first..].iter().all(|t| t.finally_body.is_none()) {
+            return Ok(());
+        }
+        let left = self.try_stack.split_off(first);
+        for (i, context) in left.iter().enumerate().rev() {
+            self.write_op(ApicaBytecode::TryEnd)?;
+            let Some(body) = &context.finally_body else {
+                continue;
+            };
+            let scopes = self.scopes.split_off(context.scopes);
+            let loops = self.loop_stack.split_off(context.loops);
+            self.try_stack.extend_from_slice(&left[..i]);
+            let result = self.emit_statement(body);
+            self.try_stack.truncate(first);
+            self.loop_stack.extend(loops);
+            self.scopes.extend(scopes);
+            result?;
+        }
+        self.try_stack.extend(left);
+        Ok(())
+    }
+
     pub fn register_break(&mut self) -> Result<(), InternalError> {
         if self.loop_stack.is_empty() {
             return Ok(());
         }
+        self.leave_tries(self.tries_of_loop())?;
         self.write_op(ApicaBytecode::Jump)?;
         let patch = self.emit_jump_placeholder()?;
         if let Some(top) = self.loop_stack.last_mut() {
@@ -601,6 +749,7 @@ impl<'a> Emitter<'a> {
     }
 
     pub fn emit_continue(&mut self) -> Result<(), InternalError> {
+        self.leave_tries(self.tries_of_loop())?;
         let Some(top) = self.loop_stack.last() else {
             return Ok(());
         };

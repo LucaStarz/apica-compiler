@@ -28,6 +28,16 @@ impl NodeUnaryOperation {
     }
 
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
+        // `++a[f()]` reads and writes `a[f()]`: `f` is called once, before.
+        if matches!(self.operator, TokenKind::PlusPlus | TokenKind::MinusMinus)
+            && let Some(settled) = emitter.settle_place(&self.operand)?
+        {
+            return Self { operator: self.operator, operand: Box::new(settled) }.emit_settled(emitter);
+        }
+        self.emit_settled(emitter)
+    }
+
+    fn emit_settled(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
         // `&instance.attribute`, `&list[i]`: a reference following the attribute or the index.
         if self.operator == TokenKind::Ampersand && matches!(self.operand.content, NodeContent::BinaryOp(_)) {
             return emitter.emit_slot_ref(&self.operand);

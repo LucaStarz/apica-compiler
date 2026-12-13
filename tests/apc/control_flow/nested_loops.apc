@@ -1,0 +1,100 @@
+specs {
+    id: "test_nested_loops",
+    title: "Test Nested Loops",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func is_prime(n: uint!): bool! {
+    if (n < 2) return false
+    for (var d: uint! = 2; d * d <= n; d++) if (n % d == 0) return false
+    return true
+}
+
+// Leaves two loops at once.
+func find_pair(values: list<int!>!, target: int!): string! {
+    for (var i: uint! = 0; i < values.length(); i++) {
+        for (var j: uint! = i + 1; j < values.length(); j++) {
+            if (values[i] + values[j] == target) return $"{i},{j}"
+        }
+    }
+    return "none"
+}
+
+func gcd(first: int!, second: int!): int! {
+    var a: int! = first
+    var b: int! = second
+    while (b != 0) {
+        const rest: int! = a % b
+        a = b
+        b = rest
+    }
+    return a
+}
+
+entry init {
+    var primes: list<uint!>! = []
+    for (var n: uint! = 0; primes.length() < 8; n++) if (is_prime(n)) primes.push(n)
+    assert_true(primes as string == "[2, 3, 5, 7, 11, 13, 17, 19]", "prime numbers")
+
+    assert_true(find_pair([1, 4, 6, 9], 10) == "0,3" && find_pair([1, 2], 10) == "none", "return from two loops")
+    assert_true(gcd(84, 36) == 12 && gcd(7, 5) == 1, "while")
+
+    // `break` and `continue` act on the innermost loop.
+    var trace: string! = ""
+    for (var i: int! = 0; i < 3; i++) {
+        for (var j: int! = 0; j < 5; j++) {
+            if (j == 1) continue
+            if (j == 3) break
+            trace += $"{i}{j} "
+        }
+        if (i == 1) break
+    }
+    assert_true(trace == "00 02 10 12 ", "innermost loop")
+
+    // Mixed loops.
+    trace = ""
+    const rows: list<list<int!>!>! = [[1, 2], [], [3]]
+    foreach (const row in rows) {
+        var index: uint! = 0
+        while (true) {
+            if (index >= row.length()) break
+            foreach (const step in 0..row[index]) trace += step as string
+            index++
+        }
+        trace += ";"
+    }
+    assert_true(trace == "001;;012;", "foreach, while and range")
+
+    // Counting down, and loops that never run.
+    var countdown: string! = ""
+    for (var i: int! = 3; i > 0; i--) countdown += i as string
+    assert_true(countdown == "321", "counting down")
+    for (var i: int! = 0; i < 0; i++) assert_true(false, "for that never runs")
+    while (countdown.is_empty()) assert_true(false, "while that never runs")
+
+    // Bubble sort, against `sort`.
+    var values: list<int!>! = [5, -2, 9, 0, 5, 1]
+    var expected = values
+    expected.sort()
+    for (var end: uint! = values.length(); end > 1; end--) {
+        for (var i: uint! = 1; i < end; i++) {
+            if (values[i - 1] > values[i]) {
+                const swapped: int! = values[i]
+                values[i] = values[i - 1]
+                values[i - 1] = swapped
+            }
+        }
+    }
+    assert_true(values == expected, $"bubble sort: {values}")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

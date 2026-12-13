@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::io::Write;
+use std::rc::Rc;
 use apica_common::bytecodes::{ApicaBytecode, BuiltinMethodBytecode, TypeBytecode};
 use apica_common::utils::InternalError;
 use crate::core::analyzer::Analyzer;
@@ -118,10 +119,13 @@ impl NodeTryCatch {
     }
 
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
+        let finally_body = self.finally_body.as_ref().map(|body| Rc::new((**body).clone()));
         emitter.write_op(ApicaBytecode::TryBegin)?;
         let catch_dispatch_patch = emitter.emit_jump_placeholder()?;
 
+        emitter.push_try(finally_body.clone());
         emitter.emit_statement(&self.try_body)?;
+        emitter.pop_try();
 
         emitter.write_op(ApicaBytecode::TryEnd)?;
         emitter.write_op(ApicaBytecode::Jump)?;
@@ -130,6 +134,7 @@ impl NodeTryCatch {
         emitter.patch_jump(catch_dispatch_patch)?;
 
         let mut end_patches = Vec::with_capacity(self.catches.len());
+        let mut guard_patches = Vec::new();
         for clause in &self.catches {
             let mut next_clause_patch = None;
 
@@ -156,7 +161,17 @@ impl NodeTryCatch {
                 emitter.write_op(ApicaBytecode::Pop)?;
             }
 
-            emitter.emit_statement(&clause.body)?;
+            // An error thrown by the clause also goes through `finally`.
+            if finally_body.is_some() {
+                emitter.write_op(ApicaBytecode::TryBegin)?;
+                guard_patches.push(emitter.emit_jump_placeholder()?);
+                emitter.push_try(finally_body.clone());
+                emitter.emit_statement(&clause.body)?;
+                emitter.pop_try();
+                emitter.write_op(ApicaBytecode::TryEnd)?;
+            } else {
+                emitter.emit_statement(&clause.body)?;
+            }
             emitter.write_exit_scope()?;
 
             emitter.write_op(ApicaBytecode::Jump)?;
@@ -167,7 +182,11 @@ impl NodeTryCatch {
             }
         }
 
-        // No clause matched: run `finally`, then rethrow. The error is parked in a hidden
+        for patch in guard_patches {
+            emitter.patch_jump(patch)?;
+        }
+
+        // No clause matched, or one threw: run `finally`, then rethrow. The error is parked in a hidden
         // local because statements of the `finally` body may leave values on the stack.
         if let Some(fb) = &self.finally_body {
             emitter.write_enter_scope()?;

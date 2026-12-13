@@ -1,0 +1,76 @@
+specs {
+    id: "test_short_circuit",
+    title: "Test Short-Circuit Evaluation",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+var calls: list<string!>! = []
+
+func yes(name: string!): bool! {
+    calls.push(name)
+    return true
+}
+
+func no(name: string!): bool! {
+    calls.push(name)
+    return false
+}
+
+// The operands evaluated since the last call, in order.
+func evaluated(): string! {
+    const names: string! = calls.join("")
+    calls.clear()
+    return names
+}
+
+func pick(value: int!): int! {
+    calls.push(value as string)
+    return value
+}
+
+entry init {
+    // The right operand only runs when the left one does not decide.
+    assert_true(!(no("a") && yes("b")) && evaluated() == "a", "false && is not evaluated further")
+    assert_true((yes("a") && yes("b")) && evaluated() == "ab", "true && evaluates the right operand")
+    assert_true((yes("a") || no("b")) && evaluated() == "a", "true || is not evaluated further")
+    assert_true(!(no("a") || no("b")) && evaluated() == "ab", "false || evaluates the right operand")
+
+    // Chains.
+    assert_true(!(yes("a") && no("b") && yes("c")) && evaluated() == "ab", "&& chain stops at the first false")
+    assert_true((no("a") || yes("b") || yes("c")) && evaluated() == "ab", "|| chain stops at the first true")
+    assert_true((no("a") && yes("b") || yes("c")) && evaluated() == "ac", "&& in ||")
+    assert_true(!((yes("a") || yes("b")) && no("c")) && evaluated() == "ac", "|| in &&")
+
+    // The usual guard: the second test would throw without the first one.
+    const values: list<int!>! = []
+    assert_true(values.is_empty() || values[0] == 1, "guarded index with ||")
+    assert_true(!(values.length() > 0 && values[0] == 1), "guarded index with &&")
+
+    // A ternary evaluates only the branch it takes.
+    assert_true((? yes("a") : pick(1) : pick(2)) == 1 && evaluated() == "a1", "ternary, true")
+    assert_true((? no("a") : pick(1) : pick(2)) == 2 && evaluated() == "a2", "ternary, false")
+
+    // Conditions of `if` and `while`.
+    if (no("a") && yes("b")) assert_true(false, "if condition")
+    assert_true(evaluated() == "a", "if evaluates its condition once")
+    var left: int! = 2
+    while (left > 0 && yes("w")) left--
+    assert_true(evaluated() == "ww", "while evaluates its condition at each step")
+
+    // Arguments and operands run from left to right.
+    const sum: int! = pick(1) + pick(2) * pick(3)
+    assert_true(sum == 7 && evaluated() == "123", "operands from left to right")
+    const list_of: list<int!>! = [pick(3), pick(1), pick(2)]
+    assert_true(list_of[2] == 2 && evaluated() == "312", "elements from left to right")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

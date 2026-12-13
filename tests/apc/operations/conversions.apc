@@ -1,0 +1,66 @@
+specs {
+    id: "test_conversions",
+    title: "Test Conversions at Run Time",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func opaque(value: any): any { return value }
+
+func error_of(action: function<null>!): string! {
+    try {
+        action()
+    } catch (e: error) {
+        return e.name()
+    }
+    return "none"
+}
+
+entry init {
+    // Between numbers.
+    const negative: int! = opaque(-3) as int!
+    const big: float! = opaque(2.9) as float!
+    assert_true(big as int! == 2 && -2.9 as int! == -2, "a float is cut towards 0")
+    assert_true(negative as float! == -3.0, "int to float")
+    assert_true(negative as string == "-3" && big as string == "2.9", "numbers to string")
+    assert_true((negative + 5) as uint! == 2, "int to uint")
+
+    // Characters and their codes.
+    const letter: char! = 'é'
+    assert_true(letter as uint! == 233 && (letter as uint!) as char! == 'é', "char to uint and back")
+    assert_true('a' as string! == "a", "char to string")
+
+    // Booleans, lists and dictionaries as text.
+    assert_true(true as string == "true", "bool to string")
+    assert_true([1, 2] as string == "[1, 2]" && ["a": 1] as string == "[a: 1]", "collections to string")
+
+    // `any` keeps the value and its type.
+    const mixed: list<any>! = [1, "two", 3.5, null, 'c']
+    assert_true((mixed[1] as string!) + "!" == "two!", "string out of any")
+    assert_true((mixed[2] as float!) * 2 == 7.0, "float out of any")
+    assert_true(mixed[3] == null, "null in a list of any")
+
+    // Elements are converted with their list.
+    const floats = [1, 2, 3] as list<float!>!
+    assert_true(floats.sum() == 6.0 && floats[2] / 2 == 1.5, "list of int to list of float")
+    const prices = ["a": 5] as dict<string!, float!>!
+    assert_true(prices["a"] / 2 == 2.5, "dictionary of int to dictionary of float")
+    const rows = [[1], [2, 3]] as list<list<float!>!>!
+    assert_true(rows[1][1] / 2 == 1.5, "nested lists")
+
+    // Impossible conversions throw.
+    assert_true(error_of(lambda() { APICA::LognInfo(opaque("abc") as int!) }) != "none", "text to int")
+    assert_true(error_of(lambda() { APICA::LognInfo(opaque(null) as int!) }) != "none", "null to a type that refuses it")
+    assert_true(error_of(lambda() { APICA::LognInfo(opaque([1]) as dict<string!, int!>!) }) != "none", "list to dict")
+    assert_true(error_of(lambda() { APICA::LognInfo(opaque(4) as int!) }) == "none", "a valid conversion")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

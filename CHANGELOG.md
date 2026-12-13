@@ -43,6 +43,12 @@ Requires `apica-common` 0.12.0.
   invalid bytecode.
 - An instance can be modified through a reference held by an attribute or a collection, even
   a constant one: it was refused.
+- `finally` also runs when a `return`, `break` or `continue` leaves the `try` or a `catch`,
+  and when a `catch` throws: it was skipped.
+- `value?.method()` is null when the value is null, without evaluating the arguments: it
+  threw a `NullMethodError`.
+- `list[f()] += 1`, `list[f()]++` and `grid[f()][0] = v` call `f` once: they called it twice.
+- `numbers as list<float!>!` converts the numbers of the collection (in `apica-common`).
 
 ## [0.11.0]
 

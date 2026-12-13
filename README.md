@@ -143,6 +143,12 @@ branch has its own variables. A case value can be any expression (`switch (true)
 conditions as cases works); one that cannot match the type of the value, or a repeated
 constant, is a compile error.
 
+### Leaving a `try`
+
+`finally` runs however its `try` is left: at its end, after a `catch`, when an error goes
+through it, and before a `return`, `break` or `continue` that leaves it. The value of the
+`return` is computed before.
+
 ### Null values
 
 ```apica
@@ -153,7 +159,9 @@ const level = cached ?? load_level() ?? 1
 `value ?? fallback` is the value, or the fallback when the value is null. The fallback is only
 evaluated when it is needed, and must have the type of the value. The result cannot be null
 when the fallback cannot. `??` binds less than every other operator but the assignments:
-`a ?? b + 1` is `a ?? (b + 1)`. A missing key of a dict is still a `KeyError`, not `null`.
+`a ?? b + 1` is `a ?? (b + 1)`. `name?.to_upper()` is null when `name` is, instead of
+throwing; `?.` calls the builtin methods, not those of the structures. A missing key of a
+dict is still a `KeyError`, not `null`.
 
 ### Foreach
 

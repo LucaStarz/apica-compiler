@@ -1,0 +1,103 @@
+specs {
+    id: "test_nested_data",
+    title: "Test Nested Data",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+enum Slot { Head, Hand }
+
+struct Item {
+    public var name: string!
+    public var tags: list<string!>! = []
+    constructor(name: string!) { this.name = name }
+    public func tag(text: string!) { this.tags.push(text) }
+}
+
+struct Player {
+    public var name: string!
+    public var bag: list<struct<Item>!>! = []
+    public var worn: dict<enum<Slot>!, struct<Item>!>! = [:]
+    public var position: list<float!>! = [0.0, 0.0]
+    constructor(name: string!) { this.name = name }
+
+    public func take(item: struct<Item>!) { this.bag.push(item) }
+    public func wear(slot: enum<Slot>!, index: int!) {
+        this.worn[slot] = this.bag[index]
+        this.bag.remove_at(index)
+    }
+}
+
+struct World {
+    public var players: dict<string!, struct<Player>!>! = [:]
+    public var map: list<list<int!>!>! = []
+    constructor() {}
+}
+
+global var world: struct<World>! = World()
+
+entry init {
+    var zoe = Player("Zoe")
+    zoe.take(Item("hat"))
+    zoe.take(Item("sword"))
+    zoe.take(Item("apple"))
+    zoe.bag[1].tag("sharp")
+    zoe.bag[1].tags.push("old")
+    assert_true(zoe.bag[1].tags as string == "[sharp, old]", "list in an element of a list")
+
+    zoe.wear(Slot.Hand, 1)
+    zoe.wear(Slot.Head, 0)
+    assert_true(zoe.bag.length() == 1 && zoe.worn.length() == 2, "moved from a list to a dictionary")
+    assert_true(zoe.worn[Slot.Hand].tags[0] == "sharp", "structure in a dictionary")
+    zoe.worn[Slot.Hand].name = "long sword"
+    zoe.worn[Slot.Hand].tags[0] += "!"
+    assert_true(zoe.worn[Slot.Hand].name == "long sword" && zoe.worn[Slot.Hand].tags[0] == "sharp!", "modified in place")
+
+    // Put in the world, it is a copy.
+    world.players["zoe"] = zoe
+    world.players["ali"] = Player("Ali")
+    zoe.position[0] = 5.0
+    assert_true(world.players["zoe"].position[0] == 0.0, "the world has its own copy")
+    world.players["ali"].position[1] -= 2.5
+    world.players["ali"].take(Item("map"))
+    assert_true(world.players["ali"].position[1] == -2.5 && world.players["ali"].bag[0].name == "map", "through a global")
+    assert_true(world.players["zoe"].position[1] == 0.0, "defaults are not shared between instances")
+
+    // A reference deep in the data.
+    const tags = &world.players["zoe"].worn[Slot.Hand].tags
+    tags.push("magic")
+    assert_true(world.players["zoe"].worn[Slot.Hand].tags.length() == 3, "reference to a nested list")
+    assert_true(zoe.worn[Slot.Hand].tags.length() == 2, "the original does not change")
+
+    foreach (const name, player in &world.players) player.name = name.to_upper()
+    assert_true(world.players["ali"].name == "ALI" && world.players["zoe"].name == "ZOE", "foreach by reference")
+
+    // Grids.
+    foreach (const y in 0..3) {
+        var row: list<int!>! = []
+        foreach (const x in 0..4) row.push((x * y) as int!)
+        world.map.push(row)
+    }
+    world.map[1][2] = -1
+    assert_true(world.map as string == "[[0, 0, 0, 0], [0, 1, -1, 3], [0, 2, 4, 6]]", "grid")
+    foreach (const row in &world.map) row.reverse()
+    assert_true(world.map[2] as string == "[6, 4, 2, 0]", "rows modified in place")
+
+    // Equality goes through everything, and so does the serialization.
+    const copy = world
+    assert_true(copy == world, "equal copies")
+    const loaded = world.serialize().deserialize() as struct<World>!
+    assert_true(loaded == world, "round trip")
+    world.players["zoe"].worn[Slot.Hand].tags.clear()
+    assert_true(copy != world && loaded == copy, "different once modified")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

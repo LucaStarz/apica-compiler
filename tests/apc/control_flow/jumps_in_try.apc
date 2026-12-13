@@ -1,0 +1,243 @@
+specs {
+    id: "test_jumps_in_try",
+    title: "Test Jumps Out Of Try",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+var steps: list<string!>! = []
+
+// The steps recorded since the last call.
+func taken(): string! {
+    const text: string! = steps.join(" ")
+    steps.clear()
+    return text
+}
+
+func return_in_try(): int! {
+    try {
+        steps.push("try")
+        return 1
+    } catch (e: error) {
+        steps.push("catch")
+    } finally {
+        steps.push("finally")
+    }
+    return 2
+}
+
+func return_in_catch(): int! {
+    try {
+        throw error("Oops")
+    } catch (e: Oops) {
+        return 10
+    } finally {
+        steps.push("finally")
+    }
+    return 20
+}
+
+func return_in_nested(): int! {
+    try {
+        try {
+            return 5
+        } catch (e: KeyError) {
+            steps.push("wrong")
+        } finally {
+            steps.push("inner")
+        }
+    } catch (e: KeyError) {
+        steps.push("wrong")
+    } finally {
+        steps.push("outer")
+    }
+    return 6
+}
+
+// The value is computed before `finally` runs.
+func value_before(): int! {
+    var n: int! = 1
+    try {
+        return n
+    } catch (e: error) {
+        return -1
+    } finally {
+        n = 99
+        steps.push(n as string)
+    }
+}
+
+// Names of the `try` body do not hide those that `finally` sees.
+func shadowed(): string! {
+    const name: string! = "outer"
+    try {
+        const name: string! = "inner"
+        if (name == "inner") return name
+    } catch (e: error) {
+        steps.push("wrong")
+    } finally {
+        steps.push(name)
+    }
+    return "end"
+}
+
+// A `finally` left by an error does not run twice.
+func throw_in_finally() {
+    try {
+        return
+    } catch (e: error) {
+        steps.push("wrong")
+    } finally {
+        steps.push("once")
+        throw error("FromFinally")
+    }
+}
+
+// A loop in a `finally` reached by a `break` is not the one that is left.
+func loop_in_finally(): int! {
+    var total: int! = 0
+    while (true) {
+        try {
+            for (var i: int! = 0; i < 5; i++) {
+                try {
+                    if (i == 2) break
+                } catch (e: error) {
+                    steps.push("wrong")
+                } finally {
+                    foreach (const n in 0..10) {
+                        if (n == 3) break
+                        total++
+                    }
+                }
+            }
+            break
+        } catch (e: error) {
+            steps.push("wrong")
+        } finally {
+            total += 100
+        }
+    }
+    return total
+}
+
+func fail(depth: int!) {
+    if (depth == 0) throw error("DeepError", "bottom")
+    fail(depth - 1)
+    steps.push("never")
+}
+
+func cleanup(depth: int!) {
+    try {
+        fail(depth)
+    } catch (e: KeyError) {
+        steps.push("wrong")
+    } finally {
+        steps.push("cleanup")
+    }
+}
+
+entry init {
+    assert_true(return_in_try() == 1 && taken() == "try finally", "return in try")
+    assert_true(return_in_catch() == 10 && taken() == "finally", "return in catch")
+    assert_true(return_in_nested() == 5 && taken() == "inner outer", "return through two finally")
+
+    assert_true(value_before() == 1 && taken() == "99", "value computed before finally")
+    assert_true(shadowed() == "inner" && taken() == "outer", "names seen by finally")
+    assert_true(loop_in_finally() == 109 && taken() == "", "loops in finally")
+    try {
+        throw_in_finally()
+        assert_true(false, "finally must throw")
+    } catch (e: FromFinally) {
+        assert_true(taken() == "once", "throw in finally after a return")
+    }
+
+    // Loops: `finally` runs at each step, and the loop goes on as asked.
+    var sum: int! = 0
+    for (var i: int! = 0; i < 10; i++) {
+        try {
+            if (i == 1) continue
+            if (i == 3) break
+            sum += i
+        } catch (e: KeyError) {
+            steps.push("wrong")
+        } finally {
+            steps.push(i as string)
+        }
+    }
+    assert_true(sum == 2 && taken() == "0 1 2 3", "break and continue in a for")
+
+    foreach (const n in [1, 2, 3, 4]) {
+        try {
+            if (n % 2 == 0) throw error("Even")
+            steps.push($"{n}")
+        } catch (e: Even) {
+            if (n == 4) break
+            continue
+        } finally {
+            steps.push("f")
+        }
+        steps.push("end")
+    }
+    assert_true(taken() == "1 f end f 3 f end f", "break and continue in a catch")
+
+    // A try after one that was left early still catches its own errors.
+    var caught: int! = 0
+    for (var i: int! = 0; i < 100; i++) {
+        try {
+            if (i % 2 == 0) continue
+            throw error("Odd")
+        } catch (e: Odd) {
+            caught++
+        }
+    }
+    assert_true(caught == 50, "handlers are removed by the jumps")
+
+    // Errors go through the calls up to the first handler.
+    try {
+        cleanup(5)
+        assert_true(false, "cleanup must throw")
+    } catch (e: DeepError) {
+        assert_true(e.details() == "bottom", "error through the calls")
+        steps.push("caught")
+    }
+    assert_true(taken() == "cleanup caught", "finally before the outer catch")
+
+    // An error in a catch replaces the first one, after `finally`.
+    var name: string! = ""
+    try {
+        try {
+            throw error("First")
+        } catch (e: First) {
+            throw error("Second")
+        } finally {
+            steps.push("finally")
+        }
+    } catch (e: error) {
+        name = e.name()
+    }
+    assert_true(name == "Second" && taken() == "finally", "throw in a catch")
+
+    // An error in `finally` replaces the one going through.
+    try {
+        try {
+            throw error("First")
+        } catch (e: KeyError) {
+            steps.push("wrong")
+        } finally {
+            throw error("Last")
+        }
+    } catch (e: error) {
+        name = e.name()
+    }
+    assert_true(name == "Last", "throw in finally")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

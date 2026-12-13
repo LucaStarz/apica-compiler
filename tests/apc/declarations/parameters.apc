@@ -1,0 +1,98 @@
+specs {
+    id: "test_parameters",
+    title: "Test Parameters",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+struct Point {
+    public var x: int!
+    public var y: int!
+    constructor(x: int!, y: int!) { this.x = x; this.y = y }
+}
+
+global var created: int! = 0
+
+func next_id(): int! {
+    created++
+    return created
+}
+
+func box(width: int!, height: int! = 2, depth: int! = 3): string! {
+    return $"{width}x{height}x{depth}"
+}
+
+func tagged(value: string!, id: int! = next_id()): string! { return $"{value}{id}" }
+
+func joined(separator: string!, parts<string!>): string! { return parts.join(separator) }
+
+func half(x: float!): float! { return x / 2 }
+
+func change_list(values: list<int!>!): int! {
+    values[0] = 100
+    return values[0]
+}
+func change_dict(values: dict<string!, int!>!) { values["new"] = 1 }
+func change_point(point: struct<Point>!) { point.x = 100 }
+
+func set_list(values: reference<list<int!>!>!) { values.push(4) }
+func set_dict(values: reference<dict<string!, int!>!>!) { (*values)["new"] = 1 }
+func set_point(point: reference<struct<Point>!>!) { point.x = 100 }
+func swap(a: reference<int!>!, b: reference<int!>!) {
+    const kept: int! = *a
+    *a = *b
+    *b = kept
+}
+
+func or_default(value: int): int! { return value ?? -1 }
+
+entry init {
+    // Default values, by position or by name, in any order.
+    assert_true(box(1) == "1x2x3" && box(1, 5) == "1x5x3" && box(1, 5, 6) == "1x5x6", "by position")
+    assert_true(box(1, depth: 9) == "1x2x9", "a default skipped by name")
+    assert_true(box(depth: 7, width: 8) == "8x2x7", "only by name")
+    assert_true(tagged("a") == "a1" && tagged("b") == "b2", "the default is evaluated at each call")
+    assert_true(tagged("c", 9) == "c9" && created == 2, "and only when it is used")
+
+    // Variadic parameters.
+    assert_true(joined("-", "a", "b", "c") == "a-b-c", "several values")
+    assert_true(joined("-", "a") == "a" && joined("-") == "", "one or no value")
+
+    // Arguments take the type of the parameter.
+    assert_true(half(3) == 1.5, "integer given to a float parameter")
+    assert_true(or_default(null) == -1 && or_default(0) == 0, "nullable parameter")
+
+    // Values are copied.
+    var numbers: list<int!>! = [1, 2, 3]
+    var ages: dict<string!, int!>! = ["zoe": 30]
+    var point = Point(1, 2)
+    assert_true(change_list(numbers) == 100 && numbers[0] == 1, "list copied")
+    change_dict(ages)
+    assert_true(!ages.has_key("new"), "dictionary copied")
+    change_point(point)
+    assert_true(point.x == 1, "structure copied")
+
+    // References are not.
+    set_list(&numbers)
+    set_dict(&ages)
+    set_point(&point)
+    assert_true(numbers.length() == 4 && ages["new"] == 1 && point.x == 100, "references")
+    swap(&point.x, &point.y)
+    swap(&numbers[0], &numbers[3])
+    assert_true(point.x == 2 && point.y == 100 && numbers as string == "[4, 2, 3, 1]", "swap")
+
+    // Assignments copy as well.
+    var copy = numbers
+    copy.push(5)
+    assert_true(numbers.length() == 4 && copy.length() == 5, "assigned list copied")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}
