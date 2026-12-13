@@ -338,6 +338,27 @@ entry init {
     if (move.x != 40.0 || move.y != 90.0) APICA::LogError("MoveRect: ", move.x, ", ", move.y)
     if (!move.hit_right || !move.hit_bottom || move.hit_left || move.hit_top) APICA::LogError("MoveRect sides")
 
+    // The same move in a map of tiles: 1 is solid, -1 is empty.
+    const tiles: list<int!>! = [-1, -1, 1, -1, -1, 1, 1, 1, 1]
+    const tile_move = APICA::MoveRectInTilemap(0, 0, 10, 10, 100, 100, tiles, 3, 16, 16, [1])
+    if (tile_move.x != 22.0 || tile_move.y != 22.0) APICA::LogError("MoveRectInTilemap: ", tile_move.x, ", ", tile_move.y)
+    if (!tile_move.hit_right || !tile_move.hit_bottom) APICA::LogError("MoveRectInTilemap sides")
+
+    // Animations: 4 frames from the frame 8, 10 each second.
+    if (APICA::GetAnimationFrame(8, 4, 10, 0.55, true) != 9) APICA::LogError("GetAnimationFrame looping")
+    if (APICA::GetAnimationFrame(8, 4, 10, 0.55, false) != 11) APICA::LogError("GetAnimationFrame")
+
+    // A camera kept in a level, then turned.
+    APICA::SetCameraBounds(0, 0, 100000, 100000)
+    APICA::SetCamera(0, 0, 2)
+    if (APICA::WorldToScreenX(10, 5) != 20.0 || APICA::WorldToScreenY(10, 5) != 10.0) APICA::LogError("SetCameraBounds")
+    APICA::SetCameraBounds(0, 0, 0, 0)
+    APICA::SetCameraRotation(APICA::PI)
+    APICA::SetCamera(50, 50, 1)
+    if (APICA::WorldToScreenX(60, 50) >= APICA::WorldToScreenX(50, 50)) APICA::LogError("SetCameraRotation")
+    APICA::SetCameraRotation(0)
+    APICA::ResetCamera()
+
     // Music: none is played.
     APICA::FadeMusic(0, 1.5)
     if (APICA::GetMusicLength() != null) APICA::LogError("GetMusicLength")

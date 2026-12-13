@@ -64,7 +64,7 @@ impl NodeBinaryOperation {
         };
         let supported = match &self.left.content {
             NodeContent::VarConstCall(_) => true,
-            NodeContent::BinaryOp(access) => access.field_index.is_some(),
+            NodeContent::BinaryOp(access) => access.is_stored_in_place(),
             _ => false,
         };
         if self.operator != TokenKind::LeftBracket || !supported {
@@ -106,9 +106,15 @@ impl NodeBinaryOperation {
             && match &index_op.left.content {
                 NodeContent::VarConstCall(_) => true,
                 NodeContent::UnaryOp(deref) => deref.operator == TokenKind::Star,
-                NodeContent::BinaryOp(access) => access.field_index.is_some(),
+                NodeContent::BinaryOp(access) => access.is_stored_in_place(),
                 _ => false,
             }
+    }
+
+    /// Whether this is an attribute (`instance.list`) or an element (`grid[y]`), which
+    /// [`Self::emit_store_container`] can write back.
+    fn is_stored_in_place(&self) -> bool {
+        self.field_index.is_some() || self.operator == TokenKind::LeftBracket && self.right.is_some()
     }
 
     /// Whether this is `instance.method(…)`.
@@ -133,6 +139,13 @@ impl NodeBinaryOperation {
             }
             NodeContent::BinaryOp(access) if access.field_index.is_some() => {
                 access.emit_field_store(emitter)?;
+                emitter.write_op(ApicaBytecode::Pop)?;
+                Ok(true)
+            }
+            // An element of another collection: `grid[y][x] = v`.
+            NodeContent::BinaryOp(access) if access.operator == TokenKind::LeftBracket => {
+                emitter.emit_slot_ref(container)?;
+                emitter.write_op(ApicaBytecode::Assign)?;
                 emitter.write_op(ApicaBytecode::Pop)?;
                 Ok(true)
             }
@@ -294,6 +307,14 @@ impl NodeBinaryOperation {
             emitter.write_op(ApicaBytecode::JumpIfTrue)?;
             let end_patch = emitter.emit_jump_placeholder()?;
             emitter.write_op(ApicaBytecode::Pop)?;
+            right.emit(emitter)?;
+            return emitter.patch_jump(end_patch);
+        }
+
+        if self.operator == TokenKind::QuestionQuestion {
+            self.left.emit(emitter)?;
+            emitter.write_op(ApicaBytecode::JumpIfNotNull)?;
+            let end_patch = emitter.emit_jump_placeholder()?;
             right.emit(emitter)?;
             return emitter.patch_jump(end_patch);
         }
@@ -539,6 +560,64 @@ impl NodeBinaryOperation {
         }
     }
 
+    /// `value ?? fallback`: the value, or the fallback when the value is null. The fallback
+    /// has the type of the value, and the result is null only if the fallback can be.
+    fn analyze_null_coalescing(
+        left: &Node,
+        right: &mut Node,
+        pos: Position,
+        info: &mut NodeInfo,
+        analyzer: &mut Analyzer,
+    ) {
+        let (value_info, fallback_info) = (&left.info, &right.effective().info);
+        info.associated_type = Analyzer::make_simple_type(TypeBytecode::Any, true);
+        // A builtin function that returns nothing has the type of `null`.
+        let has_no_value = |node: &Node| {
+            node.info.is_void
+                || node.info.associated_type.kind == TypeBytecode::Null
+                    && !matches!(node.content, NodeContent::Literal(_))
+        };
+        if has_no_value(left) || has_no_value(right.effective()) {
+            analyzer.report_error(pos, "Both operands of `??` must have a value");
+            return;
+        }
+        let value_type = &value_info.associated_type;
+        let fallback_type = fallback_info.associated_type.clone();
+        let literal = match &left.content {
+            NodeContent::Literal(literal) => Some(&literal.value),
+            _ => None,
+        };
+        // `null ?? fallback`, or a constant known to be null.
+        if value_type.kind == TypeBytecode::Null {
+            info.associated_type = fallback_type;
+            info.optimized_result = Some(Box::new(right.effective().clone()));
+            return;
+        }
+        if !value_type.is_nullable || literal.is_some_and(|value| !value.is_null()) {
+            analyzer.report_warning(
+                pos,
+                format!(
+                    "The fallback of `??` is never used: the value of type {} is never null",
+                    apica_common::operations::repr_type(value_type)
+                ),
+            );
+        }
+        let nullable = TypeValue { is_nullable: true, ..value_type.clone() };
+        if !Analyzer::is_type_compatible(&nullable, &fallback_type) {
+            analyzer.report_error(
+                right.position,
+                format!(
+                    "The fallback of `??` must be {}, got {}",
+                    apica_common::operations::repr_type(&nullable),
+                    apica_common::operations::repr_type(&fallback_type)
+                ),
+            );
+            return;
+        }
+        info.associated_type = TypeValue { is_nullable: fallback_type.is_nullable, ..nullable };
+        Analyzer::coerce(right, &info.associated_type);
+    }
+
     /// Whether `node` is `Alias::name`, a name exported by an imported file.
     pub(crate) fn is_imported_name(node: &Node) -> bool {
         matches!(&node.content, NodeContent::PackageCall(pkg)
@@ -653,10 +732,7 @@ impl NodeBinaryOperation {
                                 format!("Builtin method `{}` takes 0 arguments", fn_call.name),
                             );
                         }
-                        info.associated_type = Analyzer::make_simple_type(
-                            m_info.return_type,
-                            m_info.is_nullable || self.operator == TokenKind::QuestionDot,
-                        );
+                        info.associated_type = m_info.value_type(self.operator == TokenKind::QuestionDot);
                     } else {
                         analyzer.report_error(
                             right_node.position,
@@ -669,10 +745,7 @@ impl NodeBinaryOperation {
                     if let Some(m_info) = crate::utils::constants::lookup_builtin_method(&vc.name)
                         .filter(|m| m.bytecode.is_property())
                     {
-                        info.associated_type = Analyzer::make_simple_type(
-                            m_info.return_type,
-                            m_info.is_nullable || self.operator == TokenKind::QuestionDot,
-                        );
+                        info.associated_type = m_info.value_type(self.operator == TokenKind::QuestionDot);
                     } else {
                         analyzer.report_error(
                             right_node.position,
@@ -750,6 +823,11 @@ impl NodeBinaryOperation {
                     Analyzer::make_simple_type(TypeBytecode::Any, true)
                 }
             };
+            return Ok(());
+        }
+
+        if self.operator == TokenKind::QuestionQuestion {
+            Self::analyze_null_coalescing(&eff_left, right_node, pos, info, analyzer);
             return Ok(());
         }
 

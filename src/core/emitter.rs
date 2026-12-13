@@ -1,3 +1,4 @@
+use apica_common::bytecodes::debug::{DebugFunction, DebugInfo, DebugLine};
 use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
 use apica_common::utils::InternalError;
 use apica_common::values::{TypeValue, Value};
@@ -5,6 +6,17 @@ use std::collections::HashMap;
 use apica_common::bytecodes::format::{BYTECODE_VERSION, MAX_STRING_BYTES, MAX_TYPE_CHILDREN};
 use crate::nodes::compound::NodeCompound;
 use crate::nodes::node::NodeContent;
+use crate::utils::position::Position;
+use crate::utils::source::SourceText;
+
+/// A file of the program being emitted.
+pub struct EmittedModule<'a> {
+    /// Prefix of the internal names of its top-level declarations.
+    pub prefix: &'a str,
+    pub root: &'a NodeCompound,
+    /// Path and text of the file, for the debug information.
+    pub source: Option<(&'a str, &'a SourceText)>,
+}
 
 #[derive(Debug, Clone, Default)]
 struct LoopContext {
@@ -29,8 +41,14 @@ pub struct FunctionBodyContext {
     loop_stack: Vec<LoopContext>,
 }
 
-pub struct Emitter {
+pub struct Emitter<'a> {
     pub buffer: Vec<u8>,
+    /// Names and source lines of the code in `buffer`.
+    pub debug: DebugInfo,
+    /// Text of the file being emitted, `None` without debug information.
+    source: Option<&'a SourceText>,
+    /// Line of the source the next instructions come from, counted from 1.
+    current_line: Option<u32>,
     /// Lexical scopes, innermost last. `scopes[0]` holds the globals.
     scopes: Vec<HashMap<String, VariableEntry>>,
     /// Emitted index of each used function, by analyzer `func_index`. Unused functions
@@ -50,16 +68,19 @@ pub struct Emitter {
     temporaries: u32,
 }
 
-impl Default for Emitter {
+impl Default for Emitter<'_> {
     fn default() -> Self {
         Self::init()
     }
 }
 
-impl Emitter {
+impl<'a> Emitter<'a> {
     pub fn init() -> Self {
         Self {
             buffer: Vec::with_capacity(4096),
+            debug: DebugInfo::default(),
+            source: None,
+            current_line: None,
             scopes: vec![HashMap::new()],
             function_slots: HashMap::new(),
             enum_checker_slots: HashMap::new(),
@@ -79,18 +100,17 @@ impl Emitter {
     }
 
     #[cfg(test)]
-    pub fn emit_root(&mut self, root: &NodeCompound) -> Result<(), InternalError> {
-        self.emit_program(&[("", root)])
+    pub fn emit_root(&mut self, root: &'a NodeCompound) -> Result<(), InternalError> {
+        self.emit_program(&[EmittedModule { prefix: "", root, source: None }])
     }
 
-    /// Emits the modules of a program, given as `(name prefix, root)`, dependencies first
-    /// and the main file last: the globals of an imported file are initialized before
+    /// Emits the modules of a program, dependencies first and the main file last: the globals of an imported file are initialized before
     /// the code that imports it.
-    pub fn emit_program(&mut self, modules: &[(&str, &NodeCompound)]) -> Result<(), InternalError> {
+    pub fn emit_program(&mut self, modules: &[EmittedModule<'a>]) -> Result<(), InternalError> {
         // The VM numbers functions in emission order, across every module.
         let mut next_slot = 0u16;
-        for (_, root) in modules {
-            for node in &root.nodes {
+        for module in modules {
+            for node in &module.root.nodes {
                 match &node.content {
                     NodeContent::FunctionDecl(decl) if decl.is_used => {
                         self.function_slots.insert(decl.func_index, next_slot);
@@ -106,10 +126,14 @@ impl Emitter {
         }
 
         self.write_u64(BYTECODE_VERSION)?;
-        for (i, (prefix, root)) in modules.iter().enumerate() {
+        for (i, module) in modules.iter().enumerate() {
             let is_last = i + 1 == modules.len();
-            self.module_prefix = prefix.to_string();
-            for node in &root.nodes {
+            self.module_prefix = module.prefix.to_string();
+            self.source = module.source.map(|(path, text)| {
+                self.debug.files.push(path.to_string());
+                text
+            });
+            for node in &module.root.nodes {
                 // Only the end of the last module stops the program.
                 if !is_last && matches!(node.content, NodeContent::EndOfFile) {
                     continue;
@@ -118,6 +142,59 @@ impl Emitter {
             }
         }
         Ok(())
+    }
+
+    /// Runs `emit` for a node at `position`: its instructions, except those of the nodes
+    /// it contains, come from the line where it starts.
+    pub fn at_position(
+        &mut self,
+        position: Position,
+        emit: impl FnOnce(&mut Self) -> Result<(), InternalError>,
+    ) -> Result<(), InternalError> {
+        let outer = self.current_line;
+        // Nodes made by the compiler have no position: they keep the enclosing one.
+        if let Some(source) = self.source
+            && position != Position::empty()
+        {
+            self.current_line = Some(source.line_at_offset(position.start) + 1);
+        }
+        let result = emit(self);
+        self.current_line = outer;
+        result
+    }
+
+    /// Runs `emit` for a node written elsewhere (the default value of a parameter,
+    /// possibly in another file): its instructions come from the current line.
+    pub fn at_current_position(
+        &mut self,
+        emit: impl FnOnce(&mut Self) -> Result<(), InternalError>,
+    ) -> Result<(), InternalError> {
+        let source = self.source.take();
+        let result = emit(self);
+        self.source = source;
+        result
+    }
+
+    /// Names the code emitted since `start`, for the debug information.
+    pub fn name_code(&mut self, start: u64, name: impl Into<String>) {
+        self.debug.functions.push(DebugFunction {
+            name: name.into(),
+            start: start as u32,
+            end: self.current_offset() as u32,
+        });
+    }
+
+    fn record_line(&mut self) {
+        let Some(file) = self.debug.files.len().checked_sub(1) else {
+            return;
+        };
+        let file = file as u32;
+        // Code that no source line corresponds to (the checker of an enumeration).
+        let line = self.current_line.unwrap_or(0);
+        if self.debug.lines.last().is_none_or(|last| (last.file, last.line) != (file, line)) {
+            let offset = self.current_offset() as u32;
+            self.debug.lines.push(DebugLine { offset, file, line });
+        }
     }
 
     /// Key of the global `name` in `scopes[0]`: its internal name (`src/x::name`).
@@ -212,16 +289,23 @@ impl Emitter {
 
     /// Pushes a reference to the instance `node` designates, the receiver of a method or
     /// the owner of an attribute: a variable (`ReferenceOf`), a reference (`this`, `r`,
-    /// `*r`), an attribute of one of them (`FieldRef`), or a temporary value, stored in a
-    /// hidden variable first.
+    /// `*r`), an attribute (`FieldRef`) or an element (`ElementRef`) of one of them, or a
+    /// temporary value, stored in a hidden variable first.
     pub fn emit_place_ref(&mut self, node: &crate::nodes::node::Node) -> Result<(), InternalError> {
+        let target = node.effective();
+        if target.info.associated_type.kind == TypeBytecode::Reference {
+            return target.emit(self);
+        }
+        self.emit_slot_ref(node)
+    }
+
+    /// Like [`Self::emit_place_ref`], but a place that holds a reference is designated
+    /// itself, not what its reference designates (`&list_of_references[0]`).
+    pub fn emit_slot_ref(&mut self, node: &crate::nodes::node::Node) -> Result<(), InternalError> {
         use crate::utils::token::TokenKind;
         let target = node.effective();
         match &target.content {
             NodeContent::VarConstCall(vc) if vc.function.is_none() => {
-                if target.info.associated_type.kind == TypeBytecode::Reference {
-                    return target.emit(self);
-                }
                 let entry = self.get_variable(&vc.name);
                 self.write_op(ApicaBytecode::ReferenceOf)?;
                 self.write_bool(entry.is_global)?;
@@ -232,6 +316,13 @@ impl Emitter {
                 self.emit_place_ref(&op.left)?;
                 self.write_op(ApicaBytecode::FieldRef)?;
                 self.write_u16(op.field_index.unwrap_or_default())
+            }
+            NodeContent::BinaryOp(op) if op.operator == TokenKind::LeftBracket && op.right.is_some() => {
+                self.emit_place_ref(&op.left)?;
+                if let Some(index) = &op.right {
+                    index.emit(self)?;
+                }
+                self.write_op(ApicaBytecode::ElementRef)
             }
             _ => {
                 node.emit(self)?;
@@ -277,6 +368,7 @@ impl Emitter {
 
     #[inline(always)]
     pub fn write_op(&mut self, op: ApicaBytecode) -> Result<(), InternalError> {
+        self.record_line();
         self.write_u8(op as u8)
     }
 

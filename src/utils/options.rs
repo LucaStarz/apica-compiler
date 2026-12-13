@@ -15,9 +15,10 @@ pub enum ApicOptionKind {
     WarningsAsErrors = 9,
     Pack = 10,
     AssetDirectories = 11,
+    NoDebugInfo = 12,
 }
 
-const OPTION_COUNT: usize = 12;
+const OPTION_COUNT: usize = 13;
 
 #[derive(Clone, Copy)]
 enum FlagAction {
@@ -79,6 +80,9 @@ impl ApicOptions {
                     "-o" => FlagAction::Value(ApicOptionKind::OutputPath),
                     "-a" if cmd == ApicOptionKind::Pack => {
                         FlagAction::Value(ApicOptionKind::AssetDirectories)
+                    }
+                    "--no-debug" if cmd == ApicOptionKind::Build => {
+                        FlagAction::Toggle(ApicOptionKind::NoDebugInfo)
                     }
                     "--nodes" => FlagAction::Toggle(ApicOptionKind::ShowNodes),
                     "--werror" => FlagAction::Toggle(ApicOptionKind::WarningsAsErrors),
@@ -142,7 +146,7 @@ mod tests {
     #[test]
     fn valid_commands_and_flags() {
         let opts = ApicOptions::init(&[
-            "apic", "build", "-i", "src/main.ap", "-o", "out.apb", "--nodes", "--werror",
+            "apic", "build", "-i", "src/main.ap", "-o", "out.apb", "--nodes", "--werror", "--no-debug",
         ]);
         assert!(!opts.has(ApicOptionKind::Bad));
         assert!(opts.has(ApicOptionKind::Build));
@@ -150,6 +154,8 @@ mod tests {
         assert_eq!(opts.option(ApicOptionKind::OutputPath), Some("out.apb"));
         assert!(opts.has(ApicOptionKind::ShowNodes));
         assert!(opts.has(ApicOptionKind::WarningsAsErrors));
+        assert!(opts.has(ApicOptionKind::NoDebugInfo));
+        assert!(ApicOptions::init(&["apic", "pack", "--no-debug"]).has(ApicOptionKind::Bad));
     }
 
     #[test]

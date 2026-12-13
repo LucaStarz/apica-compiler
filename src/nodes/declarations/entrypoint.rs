@@ -27,6 +27,7 @@ impl NodeEntrypoint {
         emitter.write_u8(self.entrypoint as u8)?;
         let size_patch = emitter.emit_jump_placeholder()?;
 
+        let start = emitter.current_offset();
         let prev_global = emitter.is_global_scope;
         let prev_local_slot = emitter.next_local_slot;
         emitter.is_global_scope = false;
@@ -35,6 +36,12 @@ impl NodeEntrypoint {
         emitter.enter_scope();
         self.body.emit(emitter)?;
         emitter.write_op(ApicaBytecode::BlankReturn)?;
+        let name = match self.entrypoint {
+            EntrypointBytecode::Init => "entry init",
+            EntrypointBytecode::Update => "entry update",
+            EntrypointBytecode::Quit => "entry quit",
+        };
+        emitter.name_code(start, name);
         emitter.exit_scope();
 
         emitter.is_global_scope = prev_global;

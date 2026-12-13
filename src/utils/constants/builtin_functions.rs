@@ -649,6 +649,34 @@ const P_MOVE_RECT: &[BuiltinParamInfo] = &[
     param("dy", TypeBytecode::Float),
     list_of("obstacles", TypeBytecode::Float),
 ];
+const P_MOVE_RECT_IN_TILEMAP: &[BuiltinParamInfo] = &[
+    param("x", TypeBytecode::Float),
+    param("y", TypeBytecode::Float),
+    param("width", TypeBytecode::Float),
+    param("height", TypeBytecode::Float),
+    param("dx", TypeBytecode::Float),
+    param("dy", TypeBytecode::Float),
+    list_of("tiles", TypeBytecode::Int),
+    param("columns", TypeBytecode::UnsignedInt),
+    param("tile_width", TypeBytecode::Float),
+    param("tile_height", TypeBytecode::Float),
+    list_of("solid_tiles", TypeBytecode::Int),
+];
+const P_ANIMATION_FRAME: &[BuiltinParamInfo] = &[
+    param("first", TypeBytecode::UnsignedInt),
+    param("count", TypeBytecode::UnsignedInt),
+    param("fps", TypeBytecode::Float),
+    param("time", TypeBytecode::Float),
+    param("looping", TypeBytecode::Bool),
+];
+const P_WORLD_POINT: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float)];
+const P_CAMERA_BOUNDS: &[BuiltinParamInfo] = &[
+    param("x", TypeBytecode::Float),
+    param("y", TypeBytecode::Float),
+    param("width", TypeBytecode::Float),
+    param("height", TypeBytecode::Float),
+];
+const P_CAMERA_ROTATION: &[BuiltinParamInfo] = &[param("angle", TypeBytecode::Float)];
 const P_SOUND_PAN: &[BuiltinParamInfo] = &[handle("sound", HandleType::Sound), param("pan", TypeBytecode::Float)];
 const P_FADE: &[BuiltinParamInfo] = &[param("volume", TypeBytecode::Float), param("seconds", TypeBytecode::Float)];
 
@@ -997,6 +1025,19 @@ pub fn lookup_builtin_function(name: &str) -> Option<BuiltinFunctionInfo> {
         "SetSoundPan" => plain(B::SetSoundPan, T::Null, true, P_SOUND_PAN),
         "FadeMusic" => plain(B::FadeMusic, T::Null, true, P_FADE),
         "GetMusicLength" => plain(B::GetMusicLength, T::Float, true, &[]),
+
+        "MoveRectInTilemap" => BuiltinFunctionInfo {
+            bytecode: B::MoveRectInTilemap,
+            return_type: T::Struct,
+            is_nullable: false,
+            params: P_MOVE_RECT_IN_TILEMAP,
+            return_detail: R::Structure(MOVE_RESULT_STRUCT_NAME),
+        },
+        "GetAnimationFrame" => plain(B::GetAnimationFrame, T::UnsignedInt, false, P_ANIMATION_FRAME),
+        "WorldToScreenX" => plain(B::WorldToScreenX, T::Float, false, P_WORLD_POINT),
+        "WorldToScreenY" => plain(B::WorldToScreenY, T::Float, false, P_WORLD_POINT),
+        "SetCameraBounds" => plain(B::SetCameraBounds, T::Null, true, P_CAMERA_BOUNDS),
+        "SetCameraRotation" => plain(B::SetCameraRotation, T::Null, true, P_CAMERA_ROTATION),
         _ => return None,
     };
     Some(info)
@@ -1325,6 +1366,12 @@ pub const ALL_BUILTIN_NAMES: &[&str] = &[
     "SetSoundPan",
     "FadeMusic",
     "GetMusicLength",
+    "MoveRectInTilemap",
+    "GetAnimationFrame",
+    "WorldToScreenX",
+    "WorldToScreenY",
+    "SetCameraBounds",
+    "SetCameraRotation",
 ];
 
 /// Name of the builtin error constructor: `error(name: string!, details: string = null): error!`.

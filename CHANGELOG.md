@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0]
+
+Requires `apica-common` 0.12.0.
+
+### Added
+
+- `foreach (const item in collection)` and `foreach (const key, item in collection)`, for
+  lists, dicts, strings and `any` values holding one of them. The collection is evaluated once,
+  and changing it in the loop does not change the iteration.
+- The builtin functions `MoveRectInTilemap`, `GetAnimationFrame`, `WorldToScreenX`,
+  `WorldToScreenY`, `SetCameraBounds` and `SetCameraRotation`.
+- `foreach (const item in &collection)`: the items are references to the elements of the
+  list or the values of the dict, to modify them.
+- `foreach (const i in start..end)`: the integers from `start` to the one before `end`,
+  without building a list.
+- `value ?? fallback`: the fallback when the value is null, evaluated only then. A fallback
+  that can never be used is a warning.
+- `&list[i]` and `&dict[key]`: references to an element of a list or a value of a dict.
+- The instances and collections held by a collection are modified in place:
+  `enemies[0].hp -= 1`, `enemies[0].hit(2)`, `grid[0].push(1)`.
+- The bytecode holds the names and the lines of the source, shown in the stack trace of
+  runtime errors. `apic build --no-debug` leaves them out.
+- `apic lsp`: the `foreach` snippet.
+
+### Changed
+
+- `stack_trace` is a `list<string!>!` rather than a list of unknown elements.
+
+### Fixed
+
+- `grid[y][x] = v`, `grid[y][x] += v` and `grid[y][x]++` modify the inner list: they had no
+  effect.
+- `&` on a value that cannot be referenced (`&f()`) is a compile error: it produced an
+  invalid bytecode.
+- An instance can be modified through a reference held by an attribute or a collection, even
+  a constant one: it was refused.
+
 ## [0.11.0]
 
 Requires `apica-common` 0.11.0.
@@ -462,7 +499,8 @@ nodes are reorganised by category.
   and the old `nodes::specials` nodes.
 - The previous `ci-cd.yml` workflow (replaced by `release.yml`).
 
-[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.12.0
 [0.11.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.11.0
 [0.10.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.10.0
 [0.9.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.9.0

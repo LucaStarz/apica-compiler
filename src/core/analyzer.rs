@@ -801,6 +801,7 @@ impl<'a> Analyzer<'a> {
                 }
             }
             NodeContent::While(w) => self.mark_unused_node(&mut w.body),
+            NodeContent::Foreach(f) => self.mark_unused_node(&mut f.body),
             NodeContent::For(f) => {
                 if let Some(init) = &mut f.init {
                     self.mark_unused_node(init);

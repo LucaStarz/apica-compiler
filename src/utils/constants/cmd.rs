@@ -16,7 +16,8 @@ Options:
   -o <path>   Output bytecode file path (build), output .apd file path (pack)
   -a <dirs>   Asset directories to package, separated by ';' (pack)
   --nodes     Display the generated AST nodes
-  --werror    Treat warnings as errors";
+  --werror    Treat warnings as errors
+  --no-debug  Leave out the names and lines shown in runtime errors (build)";
 
 pub const APIC_MAIN_SOURCE_FILE: &str = "\
 // Basic apica main file - automatically generated

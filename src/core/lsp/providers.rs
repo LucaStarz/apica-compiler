@@ -77,6 +77,7 @@ const KEYWORD_SNIPPETS: &[(&str, &str)] = &[
     ("default", "default:\n\t${0}"),
     ("while", "while (${1}) {\n\t${0}\n}"),
     ("for", "for (var ${1:i}: int! = 0; ${1:i} < ${2}; ${1:i}++) {\n\t${0}\n}"),
+    ("foreach", "foreach (const ${1:item} in ${2:collection}) {\n\t${0}\n}"),
     ("break", "break"),
     ("continue", "continue"),
     ("return", "return"),

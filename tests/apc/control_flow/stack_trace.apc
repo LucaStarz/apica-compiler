@@ -1,0 +1,102 @@
+specs {
+    id: "test_stack_trace",
+    title: "Test Stack Traces",
+    version: "1.0.0",
+    logger: true,
+}
+
+enum Color { Red, Green }
+
+struct Enemy {
+    public var drops: list<int!>! = []
+    constructor() {}
+    public func first(): int! {
+        return this.drops[0]
+    }
+}
+
+func check(e: error!, expected: list<string!>!, msg: string!) {
+    const trace: list<string!>! = e.stack_trace
+    var matches: bool! = trace.length() == expected.length()
+    foreach (const i in 0..trace.length()) {
+        if (matches && trace[i] != expected[i]) matches = false
+    }
+    if (!matches) APICA::LognError("ASSERT FAILED: ", msg, ": ", trace)
+}
+
+func at(name: string!, line: uint!): string! {
+    return $"{name} (tests/apc/control_flow/stack_trace.apc:{line})"
+}
+
+func divide(a: int!, b: int!): int! {
+    const c = a +
+        a / b
+    return c
+}
+
+func with_default(a: int!, b: uint! = ("x" as string!).index_of("x") as uint!): int! {
+    return divide(a, b)
+}
+
+func recurse(n: int!): int! {
+    if (n == 0) throw error("Bottom")
+    return recurse(n - 1) + 1
+}
+
+entry init {
+    try {
+        divide(1, 0)
+    } catch (e: ZeroDivisionError) {
+        check(e, [at("divide", 33), at("entry init", 48)], "operator on a second line")
+    }
+
+    try {
+        const enemy = Enemy()
+        APICA::LognInfo(
+            enemy.first()
+        )
+    } catch (e: IndexOutOfBoundsError) {
+        check(e, [at("Enemy.first", 14), at("entry init", 56)], "method")
+    }
+
+    try {
+        with_default(1)
+    } catch (e: error) {
+        check(e, [at("divide", 33), at("with_default", 38), at("entry init", 63)], "default value")
+    }
+
+    try {
+        const inverses = [1, 0].map(lambda(n: uint!): uint! {
+            return 1 / n
+        })
+        APICA::LognInfo(inverses)
+    } catch (e: error) {
+        check(e, [at("lambda", 70), at("entry init", 69)], "lambda called by a method")
+    }
+
+    // Thrown again: still where it comes from. A cast fails where it is written.
+    try {
+        try {
+            APICA::LognInfo([7][0] as enum<Color>)
+        } catch (e: CastError) {
+            throw e
+        }
+    } catch (e: error) {
+        check(e, [at("entry init", 80)], "thrown again")
+    }
+
+    try {
+        recurse(100)
+    } catch (e: Bottom) {
+        const trace: list<string!>! = e.stack_trace
+        const ends = trace[0] == at("recurse", 42) && trace[15] == at("recurse", 43) && trace[-1] == at("entry init", 89)
+        if (!ends || trace[16] != "… 82 more calls" || trace.length() != 21) APICA::LognError("ASSERT FAILED: recursion: ", trace)
+    }
+    APICA::LognSuccess("stack traces done")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

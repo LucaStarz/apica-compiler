@@ -13,6 +13,7 @@ use crate::nodes::control_flow::_for::NodeFor;
 use crate::nodes::control_flow::_return::NodeReturn;
 use crate::nodes::control_flow::_while::NodeWhile;
 use crate::nodes::control_flow::if_else::NodeIfElse;
+use crate::nodes::control_flow::foreach::NodeForeach;
 use crate::nodes::control_flow::switch::NodeSwitch;
 use crate::nodes::control_flow::throw::NodeThrow;
 use crate::nodes::control_flow::try_catch::NodeTryCatch;
@@ -79,6 +80,7 @@ pub enum NodeContent {
     Switch(NodeSwitch),
     While(NodeWhile),
     For(NodeFor),
+    Foreach(NodeForeach),
     TryCatch(NodeTryCatch),
     Throw(NodeThrow),
 
@@ -181,6 +183,7 @@ impl Node {
             NodeContent::Switch(node) => node.show(indent, io),
             NodeContent::While(node) => node.show(indent, io),
             NodeContent::For(node) => node.show(indent, io),
+            NodeContent::Foreach(node) => node.show(indent, io),
             NodeContent::TryCatch(node) => node.show(indent, io),
             NodeContent::Throw(node) => node.show(indent, io),
             NodeContent::UnaryOp(node) => node.show(indent, io),
@@ -210,12 +213,14 @@ impl Node {
     }
 
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
-        self.emit_value(emitter)?;
-        if let Some(target_type) = &self.info.coerce_to {
-            emitter.write_type_value(target_type)?;
-            emitter.write_op(ApicaBytecode::Cast)?;
-        }
-        Ok(())
+        emitter.at_position(self.position, |emitter| {
+            self.emit_value(emitter)?;
+            if let Some(target_type) = &self.info.coerce_to {
+                emitter.write_type_value(target_type)?;
+                emitter.write_op(ApicaBytecode::Cast)?;
+            }
+            Ok(())
+        })
     }
 
     fn emit_value(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
@@ -231,6 +236,7 @@ impl Node {
             NodeContent::Switch(node) => node.emit(emitter),
             NodeContent::While(node) => node.emit(emitter),
             NodeContent::For(node) => node.emit(emitter),
+            NodeContent::Foreach(node) => node.emit(emitter),
             NodeContent::TryCatch(node) => node.emit(emitter),
             NodeContent::Throw(node) => node.emit(emitter),
             NodeContent::UnaryOp(node) => node.emit(emitter),
@@ -272,6 +278,7 @@ impl Node {
             NodeContent::Switch(node) => node.analyze(&mut self.info, analyzer)?,
             NodeContent::While(node) => node.analyze(pos, &mut self.info, analyzer)?,
             NodeContent::For(node) => node.analyze(&mut self.info, analyzer)?,
+            NodeContent::Foreach(node) => node.analyze(&mut self.info, analyzer)?,
             NodeContent::TryCatch(node) => node.analyze(pos, &mut self.info, analyzer)?,
             NodeContent::Throw(node) => node.analyze(&mut self.info, analyzer)?,
             NodeContent::UnaryOp(node) => node.analyze(pos, &mut self.info, analyzer)?,

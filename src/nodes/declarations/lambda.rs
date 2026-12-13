@@ -142,6 +142,7 @@ impl NodeLambda {
         emitter.write_type_value(signature)?;
         let body_patch = emitter.emit_jump_placeholder()?;
 
+        let start = emitter.current_offset();
         let outer = emitter.enter_function_body();
         for param in &self.params {
             emitter.declare_variable(&param.name);
@@ -154,6 +155,7 @@ impl NodeLambda {
         }
         self.body.emit(emitter)?;
         emitter.write_op(ApicaBytecode::BlankReturn)?;
+        emitter.name_code(start, "lambda");
         emitter.exit_function_body(outer);
 
         emitter.patch_jump(body_patch)

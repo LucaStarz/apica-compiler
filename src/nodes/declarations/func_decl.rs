@@ -8,7 +8,7 @@ use crate::nodes::node::{Node, NodeInfo};
 use crate::utils::indent::calculate_indent;
 use crate::utils::position::Position;
 use crate::utils::type_spec::TypeSpec;
-use crate::nodes::declarations::structure::{InstanceLayout, MemberKind, INSTANCE_SLOT_NAME, THIS_NAME};
+use crate::nodes::declarations::structure::{display_function_name, InstanceLayout, MemberKind, INSTANCE_SLOT_NAME, THIS_NAME};
 
 #[derive(Debug, Clone)]
 pub struct FunctionParam {
@@ -215,6 +215,7 @@ impl NodeFunctionDeclaration {
             emitter.write_op(ApicaBytecode::FilledReturn)?;
         }
         emitter.write_op(ApicaBytecode::BlankReturn)?;
+        emitter.name_code(start_offset, display_function_name(&self.name));
         emitter.exit_scope();
 
         emitter.next_local_slot = saved_local_slot;

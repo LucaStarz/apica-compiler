@@ -144,7 +144,7 @@ pub enum PlaceRoot {
     Variable { name: String, is_const: bool },
     /// The instance designated by a reference (`r.x`, `(*r).x`).
     Reference,
-    /// A value with no variable behind it (`make().x`, `list[0].x`).
+    /// A value with no variable behind it (`make().x`).
     Temporary,
 }
 
@@ -485,13 +485,13 @@ impl Analyzer<'_> {
     pub fn place_info(&self, node: &Node) -> PlaceInfo {
         let target = node.effective();
         match &target.content {
+            NodeContent::VarConstCall(vc) if vc.name == THIS_NAME && self.current_member.is_some() => {
+                PlaceInfo { root: PlaceRoot::This, const_field: None }
+            }
+            _ if target.info.associated_type.kind == TypeBytecode::Reference => {
+                PlaceInfo { root: PlaceRoot::Reference, const_field: None }
+            }
             NodeContent::VarConstCall(vc) if vc.function.is_none() => {
-                if vc.name == THIS_NAME && self.current_member.is_some() {
-                    return PlaceInfo { root: PlaceRoot::This, const_field: None };
-                }
-                if target.info.associated_type.kind == TypeBytecode::Reference {
-                    return PlaceInfo { root: PlaceRoot::Reference, const_field: None };
-                }
                 match self.lookup_symbol(&vc.name) {
                     Some(sym) => PlaceInfo {
                         root: PlaceRoot::Variable { name: vc.name.clone(), is_const: sym.is_const },
@@ -512,6 +512,10 @@ impl Analyzer<'_> {
                     info.const_field = Some(field.name.clone());
                 }
                 info
+            }
+            // An element lives where its collection does.
+            NodeContent::BinaryOp(op) if op.operator == TokenKind::LeftBracket && op.right.is_some() => {
+                self.place_info(&op.left)
             }
             _ => PlaceInfo { root: PlaceRoot::Temporary, const_field: None },
         }

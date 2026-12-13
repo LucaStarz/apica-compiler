@@ -1,0 +1,68 @@
+specs {
+    id: "test_null_coalescing",
+    title: "Test ??",
+    version: "1.0.0",
+    logger: true,
+}
+
+struct Save {
+    public var name: string = null
+    public var level: int = null
+    constructor() {}
+}
+
+var calls: int! = 0
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func fallback(): int! {
+    calls++
+    return -1
+}
+
+func find(values: list<int!>!, wanted: int!): int {
+    foreach (const value in values) if (value == wanted) return value
+    return null
+}
+
+entry init {
+    const save = Save()
+    const name: string! = save.name ?? "Player"
+    assert_true(name == "Player", "attribute")
+    save_level(save.level ?? 1)
+
+    assert_true((find([4, 5], 5) ?? fallback()) == 5 && calls == 0, "the fallback is not evaluated")
+    assert_true((find([4, 5], 6) ?? fallback()) == -1 && calls == 1, "the fallback is evaluated")
+    assert_true((find([], 1) ?? find([2], 2) ?? fallback()) == 2 && calls == 1, "chained")
+    const sum: int! = (find([], 1) ?? 3) + 1
+    assert_true(sum == 4, "in an operation")
+
+    // `??` binds less than every other operator but the assignments.
+    var flag: bool = null
+    assert_true(flag ?? false || true, "precedence")
+    flag = flag ?? true
+    assert_true(flag == true, "assignment")
+
+    const scores: dict<string!, int>! = ["a": null, "b": 0]
+    assert_true((scores["a"] ?? 7) == 7 && (scores["b"] ?? 7) == 0, "0 is not null")
+    const items: list<int!> = null
+    foreach (const item in items ?? []) APICA::LognError("ASSERT FAILED: null list ", item)
+    assert_true($"{save.name ?? "nobody"}" == "nobody", "formatted string")
+    const mystery: any = null
+    assert_true((mystery ?? 2) as int == 2, "any")
+    const ratio: float = null
+    assert_true((ratio ?? 1) / 2 == 0.5, "the fallback takes the type of the value")
+    APICA::LognSuccess("?? done")
+}
+
+func save_level(level: int!) {
+    assert_true(level == 1, "argument")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

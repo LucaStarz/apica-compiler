@@ -28,12 +28,9 @@ impl NodeUnaryOperation {
     }
 
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
-        // `&instance.attribute`: a reference following the attribute.
-        if self.operator == TokenKind::Ampersand
-            && let NodeContent::BinaryOp(access) = &self.operand.content
-            && access.field_index.is_some()
-        {
-            return emitter.emit_place_ref(&self.operand);
+        // `&instance.attribute`, `&list[i]`: a reference following the attribute or the index.
+        if self.operator == TokenKind::Ampersand && matches!(self.operand.content, NodeContent::BinaryOp(_)) {
+            return emitter.emit_slot_ref(&self.operand);
         }
         if self.operator == TokenKind::Ampersand
             && let NodeContent::VarConstCall(vc) = &self.operand.content {
@@ -71,6 +68,26 @@ impl NodeUnaryOperation {
             TokenKind::Star => emitter.write_op(ApicaBytecode::Dereference),
             _ => Ok(()),
         }
+    }
+
+    /// Whether a reference can designate what `node` does: a variable, an attribute, or
+    /// an element (`list[i]`, `dict[key]`) of one of them or of a reference (`(*r)[i]`).
+    fn is_referenceable(node: &Node) -> bool {
+        match &node.content {
+            NodeContent::VarConstCall(_) => true,
+            NodeContent::BinaryOp(access) if access.field_index.is_some() => true,
+            NodeContent::BinaryOp(access) if access.operator == TokenKind::LeftBracket => {
+                matches!(&access.left.content, NodeContent::UnaryOp(deref) if deref.operator == TokenKind::Star)
+                    || Self::is_referenceable(&access.left)
+            }
+            _ => false,
+        }
+    }
+
+    fn is_character_access(node: &Node) -> bool {
+        matches!(&node.content, NodeContent::BinaryOp(access)
+            if access.operator == TokenKind::LeftBracket
+                && access.left.effective().info.associated_type.kind == TypeBytecode::String)
     }
 
     pub fn analyze(
@@ -153,6 +170,18 @@ impl NodeUnaryOperation {
         info.associated_type = match self.operator {
             TokenKind::Bang => Analyzer::make_simple_type(TypeBytecode::Bool, false),
             TokenKind::Ampersand => {
+                if Self::is_character_access(&self.operand) {
+                    analyzer.report_error(pos, "A character of a string cannot be referenced");
+                } else if !Self::is_referenceable(&self.operand) {
+                    analyzer.report_error(
+                        pos,
+                        "Only a variable, an attribute, an element of a list or a value of a dict can be \
+                         referenced",
+                    );
+                }
+                if let Some(root) = NodeBinaryOperation::extract_root_var_name(&eff_op) {
+                    analyzer.mark_symbol_mutated(root);
+                }
                 if let NodeContent::VarConstCall(vc) = &eff_op.content {
                     vc.reject_function_target(pos, analyzer);
                     analyzer.mark_symbol_mutated(&vc.name);

@@ -14,6 +14,8 @@ use crate::nodes::declarations::structure::{MEMBER_SEPARATOR, display_function_n
 #[derive(Debug, Clone)]
 pub enum CompiledArg {
     Single(Box<Node>),
+    /// Default value of a parameter, written where the function is declared.
+    Default(Box<Node>),
     Variadic {
         items: Vec<Node>,
         element_type: TypeValue,
@@ -248,7 +250,7 @@ impl NodeFunctionCall {
             } else if let Some(def_expr) = &fp.default_value {
                 let mut arg = def_expr.clone();
                 Analyzer::coerce(&mut arg, &fp.param_type);
-                final_args.push(CompiledArg::Single(Box::new(arg)));
+                final_args.push(CompiledArg::Default(Box::new(arg)));
             } else {
                 analyzer.report_error(
                     pos,
@@ -390,6 +392,7 @@ impl NodeFunctionCall {
             for arg in args {
                 match arg {
                     CompiledArg::Single(expr) => expr.emit(emitter)?,
+                    CompiledArg::Default(expr) => emitter.at_current_position(|emitter| expr.emit(emitter))?,
                     CompiledArg::Variadic {
                         items,
                         element_type,

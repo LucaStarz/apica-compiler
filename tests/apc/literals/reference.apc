@@ -13,7 +13,81 @@ func increment(a: reference<uint!>!) {
     (*a)++
 }
 
+struct Enemy {
+    public var hp: int!
+    public var drops: list<uint!>! = []
+    constructor(hp: int!) { this.hp = hp }
+    public func hit(damage: int!) { this.hp -= damage }
+}
+
+struct Wave {
+    public var enemies: list<struct<Enemy>!>! = []
+    constructor() {}
+    public func strike(i: uint!) { this.enemies[i].hit(1) }
+}
+
+func elements() {
+    var list: list<uint!>! = [1, 2, 3]
+    increment(&list[0])
+    increment(&list[-1])
+    const second = &list[1]
+    *second = 20
+    assert_true((list as string) == "[2, 20, 4]", $"list elements: {list}")
+
+    var ages: dict<string!, uint!>! = ["Zoe": 8, "Ali": 12]
+    increment(&ages["Zoe"])
+    assert_true(ages["Zoe"] == 9 && ages["Ali"] == 12, $"dict values: {ages}")
+
+    var grid: list<list<uint!>!>! = [[1, 2], [3]]
+    increment(&grid[0][1])
+    const row = &grid[1]
+    increment(&(*row)[0])
+    row.push(7)
+    grid[0][0] = 5
+    grid[0][1] *= 10
+    grid[1][1]++
+    ++grid[1][1]
+    grid[0].push(6)
+    assert_true((grid as string) == "[[5, 30, 6], [4, 9]]", $"nested lists: {grid}")
+
+    // The elements of a list of instances are modified in place.
+    var wave = Wave()
+    wave.enemies.push(Enemy(10))
+    wave.enemies.push(Enemy(20))
+    wave.strike(0)
+    wave.enemies[1].hp -= 5
+    wave.enemies[1].drops.push(1)
+    increment(&wave.enemies[1].drops[0])
+    const enemy = &wave.enemies[0]
+    enemy.hit(2)
+    assert_true(wave.enemies[0].hp == 7 && wave.enemies[1].hp == 15 && wave.enemies[1].drops[0] == 2, $"instances: {wave.enemies}")
+
+    // References held by a list.
+    var target = Enemy(50)
+    var count: uint! = 1
+    const targets: list<reference<struct<Enemy>!>!>! = [&target]
+    var counters: list<reference<uint!>!>! = [&count]
+    targets[0].hp = 40
+    targets[0].hit(1)
+    increment(counters[0])
+    const counter = &counters[0]
+    (**counter)++
+    assert_true(target.hp == 39 && count == 3, $"list of references: {target.hp} {count}")
+
+    var caught: string! = ""
+    try { increment(&list[3]) } catch (e: IndexOutOfBoundsError) { caught += "index " }
+    try { increment(&ages["Bob"]) } catch (e: KeyError) { caught += "key " }
+    const last = &list[2]
+    list.pop()
+    try { increment(last) } catch (e: IndexOutOfBoundsError) { caught += "removed " }
+    const fixed: list<uint!>! = [1]
+    assert_true(*(&fixed[0]) == 1, "read through a reference to a constant")
+    try { increment(&fixed[0]) } catch (e: error) { caught += "constant" }
+    assert_true(caught == "index key removed constant" && fixed[0] == 1, $"errors: {caught}")
+}
+
 entry init {
+    elements()
     var test: uint! = 12
     increment(&test)
     assert_true(test == 13, "test incremented by 1 should be equal to 13")

@@ -345,6 +345,8 @@ impl<'a> Lexer<'a> {
             b'?' => {
                 if next == b'.' {
                     self.advance_with(TokenKind::QuestionDot, 2)
+                } else if next == b'?' {
+                    self.advance_with(TokenKind::QuestionQuestion, 2)
                 } else {
                     self.advance_with(TokenKind::Question, 1)
                 }
@@ -364,7 +366,13 @@ impl<'a> Lexer<'a> {
             b'}' => self.advance_with(TokenKind::RightBrace, 1),
             b';' => self.advance_with(TokenKind::SemiColon, 1),
             b',' => self.advance_with(TokenKind::Comma, 1),
-            b'.' => self.advance_with(TokenKind::Dot, 1),
+            b'.' => {
+                if next == b'.' {
+                    self.advance_with(TokenKind::DotDot, 2)
+                } else {
+                    self.advance_with(TokenKind::Dot, 1)
+                }
+            }
             b'~' => self.advance_with(TokenKind::Tilde, 1),
             _ => return None,
         };

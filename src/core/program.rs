@@ -7,7 +7,7 @@
 //! the code importing it.
 
 use crate::core::analyzer::{Analyzer, EnumSymbol, ExportedItem, FunctionSymbol, ModuleInfo, ModuleUnit, Symbol, SymbolReference};
-use crate::core::emitter::Emitter;
+use crate::core::emitter::{EmittedModule, Emitter};
 use crate::core::parser::Parser;
 use crate::nodes::compound::NodeCompound;
 use crate::nodes::node::NodeContent;
@@ -135,15 +135,23 @@ impl Program {
         })
     }
 
-    /// Bytecode of the whole program.
-    pub fn emit(&self) -> Result<Vec<u8>, InternalError> {
-        let modules: Vec<(&str, &NodeCompound)> = self
+    /// Bytecode of the whole program, followed by its debug information when asked: the
+    /// names and lines shown in the stack traces of runtime errors.
+    pub fn emit(&self, with_debug_info: bool) -> Result<Vec<u8>, InternalError> {
+        let modules: Vec<EmittedModule> = self
             .modules
             .iter()
-            .map(|m| (m.prefix.as_str(), &m.root))
+            .map(|m| EmittedModule {
+                prefix: &m.prefix,
+                root: &m.root,
+                source: with_debug_info.then(|| (debug_path(&m.display_path), &m.context.source)),
+            })
             .collect();
         let mut emitter = Emitter::init();
         emitter.emit_program(&modules)?;
+        if with_debug_info {
+            emitter.debug.append_to(&mut emitter.buffer);
+        }
         Ok(emitter.buffer)
     }
 
@@ -169,6 +177,16 @@ impl Program {
             stack.extend(self.modules[i].imports.values().filter_map(|(m, _)| *m));
         }
         false
+    }
+}
+
+/// Path of a file in the debug information. A file out of the project has an absolute
+/// path, which must not be distributed: only its name is kept.
+fn debug_path(display_path: &str) -> &str {
+    if Path::new(display_path).is_absolute() || display_path.contains(':') {
+        display_path.rsplit('/').next().unwrap_or(display_path)
+    } else {
+        display_path
     }
 }
 
@@ -339,7 +357,7 @@ pub(crate) mod tests {
         assert_eq!(order, ["src/b.apc", "src/a.apc", "src/main.apc"]);
         assert_eq!(program.modules[0].prefix, "src/b::");
         assert!(program.main().prefix.is_empty());
-        assert!(program.emit().unwrap().len() > 8);
+        assert!(program.emit(true).unwrap().len() > 8);
         let _ = std::fs::remove_dir_all(root);
     }
 

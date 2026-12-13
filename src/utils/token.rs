@@ -96,8 +96,10 @@ pub enum TokenKind {
     SemiColon,
     Comma,
     Dot,
+    DotDot,
     Question,
     QuestionDot,
+    QuestionQuestion,
     LeftParenthesis,
     RightParenthesis,
     LeftBrace,
@@ -111,19 +113,20 @@ impl TokenKind {
     #[inline]
     pub const fn binary_precedence(self) -> u8 {
         match self {
-            Self::Dot | Self::QuestionDot | Self::LeftBracket => 15,
-            Self::PlusPlus | Self::MinusMinus => 14,
-            Self::As => 13,
-            Self::Star | Self::Slash | Self::Percent => 11,
-            Self::Plus | Self::Minus => 10,
-            Self::LeftShift | Self::RightShift => 9,
-            Self::Less | Self::LessEquals | Self::Greater | Self::GreaterEquals => 8,
-            Self::EqualsEquals | Self::BangEquals => 7,
-            Self::Ampersand => 6,
-            Self::Hat => 5,
-            Self::Pipe => 4,
-            Self::AmpersandAmpersand => 3,
-            Self::PipePipe => 2,
+            Self::Dot | Self::QuestionDot | Self::LeftBracket => 16,
+            Self::PlusPlus | Self::MinusMinus => 15,
+            Self::As => 14,
+            Self::Star | Self::Slash | Self::Percent => 12,
+            Self::Plus | Self::Minus => 11,
+            Self::LeftShift | Self::RightShift => 10,
+            Self::Less | Self::LessEquals | Self::Greater | Self::GreaterEquals => 9,
+            Self::EqualsEquals | Self::BangEquals => 8,
+            Self::Ampersand => 7,
+            Self::Hat => 6,
+            Self::Pipe => 5,
+            Self::AmpersandAmpersand => 4,
+            Self::PipePipe => 3,
+            Self::QuestionQuestion => 2,
             Self::Equals
             | Self::PlusEquals
             | Self::MinusEquals
@@ -149,7 +152,7 @@ impl TokenKind {
             | Self::Tilde
             | Self::Bang
             | Self::PlusPlus
-            | Self::MinusMinus => 12,
+            | Self::MinusMinus => 13,
             _ => 0,
         }
     }

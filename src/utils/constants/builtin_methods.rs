@@ -1,4 +1,5 @@
 use apica_common::bytecodes::{BuiltinMethodBytecode, TypeBytecode};
+use apica_common::values::TypeValue;
 
 #[derive(Debug, Clone, Copy)]
 pub struct BuiltinMethodInfo {
@@ -9,6 +10,18 @@ pub struct BuiltinMethodInfo {
     pub is_nullable: bool,
     /// Parameters shown by the language server, `""` when there are none.
     pub params: &'static str,
+}
+
+impl BuiltinMethodInfo {
+    /// Type of `value.method`, nullable when the access is conditional (`?.`).
+    pub fn value_type(&self, is_conditional: bool) -> TypeValue {
+        let contained = if self.bytecode == BuiltinMethodBytecode::StackTrace {
+            vec![TypeValue::new(TypeBytecode::String, false)]
+        } else {
+            Vec::new()
+        };
+        TypeValue::with_contained(self.return_type, self.is_nullable || is_conditional, contained)
+    }
 }
 
 const fn method(

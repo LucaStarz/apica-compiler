@@ -41,6 +41,7 @@ Options:
   -a <dirs>   pack: asset directories, separated by ';'
   --nodes     Display the generated AST nodes
   --werror    Treat warnings as errors
+  --no-debug  build: leave out the names and lines shown in runtime errors
 ```
 
 A typical workflow:
@@ -52,6 +53,10 @@ apic build -i game.apc -o build/game.apb --werror
 ```
 
 `apic build` exits with code `0` on success and `1` if compilation fails.
+
+The bytecode holds the paths of the source files (relative to the project), the names of the
+functions and the lines, so that a runtime error tells where it comes from. The `--no-debug`
+option leaves them out, for a smaller file that says nothing of the source.
 
 ### Distributing an application
 
@@ -100,9 +105,9 @@ entry quit {}
 
 The language supports typed and non-nullable (`!`) variables and constants, globals,
 functions with default parameters, lists and dictionaries, references (`&` / `*`),
-`if` / `else`, `switch` / `case` / `default` (see below), `while`, `for`,
+`if` / `else`, `switch` / `case` / `default` (see below), `while`, `for`, `foreach` (see below),
 `break` / `continue`, `try` / `catch` / `finally`,
-`throw` with `error(name, details)`, ternaries (`? cond : a : b`), `typeof<…>`,
+`throw` with `error(name, details)`, ternaries (`? cond : a : b`), `??` (see below), `typeof<…>`,
 casts (`x as float`), formatted strings (`$"Hello {name}!"`), function values and
 lambdas, enumerations (see below). Builtin functions
 live in the `APICA::` package (logging, window, keyboard, mouse, sprites, fonts,
@@ -137,6 +142,70 @@ anywhere else in it. Several values of one branch are separated by commas, and e
 branch has its own variables. A case value can be any expression (`switch (true)` with
 conditions as cases works); one that cannot match the type of the value, or a repeated
 constant, is a compile error.
+
+### Null values
+
+```apica
+const name: string! = save.name ?? "Player"
+const level = cached ?? load_level() ?? 1
+```
+
+`value ?? fallback` is the value, or the fallback when the value is null. The fallback is only
+evaluated when it is needed, and must have the type of the value. The result cannot be null
+when the fallback cannot. `??` binds less than every other operator but the assignments:
+`a ?? b + 1` is `a ?? (b + 1)`. A missing key of a dict is still a `KeyError`, not `null`.
+
+### Foreach
+
+```apica
+const scores: dict<string!, int!>! = ["Zoe": 30, "Ali": 20]
+
+foreach (const tile in [0, 1, 2]) APICA::LognInfo(tile)          // the elements
+foreach (const i, tile in [0, 1, 2]) APICA::LognInfo(i, tile)    // their index, a `uint!`, first
+foreach (const name in scores) APICA::LognInfo(name)             // the keys, sorted: Ali, Zoe
+foreach (const name, score in scores) APICA::LognInfo(name, score)
+foreach (const letter in "été") APICA::LognInfo(letter)          // each `char!`
+```
+
+`foreach` goes through a list, a dict or a string. With one variable, it is the element,
+the key of the dict or the character; with two, the first one is the index or the key.
+They are constants: `const` is required, and written once for both. They take their types
+from the collection, are new at each step, and an unused one is not reported. `break` and `continue` work as in the other loops.
+
+The collection is evaluated once, and visited as it was when the loop started: changing
+the variable it comes from has no effect on the iteration. A value of type `any` is
+checked when the loop starts: a `TypeError` is thrown when it is not a collection.
+Iterating over `null` throws a `NullOperationError`. `in` stays usable as a name.
+
+A range goes through integers, from its start to the one **before** its end:
+
+```apica
+foreach (const i in 0..3) APICA::LognInfo(i)              // 0, 1, 2
+foreach (const i in 0..enemies.length) APICA::LognInfo(enemies[i])
+```
+
+The bounds are evaluated once. The variable is an `int!` when one of them is, a `uint!`
+otherwise. Nothing runs when the start is not below the end: use a `for` to count down.
+Ranges only exist in `foreach`, and no list is built.
+
+To modify the collection, iterate over a reference to it: the elements of a list, or the
+values of a dict (with two variables), are then references, used like any other.
+
+```apica
+var prices: list<int!>! = [10, 20]
+foreach (const price in &prices) *price *= 2              // [20, 40]
+
+var ages: dict<string!, int!>! = ["Zoe": 30]
+foreach (const name, age in &ages) if (name == "Zoe") (*age)++
+
+foreach (const enemy in &enemies) enemy.hp -= 1           // attributes need no `*`
+```
+
+The variable is still a constant: it is the reference that does not change. A parameter of type
+`reference<list<…>>` is iterated over the same way, without `&` (`*parameter` goes through
+copies). Elements added in the loop are not visited, and using one that was removed throws
+an `IndexOutOfBoundsError` (a `KeyError` for a dict). A constant, the keys of a dict and the
+characters of a string cannot be modified this way.
 
 ### Numbers and randomness
 
@@ -277,8 +346,9 @@ uses the generator of `APICA::SetRandomSeed`.
 
 A negative index counts from the end (`insert(-1, x)` inserts before the last
 element). `pop` on an empty list or string and an index out of bounds throw
-`IndexOutOfBoundsError`. The receiver must be a variable, an attribute or a reference:
-not a constant, nor a temporary value (`make().push(1)`, `grid[0].push(1)`). A list
+`IndexOutOfBoundsError`. The receiver must be a variable, an attribute, an element of a
+list or a dict (`grid[0].push(1)`) or a reference: not a constant, nor a temporary value
+(`make().push(1)`). A list
 passed without `&` is a copy, so `push` changes the caller's list only through a
 reference:
 
@@ -295,6 +365,12 @@ entry init {
 }
 ```
 
+`&` takes a reference to a variable, an attribute (`&player.hp`), an element of a list
+(`&numbers[0]`) or a value of a dict (`&scores["Zoe"]`), which must exist. The reference
+follows the position or the key, not the element: after `numbers.remove_at(0)`, it designates
+the element that took the place. Using it when nothing is there any more throws an
+`IndexOutOfBoundsError` or a `KeyError`.
+
 ```apica
 func check_age(age: int!): int! {
     if (age < 0) throw error("AgeError", $"{age} is not a valid age")
@@ -306,9 +382,14 @@ entry init {
         APICA::LognInfo(check_age(-3))
     } catch (e: AgeError) {
         APICA::LognWarning(e.details())
+        APICA::LognInfo(e.stack_trace) // where it comes from, the innermost call first
     }
 }
 ```
+
+An error has a `name`, `details` and a `stack_trace`, a list of lines such as
+`check_age (src/main.apc:2)`, empty when the application was built with `--no-debug`. An
+error thrown again keeps its first stack trace.
 
 ### Functions as values
 
@@ -373,7 +454,7 @@ enumeration `APICA::Key`, mouse buttons `APICA::MouseButton`.
 
 What the system loads for an application has its own type, written `builtin<…>`:
 `builtin<spritesheet>` (`LoadSpritesheet2D`, `LoadAppIcon`), `builtin<font>`
-(`LoadFont`, and `APICA::DEFAULT_FONT` for the built-in one), `builtin<shader>`
+(`LoadFont`, a font file or an image, and `APICA::DEFAULT_FONT` for the built-in one), `builtin<shader>`
 (`LoadShader`), `builtin<sound>` (`LoadSound`), `builtin<file>` (`OpenFile`) and
 `builtin<canvas>` (`CreateCanvas`); colours are
 `builtin<color>` (see above). In

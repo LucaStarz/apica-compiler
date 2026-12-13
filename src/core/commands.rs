@@ -138,7 +138,7 @@ pub fn build_bytecode_file(
                 return Ok(false);
             }
 
-        let bytecode = program.emit()?;
+        let bytecode = program.emit(!options.has(ApicOptionKind::NoDebugInfo))?;
         if let Err(err) = fs::write(output_path, &bytecode) {
             writeln!(
                 stderr,
@@ -423,7 +423,6 @@ mod tests {
         err("var s: string! = \"\"\ns.insert(0, \"a\")", "Method `insert` is only available on list");
         err("var n: int! = 1\nn.push(1)", "Method `push` is only available on list, string or dict");
         err("make().push(1)", "call it on a variable, not on a temporary value");
-        err("var grid: list<list<int!>!>! = [[1]]\ngrid[0].push(2)", "not on a temporary value");
         err("var b = Bag()\nb.fixed.push(1)", "Cannot modify the constant attribute `fixed` with `push`");
         err("const b = Bag()\nb.add(1)", "the constant `b`");
     }
@@ -936,6 +935,130 @@ mod tests {
         err("switch (1) { case 1: break }", "can only be used in a loop");
         err("case 1: APICA::LognInfo(1)", "can only be used directly in a `switch`");
         err("switch (1) { case 1: const a = 1; case 2: APICA::LognInfo(a) }", "Undefined identifier `a`");
+    }
+
+    #[test]
+    fn map_animation_and_camera_builtins_are_type_checked() {
+        let errors = |body: &str| analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+        let ok = |body: &str| assert_eq!(errors(body), Vec::<String>::new(), "{body}");
+        ok("const m: struct<APICA::MoveResult>! = APICA::MoveRectInTilemap(0, 0, 8, 8, 1.5, 2, [0, -1], 2, 16, 16, [0])\nAPICA::LognInfo(m.x, m.hit_bottom)");
+        ok("const f: uint! = APICA::GetAnimationFrame(4, 6, 12, APICA::GetElapsedTime(), true)\nAPICA::LognInfo(f)");
+        ok("APICA::SetCameraBounds(0, 0, 3200, 480)\nAPICA::SetCameraRotation(0.1)");
+        ok("const x: float! = APICA::WorldToScreenX(10, 20)\nconst y: float! = APICA::WorldToScreenY(10, 20)\nAPICA::LognInfo(x, y)");
+
+        let err = |body: &str, expected: &str| {
+            let errors = errors(body);
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("APICA::MoveRectInTilemap(0, 0, 8, 8, 1, 2, [0.5], 1, 16, 16, [0])", "Parameter `tiles`");
+        err("APICA::GetAnimationFrame(0, 4, 12, 0.5, \"a\")", "looping");
+        err("APICA::WorldToScreenX(1)", "argument");
+    }
+
+    #[test]
+    fn foreach_is_checked() {
+        let errors = |body: &str| analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+        let ok = |body: &str| assert_eq!(errors(body), Vec::<String>::new(), "{body}");
+        ok("foreach (const x in [1, 2]) { const y: uint! = x\n APICA::LognInfo(y) }");
+        ok("foreach (const i, x in [1.5]) { const a: uint! = i\n const b: float! = x\n APICA::LognInfo(a, b) }");
+        ok("const d = [\"a\": 1]\nforeach (const k in d) { const a: string! = k\n APICA::LognInfo(a) }");
+        ok("const d = [\"a\": 1]\nforeach (const k, v in d) { const a: string! = k\n const b: uint! = v\n APICA::LognInfo(a, b) }");
+        ok("foreach (const c in \"été\") { const a: char! = c\n APICA::LognInfo(a) }");
+        ok("const x: any = [1]\nforeach (const v in x) { APICA::LognInfo(v as uint) }");
+        ok("foreach (const row in [[1], [2]]) foreach (const x in row) { if (x == 1) continue; break }");
+        ok("const x = [1]\nforeach (const x in x) APICA::LognInfo(x)");
+        ok("foreach (const i, x in [1]) {}");
+        ok("foreach (const w in \"a b\".split(\" \")) { APICA::LognInfo(w.length) }");
+
+        let err = |body: &str, expected: &str| {
+            let errors = errors(body);
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        // Over a reference, the items are references.
+        ok("var l = [1, 2]\nforeach (const x in &l) { *x += 1\n const r: reference<uint!>! = x\n APICA::LognInfo(*r) }");
+        ok("var d = [\"a\": 1.5]\nforeach (const k, v in &d) { const key: string! = k\n *v = 2.0\n APICA::LognInfo(key) }");
+        ok("var grid = [[1], [2]]\nforeach (const row in &grid) { row.push(3)\n foreach (const c in row) (*c)++ }");
+        err("const l = [1]\nforeach (const x in &l) {}", "Cannot iterate over a reference to the constant `l`");
+        err("var s = \"a\"\nforeach (const c in &s) {}", "its characters cannot be referenced");
+        err("var d = [\"a\": 1]\nforeach (const k in &d) {}", "its keys cannot be referenced");
+        err("var n = 1\nforeach (const k in &n) {}", "Cannot iterate over <reference<uint!>!>");
+        err("foreach (const x in &[1, 2]) {}", "Only a variable, an attribute, an element of a list or a value of a dict can be referenced");
+        err("foreach (const x in null) {}", "Cannot iterate over <null>");
+        err("foreach (const x in 12) {}", "Cannot iterate over <uint!>: expected a list, a dict or a string");
+        err("foreach (const x in APICA::LognInfo(1)) {}", "The collection of `foreach` has no value");
+        err("foreach (const x in [1]) { x = 2 }", "const");
+        err("foreach (x in [1]) {}", "Expected 'const'");
+        err("foreach (var x in [1]) {}", "Expected 'const'");
+        err("foreach (const x, x in [1]) {}", "already declared");
+        err("foreach (const x in [1]) {}\nAPICA::LognInfo(x)", "Undefined identifier `x`");
+        err("foreach (const c in \"a\") { const s: list<int>! = c\n APICA::LognInfo(s) }", "Cannot assign expression");
+    }
+
+    #[test]
+    fn ranges_are_checked() {
+        let errors = |body: &str| analyzer_errors(&format!("entry init {{\n{body}\n}}"));
+        let ok = |body: &str| assert_eq!(errors(body), Vec::<String>::new(), "{body}");
+        ok("foreach (const i in 0..3) { const a: uint! = i\n APICA::LognInfo(a) }");
+        ok("foreach (const i in -1..3) { const a: int! = i\n APICA::LognInfo(a) }");
+        ok("const n: int! = 3\nforeach (const i in 0..n) { const a: list<int!>! = [i]\n APICA::LognInfo(a) }");
+        ok("const l = [1]\nforeach (const i in 0..l.length) { if (i == 1) continue; break }");
+        let err = |body: &str, expected: &str| {
+            let errors = errors(body);
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("foreach (const i in 0..2.5) {}", "The bounds of a range must be <int!> or <uint!>, got <float!>");
+        err("foreach (const i in [1]..2) {}", "The bounds of a range must be");
+        err("var n: int = 3\nforeach (const i in 0..n) {}", "The bounds of a range must be <int!> or <uint!>, got <int>");
+        err("foreach (const i, x in 0..2) {}", "`foreach` over a range takes a single variable");
+        err("foreach (const i in 0..2) { i = 3 }", "const");
+        err("const r = 0..2", "");
+    }
+
+    #[test]
+    fn null_coalescing_is_checked() {
+        let diagnostics = |body: &str| {
+            let code = format!("specs {{ id: \"a\", title: \"a\", version: \"1\" }}\nfunc get(): int {{ return null }}\nentry init {{\n{body}\nget()\n}}\nentry update {{}}\nentry quit {{}}\n");
+            let mut context = Context::init(code);
+            let mut root = Parser::init(&mut context).parse();
+            Analyzer::init(&mut context).analyze_root(&mut root).unwrap();
+            context.diagnostic_bag.diagnostics.iter().map(|d| d.message.clone()).collect::<Vec<_>>()
+        };
+        let ok = |body: &str| assert_eq!(diagnostics(body), Vec::<String>::new(), "{body}");
+        ok("const a: int! = get() ?? 0\nAPICA::LognInfo(a)");
+        ok("const a: int = get() ?? get()\nAPICA::LognInfo(a)");
+        ok("const a: int! = get() ?? get() ?? 0\nAPICA::LognInfo(a)");
+        ok("const a: string! = null ?? \"x\"\nAPICA::LognInfo(a)");
+        let err = |body: &str, expected: &str| {
+            let found = diagnostics(body);
+            assert!(found.iter().any(|e| e.contains(expected)), "{body}: {found:?}");
+        };
+        err("APICA::LognInfo(get() ?? \"none\")", "The fallback of `??` must be <int>, got <string!>");
+        err("APICA::LognInfo([1][0] ?? 2)", "The fallback of `??` is never used");
+        err("APICA::LognInfo(APICA::LognInfo(1) ?? 2)", "Both operands of `??` must have a value");
+    }
+
+    #[test]
+    fn element_references_are_checked() {
+        let errors = |body: &str| analyzer_errors(&format!("struct P {{\n public var x: int! = 1\n public const l: list<int!>! = [1]\n constructor() {{}}\n public func up() {{ this.x++ }}\n}}\nfunc make(): list<int!>! {{ return [1] }}\nentry init {{\n{body}\n}}"));
+        let ok = |body: &str| assert_eq!(errors(body), Vec::<String>::new(), "{body}");
+        ok("var l = [1]\nconst r: reference<uint!>! = &l[0]\n*r = 2");
+        ok("var d = [\"a\": 1.5]\nconst r: reference<float!>! = &d[\"a\"]\n*r = 2.0");
+        ok("var l = [P()]\nl[0].x = 2\nl[0].up()\nconst r = &l[0].x\n(*r)++");
+        ok("const l = [P()]\nAPICA::LognInfo(l[0].x)");
+        let err = |body: &str, expected: &str| {
+            let errors = errors(body);
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        let refused = "Only a variable, an attribute, an element of a list or a value of a dict can be referenced";
+        err("const r = &make()[0]\nAPICA::LognInfo(*r)", refused);
+        err("const r = &make()\nAPICA::LognInfo(*r)", refused);
+        err("var s = \"ab\"\nconst r = &s[0]\nAPICA::LognInfo(*r)", "A character of a string cannot be referenced");
+        err("const l = [P()]\nl[0].x = 2", "Cannot modify an attribute of the constant `l`");
+        err("const l = [P()]\nl[0].up()", "modifies its instance and cannot be called on the constant `l`");
+        err("const l = [[1]]\nl[0].push(2)", "Cannot modify the constant `l` with `push`");
+        err("const l = [[1]]\nl[0][0] = 2", "Cannot mutate constant l");
+        err("const l = [[1]]\nforeach (const x in &l[0]) {}", "Cannot iterate over a reference to the constant `l`");
+        err("var p = P()\nconst r = &p.l[0]\nAPICA::LognInfo(*r)", "constant attribute `l`");
     }
 
     #[test]

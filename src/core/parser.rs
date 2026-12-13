@@ -14,6 +14,7 @@ use crate::nodes::calls::package_call::NodePackageCall;
 use crate::nodes::calls::var_const_call::NodeVarConstCall;
 use crate::nodes::compound::NodeCompound;
 use crate::nodes::control_flow::_for::NodeFor;
+use crate::nodes::control_flow::foreach::{ForeachVariable, NodeForeach};
 use crate::nodes::control_flow::_return::NodeReturn;
 use crate::nodes::control_flow::_while::NodeWhile;
 use crate::nodes::control_flow::if_else::NodeIfElse;
@@ -115,6 +116,7 @@ impl<'a> Parser<'a> {
             TokenKind::Switch => return self.parse_switch_statement(modifier),
             TokenKind::While => return self.parse_while_statement(modifier),
             TokenKind::For => return self.parse_for_statement(modifier),
+            TokenKind::Foreach => return self.parse_foreach_statement(modifier),
             TokenKind::Var => self.parse_var_const_declaration(false),
             TokenKind::Const => self.parse_var_const_declaration(true),
             TokenKind::Func => return self.parse_function_declaration(modifier),
@@ -298,7 +300,9 @@ impl<'a> Parser<'a> {
                 self.report_error(missing, par_err::PAR_MEMBER_NAME_AWAITED);
                 Node::create(NodeContent::Bad, missing)
             } else {
-                self.parse_binary_unary_expression(binary_precedence)
+                // `a ?? b ?? c` is `a ?? (b ?? c)`.
+                let is_right_associative = op_kind == TokenKind::QuestionQuestion;
+                self.parse_binary_unary_expression(binary_precedence - u8::from(is_right_associative))
             };
             let pos = Position::from(start_pos, right.position);
             left = Node::create(
@@ -776,6 +780,92 @@ impl<'a> Parser<'a> {
                 body: Box::new(body),
             }),
             for_pos,
+        )
+    }
+
+    /// `foreach (const item in collection)` or `foreach (const key, item in collection)`,
+    /// `const` applying to both variables; the collection can be a range, `start..end`.
+    /// `in` is only a word here: it stays usable as a
+    /// name everywhere else.
+    fn parse_foreach_statement(&mut self, modifier: ParserModifier) -> Node {
+        let start_pos = self.get().position;
+        self.advance();
+        self.skip_new_lines();
+        self.match_token(
+            TokenKind::LeftParenthesis,
+            par_err::PAR_FOREACH_WITHOUT_LEFT_PARENTHESIS,
+        );
+
+        self.skip_new_lines();
+        let keyword = self.get();
+        if keyword.kind != TokenKind::Const {
+            self.report_error(keyword.position, par_err::PAR_FOREACH_WITHOUT_CONST);
+            return Node::create(NodeContent::Bad, start_pos);
+        }
+        self.advance();
+
+        let mut variables = Vec::new();
+        loop {
+            self.skip_new_lines();
+            let name = self.get();
+            if name.kind != TokenKind::Identifier {
+                self.report_error(name.position, par_err::PAR_FOREACH_WITHOUT_VARIABLE);
+                return Node::create(NodeContent::Bad, start_pos);
+            }
+            self.advance();
+            variables.push(ForeachVariable {
+                name: self.token_text(name),
+                position: name.position,
+            });
+            self.skip_new_lines();
+            let separator = self.get();
+            if separator.kind != TokenKind::Comma {
+                break;
+            }
+            if variables.len() == 2 {
+                self.report_error(separator.position, par_err::PAR_FOREACH_TOO_MANY_VARIABLES);
+                return Node::create(NodeContent::Bad, start_pos);
+            }
+            self.advance();
+        }
+
+        let word = self.get();
+        if word.kind != TokenKind::Identifier || self.token_text(word) != "in" {
+            self.report_error(word.position, par_err::PAR_FOREACH_WITHOUT_IN);
+            return Node::create(NodeContent::Bad, start_pos);
+        }
+        self.advance();
+        self.skip_new_lines();
+        let collection = self.parse_statement(ParserModifier {
+            inner_scope: true,
+            ..Default::default()
+        });
+        self.skip_new_lines();
+        let mut range_end = None;
+        if self.get().kind == TokenKind::DotDot {
+            self.advance();
+            range_end = Some(Box::new(self.parse_statement(ParserModifier {
+                inner_scope: true,
+                ..Default::default()
+            })));
+            self.skip_new_lines();
+        }
+        self.match_token(TokenKind::RightParenthesis, par_err::PAR_UNTERMINATED_FOREACH);
+
+        let mut body_modifier = modifier;
+        body_modifier.inner_scope = true;
+        body_modifier.full_statement = true;
+        body_modifier.loop_scope = true;
+
+        let body = self.parse_statement(body_modifier);
+        Node::create(
+            NodeContent::Foreach(NodeForeach {
+                variables,
+                collection: Box::new(collection),
+                range_end,
+                body: Box::new(body),
+            }),
+            start_pos,
         )
     }
 
@@ -2515,6 +2605,29 @@ try {
 
         // Unfinished code, as typed in an editor, is reported and ends.
         for code in ["switch", "switch (", "switch (x", "switch (x) {", "switch (x) { case", "switch (x) { case 1", "switch (x) { case 1:", "switch (x) { default", "switch (x) { : }", "switch (x) { case 1,: }"] {
+            let (ctx, _) = parse_helper(code);
+            assert!(ctx.diagnostic_bag.error_count > 0, "{code}");
+        }
+    }
+
+    #[test]
+    fn parser_foreach() {
+        let (ctx, root) = parse_helper("foreach (\n  const i, in\n  in in\n) in\nforeach (const c in \"ab\") { c }\n");
+        assert_eq!(ctx.diagnostic_bag.error_count, 0, "`in` is still a name");
+        let expected = concat!(
+        "ROOT\n",
+        "  NodeForeach<variables: i, in>\n",
+        "    NodeVarConstCall<name: in>\n",
+        "    NodeVarConstCall<name: in>\n",
+        "  NodeForeach<variables: c>\n",
+        "    NodeLiteral<value: ab>\n",
+        "    NodeCompound\n",
+        "      NodeVarConstCall<name: c>\n",
+        "  NodeEndOfFile\n"
+        );
+        assert_eq!(show(&root), expected);
+
+        for code in ["foreach", "foreach (", "foreach (const", "foreach (const a", "foreach (const a in", "foreach (const a in b", "foreach (const a,", "foreach (const a, b", "foreach (const a, b, c in d) {}", "foreach (const a of b) {}", "foreach (a in b) {}", "foreach (var a in b) {}", "foreach (i, a in b) {}", "foreach (const a, const b in c) {}", "foreach const a in b {}", "foreach (const in b) {}"] {
             let (ctx, _) = parse_helper(code);
             assert!(ctx.diagnostic_bag.error_count > 0, "{code}");
         }
