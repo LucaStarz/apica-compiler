@@ -20,6 +20,7 @@ use crate::nodes::node::{Node, NodeContent};
 use crate::nodes::operations::certain_errors::KnownContent;
 use crate::core::lints::constant_references::{self, ConstantReference};
 use crate::core::{effects, flow, inline};
+use crate::core::narrowing::NonNullKey;
 use crate::utils::constants::errors::analyzer as anl_errors;
 
 #[derive(Debug, Clone)]
@@ -388,6 +389,9 @@ pub struct Analyzer<'a> {
     /// not capture: their scope hangs off the globals, and these scopes only serve to
     /// explain why a local of the enclosing code is not visible.
     pub lambda_outer_scopes: Vec<usize>,
+    /// Variables known not to be null, one frame per scope or guarded branch (see
+    /// [`crate::core::narrowing`]).
+    non_null: Vec<Vec<NonNullKey>>,
 
     /// Whether a missing `specs` block or entrypoint is an error. Only the compilation
     /// requires them: the language server also opens library files and files that are
@@ -436,6 +440,7 @@ impl<'a> Analyzer<'a> {
             current_function_name: None,
             in_function: false,
             lambda_outer_scopes: Vec::new(),
+            non_null: vec![Vec::new()],
             require_program_structure: true,
             has_init_entry: false,
             has_update_entry: false,
@@ -1190,6 +1195,15 @@ impl<'a> Analyzer<'a> {
             };
             let value = value.unwrap_or(0);
             next = value.checked_add(1);
+            if let Some(twin) = members.iter().find(|m| m.value == value) {
+                self.report_error(
+                    member.position,
+                    format!(
+                        "`{0}.{1}` has the value {value}, like `{0}.{2}`: each member needs its own value",
+                        decl.name, member.name, twin.name
+                    ),
+                );
+            }
             self.add_reference(member.position, member.position, false);
             members.push(EnumMemberSymbol {
                 name: member.name.clone(),
@@ -1412,6 +1426,7 @@ impl<'a> Analyzer<'a> {
             member: self.current_member.take(),
         };
         self.lambda_outer_scopes.push(self.current_scope);
+        self.non_null.push(Vec::new());
         let new_idx = self.scopes.len();
         self.scopes.push(Scope {
             symbols: HashMap::new(),
@@ -1478,6 +1493,12 @@ impl<'a> Analyzer<'a> {
     /// `const x: int! = 0` would store a `uint` and `~x` would not be `-1`.
     /// Literals are converted at compile time; other values get a `Cast` when emitted.
     pub fn coerce(node: &mut Node, target: &TypeValue) {
+        // A value of unknown type (an element of a `list<any>`…) is checked when it is
+        // stored: the conversion throws when it does not fit.
+        if Self::needs_runtime_check(target, &node.effective().info.associated_type) {
+            node.info.coerce_to = Some(target.clone());
+            return;
+        }
         const NUMERIC: [TypeBytecode; 3] =
             [TypeBytecode::Int, TypeBytecode::UnsignedInt, TypeBytecode::Float];
         let source_kind = node.effective().info.associated_type.kind;
@@ -1488,6 +1509,9 @@ impl<'a> Analyzer<'a> {
             return;
         }
 
+        // The converted value is null only if the value was.
+        let source_is_nullable = node.effective().info.associated_type.is_nullable;
+        let target = &TypeValue { is_nullable: target.is_nullable && source_is_nullable, ..target.clone() };
         if let NodeContent::Literal(lit) = &node.effective().content {
             let converted = ops::convert(&Element::init(lit.value.clone()), target, true);
             if let Ok(element) = converted {
@@ -1542,7 +1566,53 @@ impl<'a> Analyzer<'a> {
         }
     }
 
+    /// Key under which `name` is known not to be null, if it is a nullable local,
+    /// parameter or constant.
+    fn non_null_key(&self, name: &str) -> Option<NonNullKey> {
+        let sym = self.lookup_symbol(name)?;
+        (sym.var_type.is_nullable && (!sym.is_global || sym.is_const)).then(|| (sym.position, sym.name.clone()))
+    }
+
+    /// Whether `sym` is known not to be null here.
+    pub fn is_known_non_null(&self, sym: &Symbol) -> bool {
+        sym.var_type.is_nullable
+            && self.non_null.iter().flatten().any(|(pos, name)| *pos == sym.position && *name == sym.name)
+    }
+
+    /// Records that the variables `names` are not null until the end of the current scope.
+    pub fn assume_non_null<S: AsRef<str>>(&mut self, names: &[S]) {
+        let keys: Vec<_> = names.iter().filter_map(|name| self.non_null_key(name.as_ref())).collect();
+        if let Some(frame) = self.non_null.last_mut() {
+            frame.extend(keys);
+        }
+    }
+
+    /// Runs `analyze` on code where the variables `names` are not null.
+    pub fn with_non_null<T>(&mut self, names: &[String], analyze: impl FnOnce(&mut Self) -> T) -> T {
+        self.non_null.push(Vec::new());
+        self.assume_non_null(names);
+        let result = analyze(self);
+        self.non_null.pop();
+        result
+    }
+
+    /// Forgets that the variable `name` is not null: it may have been set to null.
+    pub fn forget_non_null(&mut self, name: &str) {
+        if let Some(key) = self.non_null_key(name) {
+            self.non_null.iter_mut().for_each(|frame| frame.retain(|known| *known != key));
+        }
+    }
+
+    /// Forgets what is known of the variables a loop may set to null, before analyzing it:
+    /// its body runs again after them.
+    pub fn forget_reassigned_in(&mut self, node: &Node) {
+        for name in crate::core::narrowing::reassigned_names(node) {
+            self.forget_non_null(&name);
+        }
+    }
+
     pub fn push_scope(&mut self) {
+        self.non_null.push(Vec::new());
         let new_idx = self.scopes.len();
         self.scopes.push(Scope {
             symbols: HashMap::new(),
@@ -1552,6 +1622,9 @@ impl<'a> Analyzer<'a> {
     }
 
     pub fn pop_scope(&mut self) {
+        if self.non_null.len() > 1 {
+            self.non_null.pop();
+        }
         let closing_idx = self.current_scope;
         if let Some(function) = self.current_function_name.as_deref().map(|name| self.qualify(name)) {
             let parameters = self.scopes[closing_idx].symbols.values().filter(|s| s.is_parameter && !s.used);
@@ -1804,6 +1877,9 @@ impl<'a> Analyzer<'a> {
     }
 
     pub fn is_type_compatible(target: &TypeValue, source: &TypeValue) -> bool {
+        if !Self::nullability_fits(target, source) {
+            return false;
+        }
         if target.can_collect(source) {
             return true;
         }
@@ -1839,6 +1915,47 @@ impl<'a> Analyzer<'a> {
                 | TypeBytecode::Char
             ),
             _ => false,
+        }
+    }
+
+    /// Whether a value of type `source` stored where `target` is expected must be checked
+    /// at runtime, because the compiler does not know its type (`any`) at some depth.
+    pub fn needs_runtime_check(target: &TypeValue, source: &TypeValue) -> bool {
+        if matches!(target.kind, TypeBytecode::Any | TypeBytecode::Null) {
+            return false;
+        }
+        if source.kind == TypeBytecode::Any {
+            return true;
+        }
+        matches!(target.kind, TypeBytecode::List | TypeBytecode::Dict)
+            && target.kind == source.kind
+            && target.contained.iter().zip(&source.contained).any(|(t, s)| Self::needs_runtime_check(t, s))
+    }
+
+    /// Whether a value of type `source` can never bring a null where `target` excludes it,
+    /// at any depth: `list<int!>` does not accept a `list<int>`. Lists and dicts are copied,
+    /// so a `list<int>` accepts a `list<int!>` (and a `reference<int>` a `reference<int!>`); a
+    /// function accepts parameters at least as nullable as expected.
+    pub fn nullability_fits(target: &TypeValue, source: &TypeValue) -> bool {
+        if target.kind == TypeBytecode::Any || source.kind == TypeBytecode::Any {
+            return true;
+        }
+        if !target.is_nullable && source.is_nullable {
+            return false;
+        }
+        match target.kind {
+            TypeBytecode::Function if source.kind == TypeBytecode::Function => {
+                let (Some(expected_ret), Some(actual_ret)) = (target.contained.first(), source.contained.first()) else {
+                    return true;
+                };
+                let return_fits = expected_ret.kind == TypeBytecode::Null || Self::nullability_fits(expected_ret, actual_ret);
+                return_fits
+                    && target.contained[1..]
+                        .iter()
+                        .zip(&source.contained[1..])
+                        .all(|(expected, actual)| Self::nullability_fits(actual, expected))
+            }
+            _ => target.contained.iter().zip(&source.contained).all(|(t, s)| Self::nullability_fits(t, s)),
         }
     }
 

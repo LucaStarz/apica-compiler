@@ -87,12 +87,17 @@ impl NodeWhile {
         info: &mut NodeInfo,
         analyzer: &mut Analyzer,
     ) -> Result<(), InternalError> {
+        analyzer.forget_reassigned_in(&self.condition);
+        analyzer.forget_reassigned_in(&self.body);
         if self.tests_after {
             return self.analyze_tested_after(info, analyzer);
         }
         analyzer.analyze_condition(&mut self.condition)?;
         let never_runs = self.never_runs();
-        analyzer.analyze_branch(never_runs, |analyzer| analyzer.analyze_statement(&mut self.body))?;
+        let when_true = crate::core::narrowing::non_null_facts(&self.condition, true);
+        analyzer.with_non_null(&when_true, |analyzer| {
+            analyzer.analyze_branch(never_runs, |analyzer| analyzer.analyze_statement(&mut self.body))
+        })?;
 
         loops::check_condition_changes(&self.condition, &[&self.body], analyzer);
         if never_runs {

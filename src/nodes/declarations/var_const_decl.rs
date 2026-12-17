@@ -156,6 +156,25 @@ impl NodeVarConstDeclaration {
             }
         }
 
+        if self.expression.is_none()
+            && let Some(dt) = &declared_type
+            && !dt.is_nullable
+            && dt.kind != TypeBytecode::Any
+        {
+            analyzer.report_error(
+                pos,
+                format!(
+                    "`{}` has the type {}, which excludes null, but no value: give it one, or make its type nullable",
+                    self.name,
+                    apica_common::operations::repr_type(dt)
+                ),
+            );
+        }
+        let starts_non_null = self.expression.as_ref().is_some_and(|expr| {
+            let ty = &expr.effective().info.associated_type;
+            !ty.is_nullable && ty.kind != TypeBytecode::Null && !expr.effective().info.is_void
+        });
+
         if self.is_exported && analyzer.current_scope == analyzer.global_scope {
             analyzer.export_name(&self.name);
         }
@@ -177,6 +196,10 @@ impl NodeVarConstDeclaration {
                 mutated: false,
             },
         );
+
+        if starts_non_null && inferred_type.is_nullable {
+            analyzer.assume_non_null(&[&self.name]);
+        }
 
         info.associated_type = inferred_type;
         Ok(())

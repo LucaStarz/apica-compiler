@@ -173,6 +173,7 @@ impl NodeUnaryOperation {
             }
         }
 
+        super::operand_types::check_unary(self.operator, &eff_op.info.associated_type, pos, analyzer);
         if let NodeContent::Literal(lit) = &eff_op.content
             && let Some(folded_val) = analyzer.fold_unary(self.operator, &lit.value) {
                 let mut lit_node =
@@ -205,9 +206,15 @@ impl NodeUnaryOperation {
                 if let Some(root) = NodeBinaryOperation::extract_root_var_name(&eff_op) {
                     analyzer.mark_symbol_mutated(root);
                 }
+                let mut referenced = eff_op.info.associated_type.clone();
                 if let NodeContent::VarConstCall(vc) = &eff_op.content {
                     vc.reject_function_target(pos, analyzer);
                     analyzer.mark_symbol_mutated(&vc.name);
+                    // The reference can set the variable to null: it has its declared type.
+                    analyzer.forget_non_null(&vc.name);
+                    if let Some(sym) = analyzer.lookup_symbol(&vc.name) {
+                        referenced = sym.var_type.clone();
+                    }
                 }
                 if let PlaceRoot::Variable { name, is_const } = analyzer.place_info(&self.operand).root {
                     if let Some(symbol) = analyzer.lookup_symbol(&name) {
@@ -219,11 +226,7 @@ impl NodeUnaryOperation {
                         analyzer.constant_references.push(ConstantReference { module, position: pos, name });
                     }
                 }
-                TypeValue::with_contained(
-                    TypeBytecode::Reference,
-                    false,
-                    vec![eff_op.info.associated_type],
-                )
+                TypeValue::with_contained(TypeBytecode::Reference, false, vec![referenced])
             }
             TokenKind::Star => {
                 if eff_op.info.associated_type.kind == TypeBytecode::Reference

@@ -5,6 +5,7 @@ use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
 use crate::core::flow;
 use crate::core::lints::branches;
+use crate::core::narrowing;
 use crate::core::walk::span;
 use crate::nodes::node::{Node, NodeInfo};
 use crate::utils::indent::calculate_indent;
@@ -70,9 +71,30 @@ impl NodeIfElse {
     ) -> Result<(), InternalError> {
         analyzer.analyze_condition(&mut self.condition)?;
         let truth = self.condition.known_truth();
-        analyzer.analyze_branch(truth == Some(false), |analyzer| analyzer.analyze_statement(&mut self.if_body))?;
+        let when_true = narrowing::non_null_facts(&self.condition, true);
+        let when_false = narrowing::non_null_facts(&self.condition, false);
+        analyzer.with_non_null(&when_true, |analyzer| {
+            analyzer.analyze_branch(truth == Some(false), |analyzer| analyzer.analyze_statement(&mut self.if_body))
+        })?;
         if let Some(eb) = &mut self.else_body {
-            analyzer.analyze_branch(truth == Some(true), |analyzer| analyzer.analyze_statement(eb))?;
+            analyzer.with_non_null(&when_false, |analyzer| {
+                analyzer.analyze_branch(truth == Some(true), |analyzer| analyzer.analyze_statement(eb))
+            })?;
+        }
+        // When one branch never reaches the code after the `if`, what the other branch
+        // knows stays true after it, unless that branch may set the variable to null.
+        let if_completes = flow::completes(&self.if_body);
+        let else_completes = self.else_body.as_deref().is_none_or(flow::completes);
+        let survivors = |facts: Vec<String>, branch: Option<&Node>| {
+            let reassigned = branch.map(narrowing::reassigned_names).unwrap_or_default();
+            facts.into_iter().filter(|name| !reassigned.contains(name)).collect::<Vec<_>>()
+        };
+        if !if_completes && else_completes {
+            let facts = survivors(when_false, self.else_body.as_deref());
+            analyzer.assume_non_null(&facts);
+        } else if if_completes && !else_completes {
+            let facts = survivors(when_true, Some(&self.if_body));
+            analyzer.assume_non_null(&facts);
         }
 
         branches::check_if(self, analyzer);

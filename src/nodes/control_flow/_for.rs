@@ -141,6 +141,11 @@ impl NodeFor {
         if let Some(init_stmt) = &mut self.init {
             analyzer.analyze_statement(init_stmt)?;
         }
+        analyzer.forget_reassigned_in(&self.condition);
+        analyzer.forget_reassigned_in(&self.body);
+        if let Some(end_stmt) = &self.end {
+            analyzer.forget_reassigned_in(end_stmt);
+        }
         analyzer.analyze_condition(&mut self.condition)?;
         if let Some(end_stmt) = &mut self.end {
             analyzer.analyze_statement(end_stmt)?;
@@ -149,7 +154,11 @@ impl NodeFor {
         let variable = initial.as_ref().map(|(name, value)| (*name, value));
         let first = Self::first_value(&self.condition, variable);
         self.never_runs = first.is_some_and(|value| !boolean_state(&value));
-        analyzer.analyze_branch(self.never_runs, |analyzer| analyzer.analyze_statement(&mut self.body))?;
+        let when_true = crate::core::narrowing::non_null_facts(&self.condition, true);
+        let never_runs = self.never_runs;
+        analyzer.with_non_null(&when_true, |analyzer| {
+            analyzer.analyze_branch(never_runs, |analyzer| analyzer.analyze_statement(&mut self.body))
+        })?;
         if !self.never_runs {
             let parts: Vec<&Node> = [Some(&self.body), self.end.as_ref()].into_iter().flatten().map(|part| &**part).collect();
             loops::check_condition_changes(&self.condition, &parts, analyzer);

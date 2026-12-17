@@ -205,7 +205,18 @@ These are errors:
   nor be stored in a variable;
 - a function that calls itself whatever happens, and so never ends;
 - a `switch` on an enumeration without `default` that does not handle every member, and `null`
-  if the value can be null. `default:` with nothing after it ignores the others.
+  if the value can be null. `default:` with nothing after it ignores the others;
+- a value that can be null where a `!` type is expected, and a `!` variable without a value
+  (see [Null values](#null-values));
+- a cast that always fails, whatever the value: `[1] as int!`, `"12" as int!` (use
+  `toInt()`), an instance as another structure;
+- an operator on types that do not support it: `a + b` on two instances, `"a" < "b"`, `-text`,
+  `x << 2` on a `float`, `name == 3`;
+- the comparison of values of two different enumerations: `Color.Red == Shape.Circle`;
+- a shift by a constant of 64 bits or more (32 for a `char`): `1 << 70`;
+- two members of an enumeration with the same value: `enum A { X, Y, Z = 1 }`;
+- a `break` or a `continue` that leaves a `finally` block: it would cancel the error or the
+  `return` in progress.
 
 These are warnings:
 
@@ -269,6 +280,32 @@ when the fallback cannot. `??` binds less than every other operator but the assi
 `a ?? b + 1` is `a ?? (b + 1)`. `name?.toUpper()` is null when `name` is, instead of
 throwing; `?.` calls the builtin methods, not those of the structures. A missing key of a
 dict is still a `KeyError`, not `null`.
+
+A value that can be null does not fit where a `!` type is expected: in a declaration, an
+assignment, an argument, a `return`, or inside a type (`list<int!>!` does not accept a
+`list<int>!`). A `var` or a `const` whose type excludes null must be given a value. The
+compiler knows when a value cannot be null:
+
+```apica
+func greet(name: string) {
+    if (name == null) return           // `name` is a `string!` after this line
+    show(name)
+}
+
+if (best != null && best > score) show(best)   // and in the rest of the condition
+const label = ?(item != null) : item.title : "-"
+var count: int = 0                             // `count` is not null until it is assigned
+```
+
+The test works on `!=` and `==` with `null`, `&&`, `||` and `!`, in an `if`, a `while`, a `for`
+and a ternary; `if (x == null) return` (or `throw`, `break`, `continue`) also covers the rest of
+the block. Assigning a value that can be null, or taking `&x`, ends it. It applies to the
+locals, the parameters and the constants, not to the global variables, which any function
+call can change: copy one into a constant first. `x as T` is never null when `x` is not.
+
+A list of values of different types, such as `[1, "a"]`, is a `list<any>!`. A value of type
+`any` stored where a type is expected (`const n: int! = mixed[0]`, an argument, a `return`) is
+converted at run time, and throws a `ConversionError` when it does not fit.
 
 ### Foreach
 

@@ -11,6 +11,7 @@ pub mod inline;
 pub mod invariants;
 pub mod lexer;
 pub mod lints;
+pub mod narrowing;
 pub mod parser;
 pub mod program;
 pub mod structures;

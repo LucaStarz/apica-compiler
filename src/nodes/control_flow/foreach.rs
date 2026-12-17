@@ -273,6 +273,7 @@ impl NodeForeach {
         info: &mut NodeInfo,
         analyzer: &mut Analyzer,
     ) -> Result<(), InternalError> {
+        analyzer.forget_reassigned_in(&self.body);
         // Outside the scope of the variables: `foreach (x in x)` iterates over an outer `x`.
         self.collection.analyze(analyzer)?;
         let types = if self.range_end.is_some() {

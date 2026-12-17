@@ -338,7 +338,7 @@ mod tests {
     fn literal_casts_are_checked_at_compile_time() {
         assert!(analyzer_errors("entry init { APICA::LognInfo(3.9 as int, 'A' as uint!, 1 as string) }").is_empty());
         let errors = analyzer_errors("entry init { APICA::LognInfo(\"12\" as int) }");
-        assert!(errors.iter().any(|e| e == "Cannot convert `12` to <int>"), "{errors:?}");
+        assert!(errors.iter().any(|e| e == "Cannot convert `12` to <int!>"), "{errors:?}");
     }
 
     #[test]
@@ -1611,7 +1611,7 @@ mod tests {
     #[test]
     fn operations_that_change_nothing_are_not_emitted() {
         let emit = |expression: &str| {
-            program("", &format!("const x: int! = APICA::RandomInt(0, 9)\nconst u = x as uint!\nconst f = x as float!\nconst n: int = x\nconst b = x > 2\nconst m: bool = b\nAPICA::LognInfo({expression})\nAPICA::LognInfo(u, f, n, b, m)"))
+            program("", &format!("const x: int! = APICA::RandomInt(0, 9)\nconst u = x as uint!\nconst f = x as float!\nconst n: int = ?(x > 4) : x : null\nconst b = x > 2\nconst m: bool = ?(x > 4) : b : null\nAPICA::LognInfo({expression})\nAPICA::LognInfo(u, f, n, b, m)"))
         };
         for (written, expected) in [
             ("x * 1", "x"), ("1 * x", "x"), ("x / 1", "x"), ("x + 0", "x"), ("0 + x", "x"), ("x - 0", "x"), ("u * 1", "u"),
@@ -1705,14 +1705,13 @@ mod tests {
     fn a_switch_on_an_enumeration_handles_every_member() {
         let check = |body: &str, expected: &[&str]| {
             assert_diagnostics(
-                &format!("enum Color {{ Red, Green, Blue, Last = 2 }}\nfunc _f(c: enum<Color>!, n: enum<Color>): int! {{ {body} }}"),
+                &format!("enum Color {{ Red, Green, Blue }}\nfunc _f(c: enum<Color>!, n: enum<Color>): int! {{ {body} }}"),
                 expected,
             );
         };
-        // `Last` is another name of `Blue`.
         check("switch (c) { case Color.Red: return 1; case Color.Green, Color.Blue: return 2 }", &[]);
         check("switch (c) { case Color.Red: return 1; default: return 2 }", &[]);
-        check("switch (n) { case Color.Red, null: return 1; case Color.Green, Color.Last: return 2 }", &[]);
+        check("switch (n) { case Color.Red, null: return 1; case Color.Green, Color.Blue: return 2 }", &[]);
         check("switch (c) { case Color.Red: return 1 }", &["E: This `switch` on <enum<Color>!> has no `default`: `Green` and `Blue` are not handled"]);
         check("switch (n) { case Color.Red, Color.Green, Color.Blue: return 1 }", &["E: `null` is not handled"]);
         assert_diagnostics(
@@ -1804,7 +1803,7 @@ mod tests {
         };
         err("foreach (const i in 0..2.5) {}", "The bounds of a range must be <int!> or <uint!>, got <float!>");
         err("foreach (const i in [1]..2) {}", "The bounds of a range must be");
-        err("var n: int = 3\nforeach (const i in 0..n) {}", "The bounds of a range must be <int!> or <uint!>, got <int>");
+        err("var n: int = ?(APICA::RandomInt(0, 1) > 0) : 3 : null\nforeach (const i in 0..n) {}", "The bounds of a range must be <int!> or <uint!>, got <int>");
         err("foreach (const i, x in 0..2) {}", "`foreach` over a range takes a single variable");
         err("foreach (const i in 0..2) { i = 3 }", "const");
         err("const r = 0..2", "");
@@ -1954,5 +1953,140 @@ entry quit {}
         emitter.emit_root(&root).unwrap();
         assert!(emitter.buffer.len() > 8);
         assert_eq!(*emitter.buffer.last().unwrap(), 0x00); // ApicaBytecode::Halt
+    }
+
+    #[test]
+    fn nullable_values_do_not_fit_non_null_types() {
+        let err = |body: &str, expected: &str| {
+            let errors = analyzer_errors(&format!("func f(a: int!): int! {{ return a }}\nfunc _g(n: int, l: list<int>!) {{\n{body}\n}}\nentry init {{}}"));
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("const _m: int! = n", "Cannot assign expression of type <int> to <int!>");
+        err("f(n)", "expects <int!>, got <int>");
+        err("const _l: list<int!>! = l", "Cannot assign expression of type <list<int>!> to <list<int!>!>");
+        err("const _l: list<int!>! = [n]", "to <list<int!>!>");
+        err("var x: int! = 1\nx = n", "Incompatible assignment of <int> to <int!>");
+        let ret = analyzer_errors("func _h(n: int): int! { return n }\nentry init {}");
+        assert!(ret.iter().any(|e| e.contains("Return type <int> is incompatible")), "{ret:?}");
+        // Converting a value that is never null never gives null.
+        assert!(analyzer_errors("entry init { const a: int! = 3\nconst _s: string! = a as string }").is_empty());
+        // `?:` is null when either value can be.
+        let ternary = analyzer_errors("func _h(a: int!): int! { return ?(a > 2) : a : null }\nentry init {}");
+        assert!(ternary.iter().any(|e| e.contains("incompatible")), "{ternary:?}");
+    }
+
+    #[test]
+    fn null_checks_make_values_non_null() {
+        let ok = |body: &str| {
+            let errors = analyzer_errors(&format!("func f(a: int!): int! {{ return a }}\nfunc _g(n: int, m: int): int! {{\n{body}\n}}\nentry init {{}}"));
+            assert!(errors.is_empty(), "{body}: {errors:?}");
+        };
+        ok("if (n != null) return f(n)\nreturn 0");
+        ok("if (n == null) return 0\nreturn f(n)");
+        ok("if (n == null) { return 0 } else { return f(n) }");
+        ok("if (null != n && m != null) return n + m\nreturn 0");
+        ok("if (n == null || m == null) return 0\nreturn f(n) + f(m)");
+        ok("if (!(n == null)) return f(n)\nreturn 0");
+        ok("return ?(n != null) : f(n) : 0");
+        ok("if (n != null && f(n) > 2) return 1\nreturn 0");
+        ok("if (n == null || f(n) > 2) return 1\nreturn 0");
+        ok("var x: int = 5\nreturn f(x)");
+        ok("var x: int = n\nx = 3\nreturn f(x)");
+        ok("while (n != null) { return f(n) }\nreturn 0");
+        let err = |body: &str| {
+            let errors = analyzer_errors(&format!("func f(a: int!): int! {{ return a }}\nfunc _g(n: int, m: int): int! {{\n{body}\n}}\nentry init {{}}"));
+            assert!(errors.iter().any(|e| e.contains("expects <int!>, got <int>")), "{body}: {errors:?}");
+        };
+        err("if (n == null) { APICA::LognInfo(1) }\nreturn f(n)");
+        err("if (n != null || m != null) return f(n)\nreturn 0");
+        err("var x: int = 5\nx = n\nreturn f(x)");
+        err("var x: int = 5\nif (n == null) x = null\nreturn f(x)");
+        err("var x: int = 5\nconst _r = &x\nreturn f(x)");
+        err("var x: int = 5\nwhile (true) { f(x)\nx = n }");
+        err("var x: int = n\nif (x == null) { x = n\nreturn 0 } else { x = null }\nreturn f(x)");
+        // A global variable can change in any function call.
+        let global = analyzer_errors("func f(a: int!): int! { return a }\nvar g: int = 3\nfunc _h(): int! { if (g != null) return f(g)\nreturn 0 }\nentry init { g = null }");
+        assert!(global.iter().any(|e| e.contains("expects <int!>, got <int>")), "{global:?}");
+    }
+
+    #[test]
+    fn non_null_variables_need_a_value() {
+        let errors = analyzer_errors("var g: int!\nentry init { var x: string!\nx = \"a\"\nAPICA::LognInfo(x, g) }");
+        assert_eq!(errors.iter().filter(|e| e.contains("which excludes null, but no value")).count(), 2, "{errors:?}");
+        assert!(analyzer_errors("var g: int\nentry init { APICA::LognInfo(g) }").is_empty());
+    }
+
+    #[test]
+    fn casts_that_always_fail_are_refused() {
+        let err = |body: &str| {
+            let errors = analyzer_errors(&format!("struct A {{ public constructor() {{}} }}\nstruct B {{ public constructor() {{}} }}\nfunc _g(l: list<int!>!, s: string!, a: struct<A>!, e: error!) {{\n{body}\n}}\nentry init {{}}"));
+            assert!(errors.iter().any(|e| e.contains("this conversion always fails")), "{body}: {errors:?}");
+        };
+        err("APICA::LognInfo(l as int!)");
+        err("APICA::LognInfo(s as int!)");
+        err("APICA::LognInfo(a as struct<B>!)");
+        err("APICA::LognInfo(e as list<int!>!)");
+        err("APICA::LognInfo(l as dict<int!, int!>!)");
+        let ok = analyzer_errors("func _g(l: list<int!>!, x: float!, a: any) {\nAPICA::LognInfo(l as string!, l as bool!, l as list<float!>!, x as char!, a as int!, x as type!)\n}\nentry init {}");
+        assert!(ok.is_empty(), "{ok:?}");
+    }
+
+    #[test]
+    fn operators_need_types_that_support_them() {
+        let err = |body: &str, expected: &str| {
+            let errors = analyzer_errors(&format!("struct V {{ public constructor() {{}} }}\nenum A {{ X, Y }}\nenum B {{ X, Y }}\nfunc _g(v: struct<V>!, s: string!, l: list<int!>!, f: float!, a: enum<A>!, b: enum<B>!) {{\n{body}\n}}\nentry init {{}}"));
+            assert!(errors.iter().any(|e| e.contains(expected)), "{body}: {errors:?}");
+        };
+        err("APICA::LognInfo(v + v)", "Operator `+` cannot be applied to <struct<V>!> and <struct<V>!>");
+        err("APICA::LognInfo(s < s)", "Operator `<` cannot be applied");
+        err("APICA::LognInfo(l - l)", "Operator `-` cannot be applied");
+        err("APICA::LognInfo(f << 2)", "Operator `<<` cannot be applied");
+        err("APICA::LognInfo(s == 3)", "Operator `==` cannot be applied");
+        err("APICA::LognInfo(-s)", "Operator `-` cannot be applied to <string!>");
+        err("APICA::LognInfo(~f)", "Operator `~` cannot be applied to <float!>");
+        err("var w = v\nw++", "Operator `++` cannot be applied");
+        err("APICA::LognInfo(a == b)", "two different enumerations");
+        err("APICA::LognInfo(A.X == B.Y)", "two different enumerations");
+        let ok = analyzer_errors("enum A { X, Y }\nfunc _g(s: string!, l: list<int!>!, f: float!, a: enum<A>!, c: char!) {\nAPICA::LognInfo(s + 1, s * 2, l * 2, f & 3, c + 1, a == A.X, a == 1, l == l, s != null, f < c)\n}\nentry init {}");
+        assert!(ok.is_empty(), "{ok:?}");
+    }
+
+    #[test]
+    fn shifts_by_too_many_bits_are_refused() {
+        let err = |body: &str| {
+            let errors = analyzer_errors(&format!("func _g(n: int!, c: char!) {{\n{body}\n}}\nentry init {{}}"));
+            assert!(errors.iter().any(|e| e.contains("leaves no bit")), "{body}: {errors:?}");
+        };
+        err("APICA::LognInfo(1 << 70)");
+        err("APICA::LognInfo(n >> 64)");
+        err("APICA::LognInfo(c << 32)");
+        err("var m = n\nm <<= 100\nAPICA::LognInfo(m)");
+        assert!(analyzer_errors("func _g(n: int!) { APICA::LognInfo(n << 63, 1 >> 3) }\nentry init {}").is_empty());
+    }
+
+    #[test]
+    fn values_of_unknown_type_are_checked_when_stored() {
+        let cast = apica_common::bytecodes::ApicaBytecode::Cast as u8;
+        let casts = |body: &str| program("", body).iter().filter(|&&b| b == cast).count();
+        let plain = casts("const l = [1, \"a\"]\nAPICA::LognInfo(l[0])");
+        assert_eq!(casts("const l = [1, \"a\"]\nconst x: int! = l[0]\nAPICA::LognInfo(x)"), plain + 1);
+        assert_eq!(casts("const l = [1, \"a\"]\nvar x: int! = 0\nx = l[0]\nAPICA::LognInfo(x)"), plain + 1);
+        assert_eq!(casts("const l = [1, \"a\"]\nconst x: any = l[0]\nAPICA::LognInfo(x)"), plain);
+    }
+
+    #[test]
+    fn enumeration_members_have_distinct_values() {
+        let errors = analyzer_errors("enum A { X, Y, Z = 1 }\nenum B { P = 3, Q = 2, R }\nentry init {}");
+        assert!(errors.iter().any(|e| e.contains("`A.Z` has the value 1, like `A.Y`")), "{errors:?}");
+        assert!(errors.iter().any(|e| e.contains("`B.R` has the value 3, like `B.P`")), "{errors:?}");
+    }
+
+    #[test]
+    fn jumps_cannot_leave_a_finally_block() {
+        let errors = |body: &str| analyzer_errors(&format!("entry init {{ while (true) {{ try {{ APICA::LognInfo(1) }} catch (e: error) {{ throw e }} finally {{ {body} }} }} }}"));
+        assert!(errors("break").iter().any(|e| e.contains("`break` cannot leave a `finally` block")));
+        assert!(errors("if (true) { continue }").iter().any(|e| e.contains("`continue` cannot leave a `finally` block")));
+        assert!(!errors("while (true) { break }").iter().any(|e| e.contains("cannot leave")));
+        assert!(!errors("foreach (const i in 0..3) { if (i == 1) continue }").iter().any(|e| e.contains("cannot leave")));
     }
 }

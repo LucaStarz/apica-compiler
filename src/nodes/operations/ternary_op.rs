@@ -1,5 +1,5 @@
 use std::io::Write;
-use apica_common::bytecodes::ApicaBytecode;
+use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
 use apica_common::utils::InternalError;
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
@@ -43,8 +43,14 @@ impl NodeTernaryOperation {
     ) -> Result<(), InternalError> {
         analyzer.analyze_condition(&mut self.condition)?;
         let truth = self.condition.known_truth();
-        analyzer.analyze_branch(truth == Some(false), |analyzer| self.true_expression.analyze(analyzer))?;
-        analyzer.analyze_branch(truth == Some(true), |analyzer| self.false_expression.analyze(analyzer))?;
+        let when_true = crate::core::narrowing::non_null_facts(&self.condition, true);
+        let when_false = crate::core::narrowing::non_null_facts(&self.condition, false);
+        analyzer.with_non_null(&when_true, |analyzer| {
+            analyzer.analyze_branch(truth == Some(false), |analyzer| self.true_expression.analyze(analyzer))
+        })?;
+        analyzer.with_non_null(&when_false, |analyzer| {
+            analyzer.analyze_branch(truth == Some(true), |analyzer| self.false_expression.analyze(analyzer))
+        })?;
 
         if let Some(truth) = truth {
             let (chosen, message) = if truth {
@@ -61,7 +67,12 @@ impl NodeTernaryOperation {
             return Ok(());
         }
 
-        info.associated_type = self.true_expression.effective().info.associated_type.clone();
+        // Null when either value can be: `c ? x : null` is as nullable as `null`.
+        let first = &self.true_expression.effective().info.associated_type;
+        let second = &self.false_expression.effective().info.associated_type;
+        let can_be_null = |ty: &apica_common::values::TypeValue| ty.is_nullable || ty.kind == TypeBytecode::Null;
+        info.associated_type = if first.kind == TypeBytecode::Null { second.clone() } else { first.clone() };
+        info.associated_type.is_nullable = can_be_null(first) || can_be_null(second);
         Ok(())
     }
 }

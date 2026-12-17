@@ -49,6 +49,7 @@ pub fn are_same_key(left: &Value, right: &Value) -> bool {
 /// left to [`Analyzer::fold_binary`].
 pub fn check_operation(operator: TokenKind, left: &Node, right: &Node, pos: Position, analyzer: &mut Analyzer) {
     use TokenKind as T;
+    check_shift_amount(operator, left, right, pos, analyzer);
     let (left, right) = (literal(left), literal(right));
     if left.is_some() && right.is_some() {
         return;
@@ -85,6 +86,32 @@ pub fn check_operation(operator: TokenKind, left: &Node, right: &Node, pos: Posi
             analyzer.report_certain_failure(pos, "This operation always fails: the right operand of a shift cannot be negative");
         }
         _ => {}
+    }
+}
+
+/// Reports a shift by a constant amount that leaves no bit of the value: `1 << 70`. The
+/// runtime gives 0 (or -1), which is never what such code means.
+fn check_shift_amount(operator: TokenKind, left: &Node, right: &Node, pos: Position, analyzer: &mut Analyzer) {
+    use TokenKind as T;
+    if !matches!(operator, T::LeftShift | T::LeftShiftEquals | T::RightShift | T::RightShiftEquals) {
+        return;
+    }
+    let amount = match literal(right) {
+        Some(Value::Integer(Some(value))) if *value >= 0 => *value as u64,
+        Some(Value::UnsignedInteger(Some(value))) => *value,
+        Some(Value::Character(Some(value))) => u64::from(*value),
+        _ => return,
+    };
+    let left_type = &left.effective().info.associated_type;
+    let bits = if left_type.kind == apica_common::bytecodes::TypeBytecode::Char { 32 } else { 64 };
+    if amount >= bits {
+        analyzer.report_certain_failure(
+            pos,
+            format!(
+                "A shift by {amount} leaves no bit of a {}-bit value: the amount must be less than {bits}",
+                bits
+            ),
+        );
     }
 }
 

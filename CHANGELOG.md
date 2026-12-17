@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.1]
+
+Requires `apica-common` 0.13.0. The bytecode does not change.
+
+### Added
+
+- Errors, for programs that were accepted and could only fail or misbehave:
+  - a value that can be null where a type that excludes it (`!`) is expected, at any depth
+    (`list<int!>!` no longer accepts a `list<int>!`);
+  - a `var` or `const` whose type excludes null and that has no value;
+  - a cast that always fails, whatever the value (`[1] as int!`);
+  - an operator applied to types that do not support it (`a + b` on two instances, `"a" < "b"`,
+    `-text`, `x << 2` on a `float`, `name == 3`);
+  - the comparison of values of two different enumerations;
+  - a shift by a constant of 64 bits or more, 32 for a `char`;
+  - two members of an enumeration with the same value;
+  - a `break` or `continue` that leaves a `finally` block.
+- Null checks: after `x != null` (or `x == null` with a `return`, `throw`, `break` or
+  `continue`), with `&&`, `||` and `!`, in an `if`, a `while`, a `for` or a ternary, a nullable
+  local, parameter or constant is non-null. So is a variable assigned a value that cannot be
+  null, until it is assigned again.
+- A value of type `any` (an element of a list of mixed values…) stored where a type is
+  expected is converted at run time, and throws a `ConversionError` when it does not fit.
+
+### Changed
+
+- `x as T` is non-null when `x` is, whatever the nullability of `T`; `error.name()` is non-null
+  on a non-null error; `? c : a : b` is nullable when either value is.
+
 ## [0.13.0]
 
 Requires `apica-common` 0.13.0. The bytecode changes: the applications need `apica-system` 0.13.0.
@@ -595,7 +624,8 @@ nodes are reorganised by category.
   and the old `nodes::specials` nodes.
 - The previous `ci-cd.yml` workflow (replaced by `release.yml`).
 
-[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.13.1
 [0.13.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.13.0
 [0.12.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.12.0
 [0.11.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.11.0

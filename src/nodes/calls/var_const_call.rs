@@ -129,6 +129,9 @@ impl NodeVarConstCall {
             analyzer.add_reference(pos, sym.position, false);
         }
         info.associated_type = sym.var_type.clone();
+        if analyzer.is_known_non_null(&sym) {
+            info.associated_type.is_nullable = false;
+        }
         if sym.is_const
             && let Some(cv) = sym.const_value {
                 let mut lit_node =

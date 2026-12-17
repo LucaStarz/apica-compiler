@@ -36,7 +36,7 @@ func twice(f: function<int!, int!>!): function<int!, int!>! {
 
 func run_init_checks() {
     // Function types: the first type is the return type.
-    const l: function<null, uint> = lambda(a: uint) { BUMP(a) }
+    const l: function<null, uint!> = lambda(a: uint!) { BUMP(a) }
     l(5)
     assert_true(counter == 5, "void lambda called through a variable")
 

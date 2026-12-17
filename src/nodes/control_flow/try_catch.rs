@@ -7,7 +7,7 @@ use apica_common::values::Value;
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
 use crate::core::lints::branches;
-use crate::nodes::node::{Node, NodeInfo};
+use crate::nodes::node::{Node, NodeContent, NodeInfo};
 use crate::utils::indent::calculate_indent;
 use crate::utils::position::Position;
 
@@ -116,6 +116,7 @@ impl NodeTryCatch {
             analyzer.push_scope();
             analyzer.analyze_statement(fb)?;
             analyzer.pop_scope();
+            report_jumps_out_of_finally(fb, analyzer);
         }
 
         info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
@@ -216,5 +217,21 @@ impl NodeTryCatch {
             emitter.emit_statement(fb)?;
         }
         Ok(())
+    }
+}
+/// Reports the `break` and `continue` of a `finally` body that leave it for an enclosing loop:
+/// they would cancel the error being thrown, or the `return` in progress.
+fn report_jumps_out_of_finally(node: &Node, analyzer: &mut Analyzer) {
+    match &node.content {
+        NodeContent::Break | NodeContent::Continue => {
+            let keyword = if matches!(node.content, NodeContent::Break) { "break" } else { "continue" };
+            analyzer.report_error(
+                node.position,
+                format!("`{keyword}` cannot leave a `finally` block: it would cancel the error or the `return` in progress"),
+            );
+        }
+        // Their own `break` and `continue` stay inside them.
+        NodeContent::While(_) | NodeContent::For(_) | NodeContent::Foreach(_) | NodeContent::Lambda(_) => {}
+        _ => crate::core::walk::written_children(node, &mut |child| report_jumps_out_of_finally(child, analyzer)),
     }
 }

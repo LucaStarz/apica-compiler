@@ -1,0 +1,60 @@
+specs {
+    id: "test_null_checks",
+    title: "Test Null Checks and Values of Unknown Type",
+    version: "1.0.0",
+    logger: true,
+}
+
+global var mixed: list<any>! = []
+global var stored: int! = 0
+
+func assert_true(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func double(n: int!): int! { return n * 2 }
+
+// `n` is not null after the test, in the rest of the function.
+func double_or_zero(n: int): int! {
+    if (n == null) return 0
+    return double(n)
+}
+
+func sum_known(a: int, b: int): int! {
+    if (a != null && b != null) return a + b
+    return ?(a != null) : a : -1
+}
+
+func take_int(value: int!): int! { return value }
+
+func store_first() { stored = mixed[0] }
+
+func error_of(action: function<null>!): string! {
+    try {
+        action()
+    } catch (e: error) {
+        return e.name()
+    }
+    return "none"
+}
+
+entry init {
+    assert_true(double_or_zero(null) == 0 && double_or_zero(4) == 8, "return when null")
+    assert_true(sum_known(2, 3) == 5 && sum_known(2, null) == 2 && sum_known(null, 3) == -1, "&& and ?:")
+
+    var maybe: int = null
+    maybe = 21
+    assert_true(double(maybe) == 42, "assigned a value that is never null")
+
+    // A list of mixed values holds values of unknown type: each one is checked when it
+    // is stored where a type is expected.
+    mixed = [7, "seven"]
+    store_first()
+    assert_true(stored == 7, "an <any> that fits")
+    mixed = ["seven", 7]
+    assert_true(error_of(store_first) == "ConversionError", "an <any> that does not fit")
+    assert_true(take_int(mixed[1]) == 7, "an <any> argument that fits")
+}
+
+entry update { APICA::QuitApp() }
+entry quit {}

@@ -1,5 +1,5 @@
 use std::io::Write;
-use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
+use apica_common::bytecodes::{ApicaBytecode, BuiltinMethodBytecode, TypeBytecode};
 use apica_common::utils::InternalError;
 use apica_common::values::{TypeValue, Value};
 use crate::core::analyzer::Analyzer;
@@ -527,6 +527,46 @@ impl NodeBinaryOperation {
         Ok(())
     }
 
+    /// Whether `value as target` can succeed for some non-null `value` of type `source`,
+    /// following the conversion rules of the runtime (`apica_common::operations::convert`).
+    /// Unknown types (`any`) and `null` are given the benefit of the doubt.
+    pub fn cast_can_succeed(source: &TypeValue, target: &TypeValue) -> bool {
+        use TypeBytecode as T;
+        const SCALARS: [TypeBytecode; 5] = [T::Int, T::UnsignedInt, T::Float, T::Bool, T::Char];
+        if matches!(source.kind, T::Any | T::Null) || target.kind == T::Any {
+            return true;
+        }
+        // Every value has a truth, a representation and a type.
+        if matches!(target.kind, T::Bool | T::String | T::Type) {
+            return true;
+        }
+        match source.kind {
+            kind if SCALARS.contains(&kind) => SCALARS.contains(&target.kind),
+            T::Error => target.kind == T::Error,
+            T::List => match (source.contained.first(), target.contained.first()) {
+                (Some(from), Some(to)) if target.kind == T::List => Self::cast_can_succeed(from, to),
+                _ => false,
+            },
+            T::Dict => {
+                target.kind == T::Dict
+                    && source.contained.len() == 2
+                    && target.contained.len() == 2
+                    && source.contained.iter().zip(&target.contained).all(|(from, to)| Self::cast_can_succeed(from, to))
+            }
+            T::Reference => {
+                target.kind == T::Reference
+                    && matches!((target.contained.first(), source.contained.first()), (Some(to), Some(from)) if to.can_collect(from))
+            }
+            T::Function => {
+                let mut expected = target.clone();
+                expected.is_nullable = source.is_nullable;
+                target.kind == T::Function && expected.can_collect(source)
+            }
+            T::Struct => target.kind == T::Struct && target.struct_name == source.struct_name,
+            _ => target.kind == source.kind,
+        }
+    }
+
     /// `Name.Member`: folded into the `uint` value of the member, typed `enum<Name>!`.
     fn analyze_enum_member(
         &mut self,
@@ -807,6 +847,8 @@ impl NodeBinaryOperation {
 
         let place_method = self.place_method();
         let Some(right_node) = &mut self.right else {
+            // `x++` and `x--`.
+            super::operand_types::check_unary(self.operator, &eff_left.info.associated_type, pos, analyzer);
             Self::check_attribute_mutation(&self.left, pos, analyzer);
             if let Some(root) = Self::extract_root_var_name(&eff_left) {
                 analyzer.mark_symbol_mutated(root);
@@ -853,6 +895,13 @@ impl NodeBinaryOperation {
                             );
                         }
                         info.associated_type = m_info.value_type(self.operator == TokenKind::QuestionDot);
+                        // A non-null error always has a name.
+                        if m_info.bytecode == BuiltinMethodBytecode::Name
+                            && !eff_left.info.associated_type.is_nullable
+                            && self.operator == TokenKind::Dot
+                        {
+                            info.associated_type.is_nullable = false;
+                        }
                         folding::fold_method(&self.left, m_info.bytecode, &[], info, pos, analyzer);
                     } else {
                         analyzer.report_error(
@@ -893,9 +942,30 @@ impl NodeBinaryOperation {
             TokenKind::PipePipe => self.left.known_truth() == Some(true),
             _ => false,
         };
-        analyzer.analyze_branch(is_skipped, |analyzer| right_node.analyze(analyzer))?;
+        // `x != null && x.f()`, `x == null || x.f()`: `x` is not null on the right.
+        let guard = match self.operator {
+            TokenKind::AmpersandAmpersand => crate::core::narrowing::non_null_facts(&self.left, true),
+            TokenKind::PipePipe => crate::core::narrowing::non_null_facts(&self.left, false),
+            _ => Vec::new(),
+        };
+        analyzer.with_non_null(&guard, |analyzer| {
+            analyzer.analyze_branch(is_skipped, |analyzer| right_node.analyze(analyzer))
+        })?;
         let eff_right = right_node.effective().clone();
         certain_errors::check_operation(self.operator, &eff_left, &eff_right, pos, analyzer);
+        // Two literals are folded, which reports the operations that fail.
+        let both_literals = matches!(
+            (&eff_left.content, &eff_right.content),
+            (NodeContent::Literal(_), NodeContent::Literal(_))
+        );
+        super::operand_types::check_binary(
+            self.operator,
+            &eff_left.info.associated_type,
+            &eff_right.info.associated_type,
+            !both_literals,
+            pos,
+            analyzer,
+        );
 
         if self.operator == TokenKind::LeftBracket {
             certain_errors::check_index(&self.left, right_node, analyzer);
@@ -986,7 +1056,28 @@ impl NodeBinaryOperation {
                 info.associated_type = Analyzer::make_simple_type(TypeBytecode::Any, true);
             }
 
+            // Converting a value that is never null never gives null (it gives a value or
+            // throws), whatever the nullability written after `as`.
+            let source = &eff_left.info.associated_type;
+            if !source.is_nullable && source.kind != TypeBytecode::Any {
+                info.associated_type.is_nullable = false;
+            }
             let target = info.associated_type.clone();
+            // Enumeration casts and literals have their own, more precise, checks.
+            if target.enum_name.is_none()
+                && !matches!(eff_left.content, NodeContent::Literal(_))
+                && !Self::cast_can_succeed(source, &target)
+            {
+                analyzer.report_error(
+                    pos,
+                    format!(
+                        "Cannot cast {} to {}: this conversion always fails",
+                        apica_common::operations::repr_type(source),
+                        apica_common::operations::repr_type(&target)
+                    ),
+                );
+                return Ok(());
+            }
             if let Some(enum_name) = &target.enum_name {
                 Self::analyze_enum_cast(enum_name, &target, &eff_left, pos, info, analyzer);
                 return Ok(());
@@ -1095,7 +1186,15 @@ impl NodeBinaryOperation {
 
             if let NodeContent::VarConstCall(vc) = &self.left.content {
                 vc.reject_function_target(pos, analyzer);
-                if let Some(sym) = analyzer.lookup_symbol(&vc.name) {
+                // `x = value`: `x` is null exactly when the value can be.
+                if self.operator == TokenKind::Equals {
+                    if eff_right.info.associated_type.is_nullable || eff_right.info.associated_type.kind == TypeBytecode::Null {
+                        analyzer.forget_non_null(&vc.name);
+                    } else {
+                        analyzer.assume_non_null(&[&vc.name]);
+                    }
+                }
+                if let Some(sym) = analyzer.lookup_symbol(&vc.name).cloned() {
                     if sym.is_const {
                         analyzer.report_error(
                             pos,
@@ -1112,6 +1211,10 @@ impl NodeBinaryOperation {
                                 apica_common::operations::repr_type(&eff_right.info.associated_type), apica_common::operations::repr_type(&sym.var_type)
                             ),
                         );
+                    } else if self.operator == TokenKind::Equals
+                        && Analyzer::needs_runtime_check(&sym.var_type, &eff_right.info.associated_type)
+                    {
+                        Analyzer::coerce(right_node, &sym.var_type);
                     }
                 }
             } else if !Analyzer::is_type_compatible(
