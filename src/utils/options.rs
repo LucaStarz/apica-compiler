@@ -17,9 +17,10 @@ pub enum ApicOptionKind {
     AssetDirectories = 11,
     NoDebugInfo = 12,
     Doc = 13,
+    Release = 14,
 }
 
-const OPTION_COUNT: usize = 14;
+const OPTION_COUNT: usize = 15;
 
 #[derive(Clone, Copy)]
 enum FlagAction {
@@ -86,6 +87,7 @@ impl ApicOptions {
                     "--no-debug" if cmd == ApicOptionKind::Build => {
                         FlagAction::Toggle(ApicOptionKind::NoDebugInfo)
                     }
+                    "--release" if cmd == ApicOptionKind::Build => FlagAction::Toggle(ApicOptionKind::Release),
                     // Nothing to show: `doc` only reads the declarations.
                     "--nodes" if cmd != ApicOptionKind::Doc => FlagAction::Toggle(ApicOptionKind::ShowNodes),
                     "--werror" => FlagAction::Toggle(ApicOptionKind::WarningsAsErrors),
@@ -159,6 +161,8 @@ mod tests {
         assert!(opts.has(ApicOptionKind::WarningsAsErrors));
         assert!(opts.has(ApicOptionKind::NoDebugInfo));
         assert!(ApicOptions::init(&["apic", "pack", "--no-debug"]).has(ApicOptionKind::Bad));
+        assert!(ApicOptions::init(&["apic", "build", "--release"]).has(ApicOptionKind::Release));
+        assert!(ApicOptions::init(&["apic", "doc", "--release"]).has(ApicOptionKind::Bad));
     }
 
     #[test]

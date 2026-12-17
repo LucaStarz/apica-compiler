@@ -21,8 +21,6 @@ pub enum TokenKind {
     EqualsEquals,
     Bang,
     BangEquals,
-    At,
-    AtEquals,
     Ampersand,
     AmpersandAmpersand,
     AmpersandEquals,
@@ -97,6 +95,8 @@ pub enum TokenKind {
     Comma,
     Dot,
     DotDot,
+    /// `...`: spreads a list into a list literal, `[...a, 4]`.
+    Ellipsis,
     Question,
     QuestionDot,
     QuestionQuestion,
@@ -106,7 +106,6 @@ pub enum TokenKind {
     RightBrace,
     LeftBracket,
     RightBracket,
-    TypeParameter, // @<
 }
 
 impl TokenKind {
@@ -133,7 +132,6 @@ impl TokenKind {
             | Self::StarEquals
             | Self::SlashEquals
             | Self::PercentEquals
-            | Self::AtEquals
             | Self::AmpersandEquals
             | Self::PipeEquals
             | Self::HatEquals

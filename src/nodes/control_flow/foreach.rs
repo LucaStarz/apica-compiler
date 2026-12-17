@@ -312,11 +312,14 @@ impl NodeForeach {
 
         if self.is_known_empty() {
             analyzer.mark_unused_code(span(&self.body));
-            let what = if self.range_end.is_some() { "range" } else { "collection" };
-            analyzer.report_warning(
-                self.collection.position,
-                format!("This {what} is always empty: the loop never runs and is not compiled"),
-            );
+            let is_repeat = self.variables.iter().any(|v| v.name.starts_with(crate::core::parser::loops::REPEAT_COUNTER));
+            let message = if is_repeat {
+                "This `repeat` runs 0 times: its body never runs and is not compiled".to_string()
+            } else {
+                let what = if self.range_end.is_some() { "range" } else { "collection" };
+                format!("This {what} is always empty: the loop never runs and is not compiled")
+            };
+            analyzer.report_warning(self.collection.position, message);
         }
 
         info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);

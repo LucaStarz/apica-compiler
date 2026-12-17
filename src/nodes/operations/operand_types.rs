@@ -52,7 +52,7 @@ fn symbol(op: TokenKind) -> &'static str {
 }
 
 /// The operator that `op` applies: `+` for `+=`.
-fn base_operator(op: TokenKind) -> TokenKind {
+pub(crate) fn base_operator(op: TokenKind) -> TokenKind {
     use TokenKind as T;
     match op {
         T::PlusEquals => T::Plus,
@@ -84,6 +84,17 @@ pub fn check_binary(
     let (l, r) = (left.kind, right.kind);
     let is_unknown = |kind| matches!(kind, TypeBytecode::Any | TypeBytecode::Null);
     if is_unknown(l) || is_unknown(r) {
+        return;
+    }
+    if matches!(op, T::Pipe | T::Ampersand | T::Hat)
+        && let (Some(a), Some(b)) = (&left.enum_name, &right.enum_name)
+        && a != b
+        && [a, b].iter().any(|name| analyzer.enums.get(&***name).is_some_and(|e| e.is_flag))
+    {
+        analyzer.report_error(
+            pos,
+            format!("Cannot combine values of two different flags or enumerations, {} and {}", repr_type(left), repr_type(right)),
+        );
         return;
     }
     let supported = match op {

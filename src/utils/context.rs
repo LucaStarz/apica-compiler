@@ -8,6 +8,9 @@ pub struct Context {
     pub diagnostic_bag: DiagnosticBag,
     /// Comments of the code, filled by the lexer: they document the declarations.
     pub comments: Vec<Position>,
+    /// Whether the program is built with `--release`: chooses the `#if release` code over the
+    /// `#if debug` code.
+    pub release: bool,
 }
 
 impl Context {
@@ -16,6 +19,7 @@ impl Context {
             source: SourceText::init(code),
             diagnostic_bag: DiagnosticBag::init(),
             comments: Vec::new(),
+            release: false,
         }
     }
 }

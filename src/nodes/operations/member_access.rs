@@ -131,13 +131,8 @@ impl NodeBinaryOperation {
         let Some(right) = &mut self.right else {
             return Ok(());
         };
-        if self.operator == TokenKind::QuestionDot {
-            analyzer.report_error(
-                pos,
-                "`?.` cannot be used on a structure instance: compare it with `null` first",
-            );
-            return Ok(());
-        }
+        // `enemy?.life` and `enemy?.hit()`: null when the instance is null.
+        let conditional = self.operator == TokenKind::QuestionDot;
 
         match &mut right.content {
             NodeContent::VarConstCall(vc) => {
@@ -165,6 +160,7 @@ impl NodeBinaryOperation {
                 analyzer.used_attributes.insert(format!("{struct_key}.{}", field.name));
                 self.field_index = Some(index as u16);
                 info.associated_type = field.field_type.clone();
+                info.associated_type.is_nullable |= conditional;
             }
             NodeContent::FunctionCall(call) if call.callee.is_none() => {
                 let Some(method) = symbol.method(&call.name).cloned() else {
@@ -200,7 +196,13 @@ impl NodeBinaryOperation {
                 right.analyze(analyzer)?;
                 analyzer.note_method_call(&self.left, &method.function_key, pos);
                 info.associated_type = right.effective().info.associated_type.clone();
+                info.associated_type.is_nullable |= conditional;
                 info.is_void = right.effective().info.is_void;
+                // `instance?.method()` gives null for a method that returns nothing.
+                if conditional && info.is_void {
+                    info.is_void = false;
+                    info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
+                }
             }
             _ => analyzer.report_error(
                 right.position,

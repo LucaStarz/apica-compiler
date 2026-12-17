@@ -1,0 +1,45 @@
+specs {
+    id: "test_conditional_members",
+    title: "Test Conditional Members",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assertTrue(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+struct Enemy {
+    public var life: int! = 3
+    public constructor() {}
+    public func hit() { this.life-- }
+    public func power(times: int!): int! { return this.life * times }
+}
+var calls = 0
+func next(): int! {
+    calls++
+    return 2
+}
+var created = 0
+func spawn(alive: bool!): struct<Enemy> {
+    created++
+    return ? alive : Enemy() : null
+}
+entry init {
+    var nobody = spawn(false)
+    var someone = spawn(true)
+    created = 0
+    assertTrue(nobody?.life == null && someone?.life == 3, "attributes")
+    nobody?.hit()
+    someone?.hit()
+    assertTrue(someone?.life == 2, "a method changes the instance")
+    assertTrue(nobody?.power(next()) == null && calls == 0, "arguments on null")
+    assertTrue(someone?.power(next()) == 4 && calls == 1, "arguments on an instance")
+    assertTrue(spawn(true)?.power(1) == 3 && created == 1, "evaluated once")
+    assertTrue(spawn(false)?.life == null && created == 2, "null result")
+    var group: list<struct<Enemy>>! = [spawn(false), spawn(true)]
+    group[1]?.hit()
+    assertTrue(group[1]?.life == 2 && group[0]?.life == null, "elements")
+}
+entry update { APICA::QuitApp() }
+entry quit {}

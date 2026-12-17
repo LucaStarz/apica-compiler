@@ -34,6 +34,8 @@ pub struct NodeFunctionDeclaration {
     pub is_exported: bool,
     /// Set for the constructors and methods of a structure.
     pub member: Option<Box<crate::nodes::declarations::structure::MemberInfo>>,
+    /// `const func`: a call with constant arguments is evaluated at compile time.
+    pub is_const: bool,
 }
 
 impl NodeFunctionDeclaration {
@@ -88,6 +90,18 @@ impl NodeFunctionDeclaration {
 
         analyzer.current_return_type = func_sym.return_type.clone();
         analyzer.in_function = true;
+        let prev_in_const = std::mem::replace(&mut analyzer.in_const_function, self.is_const);
+        if self.is_const {
+            if self.member.is_some() {
+                analyzer.report_error(pos, "Only a function can be `const`, not a constructor or a method");
+            }
+            if let Some(param) = self.params.iter().find(|param| param.is_variadic) {
+                analyzer.report_error(
+                    param.position,
+                    format!("A `const func` cannot take a variadic parameter: `{}`", param.name),
+                );
+            }
+        }
         // `this`, then the parameters, for a constructor or a method.
         let previous_member = analyzer.enter_member(self, pos);
         if self.member.as_ref().is_some_and(|m| m.kind == MemberKind::Constructor) {
@@ -128,6 +142,14 @@ impl NodeFunctionDeclaration {
         }
 
         self.body.analyze(analyzer)?;
+        if self.is_const {
+            crate::core::const_eval::check_body(&self.body, analyzer);
+            analyzer.const_functions.insert(
+                self.func_index,
+                crate::core::const_eval::ConstFunction::of(self, func_sym.return_type.clone()),
+            );
+        }
+        analyzer.in_const_function = prev_in_const;
         analyzer.check_returns(&format!("`{}`", display_name(&self.name)), pos, &self.body);
         if recursion::never_ends(self) {
             analyzer.report_error(

@@ -26,11 +26,13 @@ pub struct NodeEnumDeclaration {
     pub members: Vec<EnumMember>,
     /// `export enum`: usable from the files importing this one.
     pub is_exported: bool,
+    /// `flag Name { … }`: the values are bits (1, 2, 4…), combined with `|`.
+    pub is_flag: bool,
 }
 
 impl NodeEnumDeclaration {
     pub fn show(&self, indent: &str, io: &mut dyn Write) -> Result<(), InternalError> {
-        writeln!(io, "{indent}NodeEnumDeclaration<name: \"{}\">", self.name)
+        writeln!(io, "{indent}NodeEnumDeclaration<name: \"{}\", flag: {}>", self.name, self.is_flag)
             .map_err(|_| InternalError::WriteFailed)?;
         let mut indent_buf = [0u8; 512];
         let child_indent = calculate_indent(indent, &mut indent_buf);
@@ -54,6 +56,8 @@ pub struct NodeEnumChecker {
     pub enum_name: String,
     /// Distinct values of the enumeration, sorted.
     pub values: Vec<u64>,
+    /// For a flag, the bits of its members: the value must use no other bit.
+    pub mask: Option<u64>,
 }
 
 impl NodeEnumChecker {
@@ -73,18 +77,23 @@ impl NodeEnumChecker {
 
         let value = VariableEntry { slot: 0, is_global: false };
         let mut found_patches = Vec::with_capacity(self.values.len() + 1);
+        let values: &[u64] = if self.mask.is_some() { &[] } else { &self.values };
         let candidates = std::iter::once(Value::Null)
-            .chain(self.values.iter().map(|&v| Value::UnsignedInteger(Some(v))));
+            .chain(values.iter().map(|&v| Value::UnsignedInteger(Some(v))));
         for candidate in candidates {
             let candidate = Node::create(NodeContent::Literal(NodeLiteral { value: candidate }), Position::empty());
             found_patches.push(emitter.emit_jump_on_equality(value, &candidate, true)?);
         }
+        if let Some(mask) = self.mask {
+            found_patches.push(emitter.emit_jump_on_bits(value, !mask)?);
+        }
 
         emitter.write_value(&Value::string(CAST_ERROR))?;
-        emitter.write_value(&Value::string(format!(
-            "No member of enum<{}> has the value ",
-            self.enum_name
-        )))?;
+        let message = match self.mask {
+            Some(_) => format!("This value is not a combination of the members of flag<{}>: ", self.enum_name),
+            None => format!("No member of enum<{}> has the value ", self.enum_name),
+        };
+        emitter.write_value(&Value::string(message))?;
         emitter.write_op(ApicaBytecode::LoadVar)?;
         emitter.write_u16(0)?;
         emitter.write_op(ApicaBytecode::Add)?;

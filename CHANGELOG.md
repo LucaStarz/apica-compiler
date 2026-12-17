@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.3]
+
+Requires `apica-common` 0.13.0. The bytecode does not change.
+
+### Added
+
+- `typealias Name = type`, used as `typealias<Name>`.
+- `flag Name { … }`: members that are bits, combined with `|`, `&`, `^` and `~` into values of
+  `flag<Name>`.
+- `defer statement`: runs the statement when its block ends, whatever the way.
+- `const func`: its calls with constant arguments are computed at compile time.
+- Ranges in a `case`: `case 0..10:`.
+- `repeat (count) body`.
+- `?.` on instances: `enemy?.life`, `enemy?.hit()`.
+- Spread in a list literal: `[...a, 4, ...b]`.
+- Macros: `#if debug` / `#if release` … `#else` … `#end`, `#deprecated("message")`,
+  `#allow(category, …)` and `#todo("what")`, a warning that is an error with `--release`.
+- `apic build --release`: keeps the `#if release` code and leaves out the debug information.
+- `apic lsp` marks the uses of deprecated declarations as such.
+
+### Changed
+
+- `@` and `@<` are no longer tokens.
+
+### Fixed
+
+- `list<list<int>>!` gives the `!` to the outer list, not the inner one.
+
 ## [0.13.2]
 
 Requires `apica-common` 0.13.0. The bytecode does not change.
@@ -651,7 +679,9 @@ nodes are reorganised by category.
   and the old `nodes::specials` nodes.
 - The previous `ci-cd.yml` workflow (replaced by `release.yml`).
 
-[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/LucaStarz/apica-compiler/compare/v0.13.3...HEAD
+[0.13.3]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.13.3
+[0.13.2]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.13.2
 [0.13.1]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.13.1
 [0.13.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.13.0
 [0.12.0]: https://github.com/LucaStarz/apica-compiler/releases/tag/v0.12.0

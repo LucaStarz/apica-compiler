@@ -1,0 +1,49 @@
+specs {
+    id: "test_macros",
+    title: "Test Macros",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assertTrue(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+// The tests are built without `--release`: the `debug` code is kept.
+#if debug
+const MODE: string! = "debug"
+#else
+const MODE: string! = "release"
+#end
+
+#deprecated("call `area` instead")
+func surface(w: int!, h: int!): int! { return w * h }
+
+func area(w: int!, h: int!): int! { return w * h }
+
+// Nothing is said about what is allowed.
+#allow(unused, naming)
+func Helper_Never_Called() {}
+
+entry init {
+    assertTrue(MODE == "debug", "#if debug")
+    var steps = ""
+    #if release
+    steps += "release"
+    #else
+    steps += "a"
+    #if debug
+    steps += "b"
+    #end
+    #end
+    assertTrue(steps == "ab", "nested conditions")
+
+    #allow(deprecated)
+    {
+        assertTrue(surface(2, 3) == area(3, 2), "a deprecated function still works")
+    }
+}
+
+entry update { APICA::QuitApp() }
+
+entry quit {}

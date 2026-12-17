@@ -1,0 +1,34 @@
+specs {
+    id: "test_repeat",
+    title: "Test Repeat",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assertTrue(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func repeat(n: int!): int! { return n }
+
+entry init {
+    var count = 0
+    const times: uint! = 3
+    repeat (times) count++
+    assertTrue(count == 3, "a counted statement")
+    repeat (2) {
+        repeat (2) { count += 10 }
+    }
+    assertTrue(count == 43, "nested repeats")
+    repeat (5) {
+        if (count > 100) break
+        count += 100
+    }
+    assertTrue(count == 143, "break")
+    // `repeat` stays a name when it is not followed by a count and a body.
+    assertTrue(repeat(4) == 4, "a function named repeat")
+}
+
+entry update { APICA::QuitApp() }
+
+entry quit {}

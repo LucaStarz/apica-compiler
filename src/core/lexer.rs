@@ -292,15 +292,6 @@ impl<'a> Lexer<'a> {
                     self.advance_with(TokenKind::Hat, 1)
                 }
             }
-            b'@' => {
-                if next == b'=' {
-                    self.advance_with(TokenKind::AtEquals, 2)
-                } else if next == b'<' {
-                    self.advance_with(TokenKind::TypeParameter, 2)
-                } else {
-                    self.advance_with(TokenKind::At, 1)
-                }
-            }
             b'&' => {
                 if next == b'&' {
                     self.advance_with(TokenKind::AmpersandAmpersand, 2)
@@ -370,7 +361,9 @@ impl<'a> Lexer<'a> {
             b';' => self.advance_with(TokenKind::SemiColon, 1),
             b',' => self.advance_with(TokenKind::Comma, 1),
             b'.' => {
-                if next == b'.' {
+                if next == b'.' && self.peek(2) == b'.' {
+                    self.advance_with(TokenKind::Ellipsis, 3)
+                } else if next == b'.' {
                     self.advance_with(TokenKind::DotDot, 2)
                 } else {
                     self.advance_with(TokenKind::Dot, 1)

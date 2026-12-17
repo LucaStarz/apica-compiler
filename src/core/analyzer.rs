@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use crate::nodes::compound::NodeCompound;
 use crate::nodes::declarations::enumeration::{NodeEnumChecker, NodeEnumDeclaration};
 use crate::nodes::declarations::func_decl::NodeFunctionDeclaration;
+use crate::nodes::declarations::type_alias::NodeTypeAlias;
 use crate::nodes::declarations::structure::{MEMBER_SEPARATOR, display_name};
 use crate::utils::constants::{lookup_builtin_constant, lookup_builtin_function};
 use crate::utils::suggest;
@@ -22,6 +23,25 @@ use crate::core::lints::constant_references::{self, ConstantReference};
 use crate::core::{effects, flow, inline};
 use crate::core::narrowing::NonNullKey;
 use crate::utils::constants::errors::analyzer as anl_errors;
+
+impl crate::utils::type_spec::TypeNames for Analyzer<'_> {
+    fn enum_key(&self, written: &str) -> Option<String> {
+        self.resolve_enum_name(written)
+    }
+
+    fn struct_key(&self, written: &str) -> Option<String> {
+        self.resolve_struct_name(written)
+    }
+
+    fn is_flag(&self, key: &str) -> bool {
+        self.enums.get(key).is_some_and(|e| e.is_flag)
+    }
+
+    fn alias(&self, written: &str) -> Option<TypeValue> {
+        let key = self.resolve_alias_name(written)?;
+        self.type_aliases.get(&key).cloned()
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Symbol {
@@ -101,6 +121,8 @@ pub struct EnumSymbol {
     /// Position of the enumeration name; `None` for builtin enumerations.
     pub position: Option<Position>,
     pub members: Vec<EnumMemberSymbol>,
+    /// `flag Name { … }`: the members are bits, combined with `|`, `&`, `^` and `~`.
+    pub is_flag: bool,
 }
 
 impl EnumSymbol {
@@ -109,7 +131,15 @@ impl EnumSymbol {
     }
 
     pub fn has_value(&self, value: u64) -> bool {
+        if self.is_flag {
+            return value & !self.mask() == 0;
+        }
         self.members.iter().any(|m| m.value == value)
+    }
+
+    /// Every bit used by the members of a flag.
+    pub fn mask(&self) -> u64 {
+        self.members.iter().fold(0, |mask, m| mask | m.value)
     }
 
     /// `APICA::Key`: one member per key, named after `ApicaKey` (`Space`, `Digit0`…).
@@ -117,6 +147,7 @@ impl EnumSymbol {
         Self {
             name: KEY_ENUM_NAME.to_string(),
             position: None,
+            is_flag: false,
             members: apica_common::constants::keys::ALL_KEYS
                 .iter()
                 .map(|&key| EnumMemberSymbol {
@@ -133,6 +164,7 @@ impl EnumSymbol {
         Self {
             name: HOUR_FORMAT_ENUM_NAME.to_string(),
             position: None,
+            is_flag: false,
             members: apica_common::constants::hour_format::ALL_HOUR_FORMATS
                 .iter()
                 .map(|&format| EnumMemberSymbol {
@@ -149,6 +181,7 @@ impl EnumSymbol {
         Self {
             name: MOUSE_BUTTON_ENUM_NAME.to_string(),
             position: None,
+            is_flag: false,
             members: apica_common::constants::mouse_buttons::ALL_MOUSE_BUTTONS
                 .iter()
                 .map(|&button| EnumMemberSymbol {
@@ -165,6 +198,7 @@ impl EnumSymbol {
         Self {
             name: FILE_MODE_ENUM_NAME.to_string(),
             position: None,
+            is_flag: false,
             members: apica_common::constants::file_mode::ALL_FILE_MODES
                 .iter()
                 .map(|&mode| EnumMemberSymbol {
@@ -182,6 +216,7 @@ impl EnumSymbol {
         Self {
             name: GAMEPAD_BUTTON_ENUM_NAME.to_string(),
             position: None,
+            is_flag: false,
             members: apica_common::constants::gamepad::ALL_GAMEPAD_BUTTONS
                 .iter()
                 .map(|&button| EnumMemberSymbol { name: format!("{button:?}"), value: button as u64, position: None })
@@ -195,6 +230,7 @@ impl EnumSymbol {
         Self {
             name: GAMEPAD_AXIS_ENUM_NAME.to_string(),
             position: None,
+            is_flag: false,
             members: apica_common::constants::gamepad::ALL_GAMEPAD_AXES
                 .iter()
                 .map(|&axis| EnumMemberSymbol { name: format!("{axis:?}"), value: axis as u64, position: None })
@@ -207,6 +243,7 @@ impl EnumSymbol {
         Self {
             name: TEXT_ALIGN_ENUM_NAME.to_string(),
             position: None,
+            is_flag: false,
             members: apica_common::constants::text_align::ALL_TEXT_ALIGNS
                 .iter()
                 .map(|&align| EnumMemberSymbol { name: format!("{align:?}"), value: align as u64, position: None })
@@ -219,6 +256,7 @@ impl EnumSymbol {
         Self {
             name: BLEND_MODE_ENUM_NAME.to_string(),
             position: None,
+            is_flag: false,
             members: apica_common::constants::blend_mode::ALL_BLEND_MODES
                 .iter()
                 .map(|&mode| EnumMemberSymbol { name: format!("{mode:?}"), value: mode as u64, position: None })
@@ -231,6 +269,7 @@ impl EnumSymbol {
         Self {
             name: EASING_ENUM_NAME.to_string(),
             position: None,
+            is_flag: false,
             members: apica_common::constants::easing::ALL_EASINGS
                 .iter()
                 .map(|&easing| EnumMemberSymbol { name: format!("{easing:?}"), value: easing as u64, position: None })
@@ -315,6 +354,7 @@ pub enum ExportKind {
     Function,
     Enumeration,
     Structure,
+    TypeAlias,
     Import,
 }
 
@@ -397,6 +437,19 @@ pub struct Analyzer<'a> {
     pub in_needless_else_chain: bool,
     /// Members of enumerations named in the code, `Key.Member`.
     pub used_enum_members: HashSet<String>,
+    /// Type aliases, by internal name: `typealias Grid = list<list<int!>!>!`.
+    pub type_aliases: HashMap<String, TypeValue>,
+    /// Declarations marked `#deprecated`, by internal name.
+    pub deprecations: HashMap<String, crate::core::lints::deprecation::Deprecation>,
+    /// Analyzed `const func`s, by function index: their calls with constant arguments are
+    /// computed at compile time.
+    pub const_functions: HashMap<u16, crate::core::const_eval::ConstFunction>,
+    /// Indexes of the `const func`s of the program, known before their bodies are analyzed.
+    pub const_function_indices: HashSet<u16>,
+    /// Set while the body of a `const func` is analyzed.
+    pub in_const_function: bool,
+    /// Globals of the current file, which a `const func` cannot use.
+    pub module_globals: HashSet<String>,
 
     /// Whether a missing `specs` block or entrypoint is an error. Only the compilation
     /// requires them: the language server also opens library files and files that are
@@ -448,6 +501,12 @@ impl<'a> Analyzer<'a> {
             non_null: vec![Vec::new()],
             in_needless_else_chain: false,
             used_enum_members: HashSet::new(),
+            deprecations: HashMap::new(),
+            const_functions: HashMap::new(),
+            const_function_indices: HashSet::new(),
+            in_const_function: false,
+            module_globals: HashSet::new(),
+            type_aliases: HashMap::new(),
             require_program_structure: true,
             has_init_entry: false,
             has_update_entry: false,
@@ -543,6 +602,7 @@ impl<'a> Analyzer<'a> {
                     NodeContent::EnumChecker(NodeEnumChecker {
                         enum_name: e.name.clone(),
                         values,
+                        mask: e.is_flag.then(|| e.mask()),
                     }),
                     Position::empty(),
                 )
@@ -568,6 +628,7 @@ impl<'a> Analyzer<'a> {
         }
         // Then structures: their names, then the types of their attributes.
         self.register_struct_names(&mut root.nodes);
+        self.register_type_aliases(&root.nodes);
         self.register_struct_fields(&mut root.nodes);
         self.register_static_attributes(&root.nodes);
         for node in &mut root.nodes {
@@ -580,8 +641,27 @@ impl<'a> Analyzer<'a> {
         }
         self.check_struct_constructors(&root.nodes);
 
+        // `const func`s first: the code can then compute their calls.
+        self.module_globals = global_names(&root.nodes);
+        for node in &root.nodes {
+            if let NodeContent::FunctionDecl(decl) = &node.content
+                && decl.is_const
+                && let Some(function) = self.lookup_function(&decl.name)
+            {
+                self.const_function_indices.insert(function.func_index);
+            }
+        }
+        for node in &mut root.nodes {
+            if matches!(&node.content, NodeContent::FunctionDecl(decl) if decl.is_const) {
+                self.analyze_statement(node)?;
+            }
+        }
+
         let is_main = self.modules[self.current_module].is_main;
         for node in &mut root.nodes {
+            if matches!(&node.content, NodeContent::FunctionDecl(decl) if decl.is_const) {
+                continue;
+            }
             if !is_main
                 && matches!(
                     node.content,
@@ -599,6 +679,11 @@ impl<'a> Analyzer<'a> {
 
         self.referenced_symbols.clear();
         Ok(())
+    }
+
+    /// Whether `func_index` is a `const func`.
+    pub fn is_const_function(&self, func_index: u16) -> bool {
+        self.const_function_indices.contains(&func_index)
     }
 
     /// Reports a function that can end without the value its return type requires. Called
@@ -745,8 +830,10 @@ impl<'a> Analyzer<'a> {
                 let key = format!("{}{name}", info.prefix);
                 let (kind, detail) = if let Some(func) = self.functions.get(&key) {
                     (ExportKind::Function, Self::function_symbol_type(func).to_string())
-                } else if self.enums.contains_key(&key) {
-                    (ExportKind::Enumeration, "enum".to_string())
+                } else if let Some(enumeration) = self.enums.get(&key) {
+                    (ExportKind::Enumeration, if enumeration.is_flag { "flag" } else { "enum" }.to_string())
+                } else if let Some(aliased) = self.type_aliases.get(&key) {
+                    (ExportKind::TypeAlias, aliased.to_string())
                 } else if self.structs.contains_key(&key) {
                     (ExportKind::Structure, "struct".to_string())
                 } else {
@@ -780,6 +867,7 @@ impl<'a> Analyzer<'a> {
             || self.functions.contains_key(&key)
             || self.enums.contains_key(&key)
             || self.structs.contains_key(&key)
+            || self.type_aliases.contains_key(&key)
             || self.modules[module].imports.contains_key(name)
     }
 
@@ -855,8 +943,26 @@ impl<'a> Analyzer<'a> {
             if spec.name == STRUCT_TYPE_NAME && self.resolve_struct_name(&inner.name).is_none() {
                 return hint(&inner.name, &mut self.structs.keys());
             }
+            if spec.name == crate::utils::type_spec::TYPEALIAS_TYPE_NAME && self.resolve_alias_name(&inner.name).is_none() {
+                return hint(&inner.name, &mut self.type_aliases.keys());
+            }
+            if spec.name == crate::utils::type_spec::FLAG_TYPE_NAME
+                && let Some(key) = self.resolve_enum_name(&inner.name)
+                && !self.enums[&key].is_flag
+            {
+                return suggest::did_you_mean(&format!("{ENUM_TYPE_NAME}<{}>", inner.name));
+            }
+            if spec.name == ENUM_TYPE_NAME
+                && let Some(key) = self.resolve_enum_name(&inner.name)
+                && self.enums[&key].is_flag
+            {
+                return suggest::did_you_mean(&format!("{}<{}>", crate::utils::type_spec::FLAG_TYPE_NAME, inner.name));
+            }
         }
-        if matches!(spec.name.as_str(), ENUM_TYPE_NAME | STRUCT_TYPE_NAME | BUILTIN_TYPE_NAME) {
+        if matches!(
+            spec.name.as_str(),
+            ENUM_TYPE_NAME | STRUCT_TYPE_NAME | BUILTIN_TYPE_NAME | crate::utils::type_spec::FLAG_TYPE_NAME | crate::utils::type_spec::TYPEALIAS_TYPE_NAME
+        ) {
             return String::new();
         }
         if is_builtin_type_name(&spec.name) {
@@ -865,8 +971,12 @@ impl<'a> Analyzer<'a> {
         if self.resolve_struct_name(&spec.name).is_some() {
             return suggest::did_you_mean(&format!("{STRUCT_TYPE_NAME}<{}>", spec.name));
         }
-        if self.resolve_enum_name(&spec.name).is_some() {
-            return suggest::did_you_mean(&format!("{ENUM_TYPE_NAME}<{}>", spec.name));
+        if let Some(key) = self.resolve_enum_name(&spec.name) {
+            let kind = if self.enums[&key].is_flag { crate::utils::type_spec::FLAG_TYPE_NAME } else { ENUM_TYPE_NAME };
+            return suggest::did_you_mean(&format!("{kind}<{}>", spec.name));
+        }
+        if self.resolve_alias_name(&spec.name).is_some() {
+            return suggest::did_you_mean(&format!("{}<{}>", crate::utils::type_spec::TYPEALIAS_TYPE_NAME, spec.name));
         }
         suggest::hint(&spec.name, TypeBytecode::SOURCE_NAMEABLE.iter().map(|kind| kind.repr()))
     }
@@ -880,6 +990,18 @@ impl<'a> Analyzer<'a> {
 
     /// Internal name of the enumeration written `written` (`Color`, `Utils::Color`,
     /// `APICA::Key`), if it is visible from the current module.
+    /// Internal name of the type alias that `written` designates (`Grid`, `Maps::Grid`).
+    pub fn resolve_alias_name(&self, written: &str) -> Option<String> {
+        let segments: Vec<String> = written.split("::").map(str::to_string).collect();
+        let (name, path) = segments.split_last()?;
+        let key = if path.is_empty() {
+            self.qualify(name)
+        } else {
+            self.resolve_imported_name(path, name).ok()?
+        };
+        self.type_aliases.contains_key(&key).then_some(key)
+    }
+
     pub fn resolve_enum_name(&self, written: &str) -> Option<String> {
         if self.enums.get(written).is_some_and(|e| e.position.is_none()) {
             return Some(written.to_string());
@@ -1003,7 +1125,8 @@ impl<'a> Analyzer<'a> {
                     && !self.used_enum_members.contains(&format!("{key}.{}", member.name))
                     && let Some(position) = member.position
                 {
-                    unused.push((position, format!("Unused member `{}` of enumeration `{plain}`", member.name)));
+                    let kind = if enumeration.is_flag { "flag" } else { "enumeration" };
+                    unused.push((position, format!("Unused member `{}` of {kind} `{plain}`", member.name)));
                 }
             }
         }
@@ -1181,20 +1304,23 @@ impl<'a> Analyzer<'a> {
         let key = self.qualify(&decl.name);
         if let Some(first) = self.enums.get(&key) {
             let related = Self::first_place(first.position.unwrap_or_else(Position::empty));
-            self.report_error_with(pos, format!("Enumeration `{}` is already declared", decl.name), related);
+            let kind = if decl.is_flag { "Flag" } else { "Enumeration" };
+            self.report_error_with(pos, format!("{kind} `{}` is already declared", decl.name), related);
             return Ok(());
         }
         if decl.is_exported {
             self.export_name(&decl.name);
         }
         if decl.members.is_empty() {
-            self.report_error(pos, format!("Enumeration `{}` has no member", decl.name));
+            let kind = if decl.is_flag { "Flag" } else { "Enumeration" };
+            self.report_error(pos, format!("{kind} `{}` has no member", decl.name));
         }
         crate::core::lints::naming::check(crate::core::lints::naming::NameKind::Type, &decl.name, pos, self);
+        self.note_deprecation(pos, &key, &decl.name);
         self.add_reference(pos, pos, false);
 
         let mut members: Vec<EnumMemberSymbol> = Vec::with_capacity(decl.members.len());
-        let mut next = Some(0u64);
+        let mut next = Some(if decl.is_flag { 1u64 } else { 0 });
         for member in &mut decl.members {
             if let Some(first) = members.iter().find(|m| m.name == member.name) {
                 let related = Self::first_place(first.position.unwrap_or_else(Position::empty));
@@ -1227,15 +1353,25 @@ impl<'a> Analyzer<'a> {
                 constant
             } else {
                 if next.is_none() {
-                    self.report_error(
-                        member.position,
-                        format!("Value of `{}.{}` overflows a <uint>", decl.name, member.name),
-                    );
+                    let message = match decl.is_flag {
+                        true => format!("`{}.{}` needs a 65th bit: a flag has 64 members at most", decl.name, member.name),
+                        false => format!("Value of `{}.{}` overflows a <uint>", decl.name, member.name),
+                    };
+                    self.report_error(member.position, message);
                 }
                 next
             };
             let value = value.unwrap_or(0);
-            next = value.checked_add(1);
+            next = if decl.is_flag {
+                // The next bit above every bit used so far.
+                let used = members.iter().fold(value, |bits, m| bits | m.value);
+                match used {
+                    0 => Some(1),
+                    _ => 1u64.checked_shl(64 - used.leading_zeros()),
+                }
+            } else {
+                value.checked_add(1)
+            };
             if let Some(twin) = members.iter().find(|m| m.value == value) {
                 let related = twin.position.map(|p| vec![(p, format!("`{}` has the value {value} here", twin.name))]).unwrap_or_default();
                 self.report_error_with(
@@ -1261,14 +1397,72 @@ impl<'a> Analyzer<'a> {
                 name: key,
                 position: Some(pos),
                 members,
+                is_flag: decl.is_flag,
             },
         );
         Ok(())
     }
 
+    /// Registers the type aliases of the current module. An alias can use another one,
+    /// declared before or after it, but not itself.
+    fn register_type_aliases(&mut self, root: &[Node]) {
+        let mut pending: Vec<(&NodeTypeAlias, Position)> = Vec::new();
+        for node in root {
+            let NodeContent::TypeAlias(alias) = &node.content else {
+                continue;
+            };
+            let key = self.qualify(&alias.name);
+            let first = self.structs.get(&key).map(|s| s.position)
+                .or_else(|| self.enums.get(&key).and_then(|e| e.position))
+                .or_else(|| pending.iter().find(|(other, _)| other.name == alias.name).map(|(_, p)| *p));
+            if let Some(first) = first {
+                self.report_error_with(node.position, format!("`{}` is already declared", alias.name), Self::first_place(first));
+                continue;
+            }
+            if is_builtin_type_name(&alias.name) {
+                self.report_error(node.position, format!("`{}` is a builtin type name and cannot be used as an alias name", alias.name));
+                continue;
+            }
+            crate::core::lints::naming::check(crate::core::lints::naming::NameKind::Type, &alias.name, node.position, self);
+            if alias.is_exported {
+                self.export_name(&alias.name);
+            }
+            self.add_reference(node.position, node.position, false);
+            pending.push((alias, node.position));
+        }
+        // Each round resolves the aliases whose aliases are known.
+        while !pending.is_empty() {
+            let before = pending.len();
+            pending.retain(|(alias, _)| match self.resolve_type(&alias.aliased) {
+                Some(resolved) => {
+                    self.type_aliases.insert(self.qualify(&alias.name), resolved);
+                    false
+                }
+                None => true,
+            });
+            if pending.len() == before {
+                break;
+            }
+        }
+        fn mentions(spec: &TypeSpec, names: &[&str]) -> bool {
+            let named = spec.name == crate::utils::type_spec::TYPEALIAS_TYPE_NAME
+                && spec.contained.first().is_some_and(|inner| names.contains(&inner.name.as_str()));
+            named || spec.contained.iter().any(|inner| mentions(inner, names))
+        }
+        let unresolved: Vec<&str> = pending.iter().map(|(alias, _)| alias.name.as_str()).collect();
+        for (alias, pos) in &pending {
+            let message = if mentions(&alias.aliased, &unresolved) {
+                format!("The alias `{}` stands for itself, directly or through another alias", alias.name)
+            } else {
+                format!("Invalid type {} for the alias `{}`{}", alias.aliased.repr(), alias.name, self.type_hint(&alias.aliased))
+            };
+            self.report_error(*pos, message);
+        }
+    }
+
     /// Resolves a written type, `enum<Name>` included.
     pub fn resolve_type(&self, spec: &TypeSpec) -> Option<TypeValue> {
-        spec.resolve(&|name| self.resolve_enum_name(name), &|name| self.resolve_struct_name(name))
+        spec.resolve(self)
     }
 
     /// Enumeration named by `node` when it is the left side of `Name.Member`: a user
@@ -1336,9 +1530,17 @@ impl<'a> Analyzer<'a> {
             return Ok(false);
         }
         match &decl.member {
-            Some(m) if m.kind == crate::nodes::declarations::structure::MemberKind::Constructor => {}
-            Some(m) => crate::core::lints::naming::check(crate::core::lints::naming::NameKind::Function, &m.member_name, pos, self),
-            None => crate::core::lints::naming::check(crate::core::lints::naming::NameKind::Function, &decl.name, pos, self),
+            Some(m) if m.kind == crate::nodes::declarations::structure::MemberKind::Constructor => {
+                self.note_deprecation(pos, &key, &format!("constructor of {}", m.struct_name));
+            }
+            Some(m) => {
+                crate::core::lints::naming::check(crate::core::lints::naming::NameKind::Function, &m.member_name, pos, self);
+                self.note_deprecation(pos, &key, &format!("{}.{}", m.struct_name, m.member_name));
+            }
+            None => {
+                crate::core::lints::naming::check(crate::core::lints::naming::NameKind::Function, &decl.name, pos, self);
+                self.note_deprecation(pos, &key, &decl.name);
+            }
         }
         if decl.is_exported {
             self.export_name(&decl.name);
@@ -1734,6 +1936,10 @@ impl<'a> Analyzer<'a> {
             );
             return;
         }
+        if sym.is_global {
+            let key = self.qualify(&sym.name);
+            self.note_deprecation(pos, &key, &display_name(&sym.name));
+        }
         self.scopes[target_idx]
             .symbols
             .insert(sym.name.clone(), sym);
@@ -2093,4 +2299,21 @@ impl<'a> Analyzer<'a> {
             _ => left,
         }
     }
+}
+
+/// Names of the globals declared in `nodes`, the top-level nodes of a file.
+fn global_names(nodes: &[Node]) -> HashSet<String> {
+    fn collect(node: &Node, names: &mut HashSet<String>) {
+        match &node.content {
+            NodeContent::GlobalScope(global) => collect(&global.contained, names),
+            NodeContent::Compound(compound) => compound.nodes.iter().for_each(|node| collect(node, names)),
+            NodeContent::VarConstDecl(decl) => {
+                names.insert(decl.name.clone());
+            }
+            _ => {}
+        }
+    }
+    let mut names = HashSet::new();
+    nodes.iter().for_each(|node| collect(node, &mut names));
+    names
 }

@@ -1,0 +1,75 @@
+specs {
+    id: "test_const_functions",
+    title: "Test Const Functions",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assertTrue(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+enum Dir { Up, Down }
+
+const func square(x: int!): int! { return x * x }
+
+const func fact(n: uint!): uint! { return ?(n <= 1) : 1 : n * fact(n - 1) }
+
+const func fib(n: uint!): uint! {
+    var a: uint! = 0
+    var b: uint! = 1
+    foreach (const _i in 0..n) {
+        const t = a + b
+        a = b
+        b = t
+    }
+    return a
+}
+
+const func grade(score: int!): string! {
+    switch (score) {
+        case 90..101: return "A"
+        case 50..90: return "B"
+        default: return "C"
+    }
+}
+
+const func half(x: float!): float! { return APICA::Floor(x / 2.0) }
+
+const func shout(text: string!): string! { return text.toUpper() + "!" }
+
+const func collatz(start: uint!): uint! {
+    var n = start
+    var steps: uint! = 0
+    while (n != 1) {
+        n = ?(n % 2 == 0) : n / 2 : 3 * n + 1
+        steps++
+    }
+    return steps
+}
+
+const func opposite(d: enum<Dir>): enum<Dir> { return ?(d == Dir.Up) : Dir.Down : Dir.Up }
+
+// Computed when the program is compiled.
+const SIDE: int! = square(-7)
+
+entry init {
+    assertTrue(SIDE == 49, "a global computed at compile time")
+    assertTrue(fact(10) == 3628800, "recursion")
+    assertTrue(fib(20) == 6765, "loops and locals")
+    assertTrue(grade(95) == "A" && grade(60) == "B" && grade(3) == "C", "switch with ranges")
+    assertTrue(half(7.0) == 3.0, "builtin functions")
+    assertTrue(shout("hey") == "HEY!", "builtin methods")
+    assertTrue(collatz(27) == 111, "a long computation")
+    assertTrue(opposite(Dir.Up) == Dir.Down, "enumerations")
+    // With an argument known only at runtime, the function is called as usual.
+    var n = 5
+    n++
+    assertTrue(square(n) == 36 && shout(mode()) == "RUN!", "runtime calls")
+}
+
+func mode(): string! { return "run" }
+
+entry update { APICA::QuitApp() }
+
+entry quit {}

@@ -4,6 +4,7 @@
 pub mod branches;
 pub mod comparisons;
 pub mod constant_references;
+pub mod deprecation;
 pub mod frames;
 pub mod loops;
 pub mod naming;

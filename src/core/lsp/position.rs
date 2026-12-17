@@ -1,5 +1,6 @@
 use super::DocumentState;
 use super::json::escape_json;
+use crate::utils::diagnostic::{Severity, WarningCategory};
 use crate::utils::position::Position;
 use crate::utils::source::SourceText;
 
@@ -46,7 +47,12 @@ pub fn build_diagnostics_json(uri: &str, doc: &DocumentState) -> String {
         let sev = d.severity.lsp_severity();
         let msg = escape_json(&d.message);
         // Unused symbols are tagged `Unnecessary` (1) so editors fade them out.
-        let tags = if d.message.starts_with("Unused ") { r#","tags":[1]"# } else { "" };
+        let tags = match WarningCategory::of(&d.message) {
+            _ if d.severity == Severity::Error => "",
+            WarningCategory::Unused if d.message.starts_with("Unused ") => r#","tags":[1]"#,
+            WarningCategory::Deprecated => r#","tags":[2]"#,
+            _ => "",
+        };
         // The other places the message refers to, in the same document.
         let related: Vec<String> = d
             .related

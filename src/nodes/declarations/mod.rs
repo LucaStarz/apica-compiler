@@ -8,4 +8,5 @@ pub mod lambda;
 pub mod parameter;
 pub mod specs;
 pub mod structure;
+pub mod type_alias;
 pub mod var_const_decl;

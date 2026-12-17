@@ -22,7 +22,12 @@ impl KnownContent {
     /// Content of a list or dict literal, `None` for anything else.
     pub fn of(node: &Node) -> Option<Self> {
         match &node.effective().content {
-            NodeContent::ListLiteral(list) => Some(Self::Length(list.items.len())),
+            // `[...a, 1]`: the length depends on `a`.
+            NodeContent::ListLiteral(list)
+                if list.items.iter().all(|item| crate::nodes::literals::list_literal::spread_operand_ref(item).is_none()) =>
+            {
+                Some(Self::Length(list.items.len()))
+            }
             NodeContent::DictLiteral(dict) => {
                 let keys: Option<Vec<Value>> = dict.entries.iter().map(|(key, _)| literal(key).cloned()).collect();
                 Some(Self::Keys(keys?.into()))

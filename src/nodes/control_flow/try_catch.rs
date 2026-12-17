@@ -25,6 +25,9 @@ pub struct NodeTryCatch {
     pub try_body: Box<Node>,
     pub catches: Vec<CatchClause>,
     pub finally_body: Option<Box<Node>>,
+    /// Made from `defer statement`: the rest of the block, then the deferred statement as
+    /// the `finally` body.
+    pub deferred: bool,
 }
 
 impl NodeTryCatch {
@@ -117,7 +120,7 @@ impl NodeTryCatch {
             analyzer.push_scope();
             analyzer.analyze_statement(fb)?;
             analyzer.pop_scope();
-            report_jumps_out_of_finally(fb, analyzer);
+            report_jumps_out_of_finally(fb, self.deferred, analyzer);
         }
 
         info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
@@ -221,18 +224,38 @@ impl NodeTryCatch {
     }
 }
 /// Reports the `break` and `continue` of a `finally` body that leave it for an enclosing loop:
-/// they would cancel the error being thrown, or the `return` in progress.
-fn report_jumps_out_of_finally(node: &Node, analyzer: &mut Analyzer) {
+/// they would cancel the error being thrown, or the `return` in progress. A deferred statement
+/// cannot `return` either.
+fn report_jumps_out_of_finally(node: &Node, deferred: bool, analyzer: &mut Analyzer) {
     match &node.content {
         NodeContent::Break | NodeContent::Continue => {
             let keyword = if matches!(node.content, NodeContent::Break) { "break" } else { "continue" };
-            analyzer.report_error(
-                node.position,
-                format!("`{keyword}` cannot leave a `finally` block: it would cancel the error or the `return` in progress"),
-            );
+            let message = match deferred {
+                true => format!("`{keyword}` cannot leave a deferred statement: it runs when the block ends"),
+                false => format!("`{keyword}` cannot leave a `finally` block: it would cancel the error or the `return` in progress"),
+            };
+            analyzer.report_error(node.position, message);
+        }
+        NodeContent::Return(_) if deferred => {
+            analyzer.report_error(node.position, "`return` cannot leave a deferred statement: it runs when the block ends");
         }
         // Their own `break` and `continue` stay inside them.
-        NodeContent::While(_) | NodeContent::For(_) | NodeContent::Foreach(_) | NodeContent::Lambda(_) => {}
-        _ => crate::core::walk::written_children(node, &mut |child| report_jumps_out_of_finally(child, analyzer)),
+        NodeContent::While(_) | NodeContent::For(_) | NodeContent::Foreach(_) if !deferred => {}
+        NodeContent::Lambda(_) => {}
+        NodeContent::While(_) | NodeContent::For(_) | NodeContent::Foreach(_) => {
+            crate::core::walk::written_children(node, &mut |child| report_returns(child, analyzer));
+        }
+        _ => crate::core::walk::written_children(node, &mut |child| report_jumps_out_of_finally(child, deferred, analyzer)),
+    }
+}
+
+/// Reports the `return` statements of a loop inside a deferred statement.
+fn report_returns(node: &Node, analyzer: &mut Analyzer) {
+    match &node.content {
+        NodeContent::Return(_) => {
+            analyzer.report_error(node.position, "`return` cannot leave a deferred statement: it runs when the block ends");
+        }
+        NodeContent::Lambda(_) => {}
+        _ => crate::core::walk::written_children(node, &mut |child| report_returns(child, analyzer)),
     }
 }

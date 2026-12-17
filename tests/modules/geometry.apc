@@ -19,3 +19,6 @@ export struct Point {
 
     public func moveCount(): uint! { return this.moves }
 }
+
+/// A line through several points, for `tests/apc/declarations/type_aliases.apc`.
+export typealias Path = list<struct<Point>!>!

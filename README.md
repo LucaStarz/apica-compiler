@@ -44,6 +44,8 @@ Options:
   --nodes     Display the generated AST nodes
   --werror    Treat warnings as errors
   --no-debug  build: leave out the names and lines shown in runtime errors
+  --release   build: keep the `#if release` code instead of the `#if debug` code, and
+              leave out the names and lines shown in runtime errors
 ```
 
 A typical workflow:
@@ -159,6 +161,18 @@ branch has its own variables. A case value can be any expression (`switch (true)
 conditions as cases works); one that cannot match the type of the value, or a repeated
 constant, is a compile error.
 
+A case can also be a range, `start..end`, which holds the values from `start` included to `end`
+excluded, on a `switch` on numbers or characters:
+
+```apica
+switch (score) {
+    case 0..50: APICA::LognInfo("low")
+    case 50..90, 100: APICA::LognInfo("good")
+}
+```
+
+A range is never matched by `null`, and a range that holds no value is reported.
+
 ### Do while
 
 ```apica
@@ -169,6 +183,36 @@ do {
 
 The body runs once before the condition is tested for the first time. `break` leaves the loop,
 and `continue` goes to the test. The condition does not see the variables declared in the body.
+
+### Repeat
+
+```apica
+repeat (3) APICA::LognInfo("hello")
+repeat (lives) {
+    if (APICA::RandomInt(1, 6) == 6) break
+}
+```
+
+`repeat (count) body` runs its body `count` times: the count is evaluated once, before the first
+run. `break` and `continue` work as in any loop. `repeat` stays a valid name: `repeat(3)` alone
+on its line, or followed by an operator, is a call.
+
+### Defer
+
+```apica
+func save(path: string!) {
+    APICA::LognInfo("saving")
+    defer APICA::LognInfo("saved")
+    defer { cleanup() }
+    write(path)                                // may throw
+}
+```
+
+`defer statement` runs the statement when the block it is written in ends: after its last
+statement, on `return`, `break` or `continue`, and when an error leaves it. The deferred
+statements of a block run in the reverse order of their writing. `defer` must be written directly
+in a block, and a deferred statement cannot itself leave with `return`, `break` or `continue`.
+`defer` stays a valid name.
 
 ### Conditions known at compile time
 
@@ -299,8 +343,9 @@ const level = cached ?? load_level() ?? 1
 evaluated when it is needed, and must have the type of the value. The result cannot be null
 when the fallback cannot. `??` binds less than every other operator but the assignments:
 `a ?? b + 1` is `a ?? (b + 1)`. `name?.toUpper()` is null when `name` is, instead of
-throwing; `?.` calls the builtin methods, not those of the structures. A missing key of a
-dict is still a `KeyError`, not `null`.
+throwing. On an instance, `enemy?.life` and `enemy?.hit()` are null (and do nothing, the
+arguments included) when `enemy` is null; such a member cannot be assigned or changed. A
+missing key of a dict is still a `KeyError`, not `null`.
 
 A value that can be null does not fit where a `!` type is expected: in a declaration, an
 assignment, an argument, a `return`, or inside a type (`list<int!>!` does not accept a
@@ -657,6 +702,100 @@ entry init {
 An `enum<Color>` only accepts values of `Color` (use `as` to convert a number); a
 `Color` value is a plain `uint` everywhere else. Keyboard keys are the builtin
 enumeration `APICA::Key`, mouse buttons `APICA::MouseButton`.
+
+### Flags
+
+A flag names bits that combine: its members are 1, 2, 4… (or the value given, then the next
+free bit), and a value of `flag<Right>` is any combination of them.
+
+```apica
+flag Right { Read, Write, Run }
+
+entry init {
+    var rights: flag<Right> = Right.Read | Right.Write
+    rights = rights & ~Right.Write
+    if ((rights & Right.Read) != 0) APICA::LognInfo("can read")
+    const raw = 5 as flag<Right>                // checked: every bit must be a member
+}
+```
+
+`|`, `&`, `^` and `~` on values of one flag give a value of that flag. A flag has 64 members at
+most, and `export flag` makes it usable from the files importing this one.
+
+### Type aliases
+
+```apica
+typealias Grid = list<list<int!>!>!
+
+func cell(grid: typealias<Grid>, x: uint!, y: uint!): int! { return grid[y][x] }
+```
+
+`typealias Name = type` gives a name to a type, written `typealias<Name>` where a type is
+expected. `typealias<Name>!` excludes null even when the type does not. An alias cannot stand for
+itself, and `export typealias` makes it usable from the files importing this one.
+
+### Spreading a list
+
+```apica
+const first = [1, 2]
+const all = [...first, 3, ...[4, 5]]             // [1, 2, 3, 4, 5]
+```
+
+`...list` in a list literal puts the elements of a list there.
+
+### Functions computed at compile time
+
+```apica
+const func cells(width: uint!, height: uint!): uint! {
+    var count: uint! = 0
+    foreach (const _row in 0..height) count += width
+    return count
+}
+
+const TOTAL: uint! = cells(16, 9)              // compiles to 144
+```
+
+A call of a `const func` whose arguments are all constants is computed when the program is
+compiled, and replaced with its result; other calls run as usual. A failure (a division by zero…)
+is then a compile error, as is a computation that does not end within a million steps or nests
+more than 64 calls. The body only computes with numbers, booleans, characters and texts: its
+parameters and locals, the operators, `if`, `switch`, `while`, `for`, `foreach` on a range,
+`repeat`, the builtin functions and methods that only depend on their arguments, and other
+`const func`s. Globals, lists, dicts, structures, lambdas, `try`, `throw` and `defer` are refused.
+A `const func` whose calls are all computed is not compiled.
+
+### Macros
+
+Macros start with `#`:
+
+```apica
+#if debug
+const LOG_LEVEL: uint! = 3
+#else
+const LOG_LEVEL: uint! = 1
+#end
+
+#deprecated("call `area` instead")
+func surface(w: int!, h: int!): int! { return w * h }
+
+#allow(unused, naming)
+func Old_Helper() {}
+
+func load() {
+    #todo("handle a missing file")
+}
+```
+
+- `#if debug` or `#if release` … `#else` … `#end` keeps one of the branches: the `debug` one,
+  unless the program is built with `--release`. They can be nested, and the other branch is not
+  compiled at all.
+- `#deprecated`, or `#deprecated("message")`, written before a function, a structure, an
+  enumeration, a flag, a member or a global, warns where it is used.
+- `#allow(category, …)`, before a declaration or a statement, silences the warnings of these
+  categories in it: `unused`, `naming`, `deprecated`, `dead_code`, `style`, `performance`,
+  `suspicious`, or `all`.
+- `#todo`, or `#todo("what")`, anywhere a statement or a declaration can be written, is a
+  warning that no `#allow` silences, and an error when the program is built with `--release`.
 
 ### Resources
 

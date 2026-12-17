@@ -1,0 +1,36 @@
+specs {
+    id: "test_switch_ranges",
+    title: "Test Switch Ranges",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assertTrue(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func grade(score: int): string! {
+    const low = 50
+    switch (score) {
+        case null: return "none"
+        case 0..low: return "low"
+        case 90, low..90: return "mid"
+        case 91..101: return "top"
+        default: return "odd"
+    }
+}
+func kind(c: char!): string! {
+    switch (c) {
+        case 'a'..'{': return "lower"
+        case '0'..':': return "digit"
+    }
+    return "other"
+}
+entry init {
+    assertTrue(grade(0) == "low" && grade(49) == "low" && grade(50) == "mid", "bounds")
+    assertTrue(grade(90) == "mid" && grade(91) == "top" && grade(100) == "top", "values and ranges")
+    assertTrue(grade(101) == "odd" && grade(-1) == "odd" && grade(null) == "none", "outside")
+    assertTrue(kind('q') == "lower" && kind('7') == "digit" && kind('A') == "other", "characters")
+}
+entry update { APICA::QuitApp() }
+entry quit {}

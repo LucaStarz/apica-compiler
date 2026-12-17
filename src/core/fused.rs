@@ -197,6 +197,47 @@ impl Emitter<'_> {
         self.emit_jump_placeholder()
     }
 
+    /// Jump taken when `stored` has none of the bits of `bits`: `stored & bits == 0`.
+    pub fn emit_jump_on_bits(&mut self, stored: VariableEntry, bits: u64) -> Result<u64, InternalError> {
+        self.write_op(ApicaBytecode::LoadVar)?;
+        self.write_u16(stored.slot)?;
+        self.write_value(&apica_common::values::Value::UnsignedInteger(Some(bits)))?;
+        self.write_op(operation_opcode(TokenKind::Ampersand).ok_or(InternalError::WriteFailed)?)?;
+        let zero = Node::create(
+            NodeContent::Literal(crate::nodes::literals::literal::NodeLiteral {
+                value: apica_common::values::Value::UnsignedInteger(Some(0)),
+            }),
+            crate::utils::position::Position::empty(),
+        );
+        let right = match self.inline_operand(&zero) {
+            Some(operand) => operand,
+            None => {
+                zero.emit(self)?;
+                InlineOperand::STACK
+            }
+        };
+        self.write_jump_on_operation(ApicaBytecode::Equals, InlineOperand::STACK, right, true)
+    }
+
+    /// Jump taken when `stored operator value` is `when`, for a comparison operator.
+    pub fn emit_jump_on_comparison(
+        &mut self,
+        stored: VariableEntry,
+        operator: TokenKind,
+        value: &Node,
+        when: bool,
+    ) -> Result<u64, InternalError> {
+        let opcode = comparison_opcode(operator).ok_or(InternalError::WriteFailed)?;
+        let right = match self.inline_operand(value) {
+            Some(operand) => operand,
+            None => {
+                value.emit(self)?;
+                InlineOperand::STACK
+            }
+        };
+        self.write_jump_on_operation(opcode, InlineOperand::variable(stored), right, when)
+    }
+
     /// Jump taken when `stored == value` is `when`.
     pub fn emit_jump_on_equality(
         &mut self,

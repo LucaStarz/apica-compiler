@@ -27,6 +27,7 @@ use crate::nodes::declarations::lambda::NodeLambda;
 use crate::nodes::declarations::parameter::NodeParameter;
 use crate::nodes::declarations::specs::NodeDataSpecifications;
 use crate::nodes::declarations::structure::NodeStructDeclaration;
+use crate::nodes::declarations::type_alias::NodeTypeAlias;
 use crate::nodes::declarations::var_const_decl::NodeVarConstDeclaration;
 use crate::nodes::literals::dict_literal::NodeDictLiteral;
 use crate::nodes::literals::list_literal::NodeListLiteral;
@@ -98,6 +99,7 @@ pub enum NodeContent {
     Lambda(NodeLambda),
     EnumDecl(NodeEnumDeclaration),
     StructDecl(NodeStructDeclaration),
+    TypeAlias(NodeTypeAlias),
     EnumChecker(NodeEnumChecker),
     Import(NodeImport),
 
@@ -207,6 +209,7 @@ impl Node {
             NodeContent::Lambda(node) => node.show(indent, io),
             NodeContent::EnumDecl(node) => node.show(indent, io),
             NodeContent::StructDecl(node) => node.show(indent, io),
+            NodeContent::TypeAlias(node) => node.show(indent, io),
             NodeContent::EnumChecker(node) => node.show(indent, io),
             NodeContent::Import(node) => node.show(indent, io),
             NodeContent::VarConstCall(node) => node.show(indent, io),
@@ -263,7 +266,7 @@ impl Node {
             NodeContent::Specifications(node) => node.emit(emitter),
             NodeContent::FunctionDecl(node) => node.emit(emitter),
             NodeContent::Lambda(node) => node.emit(emitter),
-            NodeContent::EnumDecl(_) | NodeContent::StructDecl(_) | NodeContent::Import(_) => Ok(()),
+            NodeContent::EnumDecl(_) | NodeContent::StructDecl(_) | NodeContent::TypeAlias(_) | NodeContent::Import(_) => Ok(()),
             NodeContent::EnumChecker(node) => node.emit(emitter),
             NodeContent::VarConstCall(node) => node.emit(emitter),
             NodeContent::PackageCall(node) => node.emit(emitter),
@@ -317,7 +320,7 @@ impl Node {
                 analyzer.analyze_struct_declaration(node)?;
                 self.info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
             }
-            NodeContent::EnumDecl(_) | NodeContent::EnumChecker(_) | NodeContent::Import(_) => {
+            NodeContent::EnumDecl(_) | NodeContent::TypeAlias(_) | NodeContent::EnumChecker(_) | NodeContent::Import(_) => {
                 self.info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
             }
             NodeContent::VarConstCall(node) => node.analyze(pos, &mut self.info, analyzer)?,

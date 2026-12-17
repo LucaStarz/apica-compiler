@@ -749,6 +749,7 @@ fn imported_item_completion(item: &ExportedItem) -> Completion {
         ExportKind::Function => CK_FUNCTION,
         ExportKind::Enumeration => CK_ENUM,
         ExportKind::Structure => CK_STRUCT,
+        ExportKind::TypeAlias => CK_TYPE,
         ExportKind::Import => CK_MODULE,
     };
     let completion = Completion::new(&item.name, kind, &item.detail);
@@ -1349,7 +1350,7 @@ pub fn compute_semantic_tokens(
         } else if let Some(item) = imported {
             Some(match item.kind {
                 ExportKind::Function => (ST_FUNCTION, 0),
-                ExportKind::Enumeration | ExportKind::Structure => (ST_TYPE, 0),
+                ExportKind::Enumeration | ExportKind::Structure | ExportKind::TypeAlias => (ST_TYPE, 0),
                 ExportKind::Variable => (ST_VARIABLE, 0),
                 ExportKind::Constant => (ST_VARIABLE, MOD_READONLY),
                 ExportKind::Import => (ST_NAMESPACE, 0),

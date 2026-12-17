@@ -1,0 +1,59 @@
+specs {
+    id: "test_flags",
+    title: "Test Flags",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assertTrue(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+// The members are bits: 1, 2, 4, then the bit above an explicit value.
+flag Right { Read, Write, Run, Admin = 1 << 5, Owner }
+
+func has(rights: flag<Right>!, wanted: flag<Right>!): bool! {
+    return (rights & wanted) == wanted
+}
+
+func toRights(raw: uint!): flag<Right>! {
+    return raw as flag<Right>!
+}
+
+func failsWith(raw: uint!): string! {
+    try {
+        toRights(raw)
+    } catch (e: CastError) {
+        return e.details() ?? ""
+    }
+    return ""
+}
+
+entry init {
+    assertTrue(Right.Read as uint! == 1 && Right.Write as uint! == 2 && Right.Run as uint! == 4, "automatic bits")
+    assertTrue(Right.Admin as uint! == 32 && Right.Owner as uint! == 64, "bits after an explicit value")
+
+    var rights: flag<Right>! = Right.Read | Right.Write
+    assertTrue(has(rights, Right.Read) && !has(rights, Right.Run), "a combination")
+    rights |= Right.Run
+    rights &= ~Right.Write
+    assertTrue(rights == (Right.Read | Right.Run), "compound assignments")
+    assertTrue(~rights == (Right.Write | Right.Admin | Right.Owner), "the complement keeps the bits of the members")
+    assertTrue(rights ^ Right.Read == Right.Run, "exclusive or")
+
+    assertTrue(toRights(5) == (Right.Read | Right.Run) && toRights(0) as uint! == 0, "runtime casts")
+    assertTrue(failsWith(8).length > 0 && failsWith(3).length == 0, "a value outside the bits is refused")
+
+    var label = ""
+    switch (rights) {
+        case Right.Read: label = "read"
+        case Right.Read | Right.Run: label = "read and run"
+    }
+    assertTrue(label == "read and run", "a switch on a flag needs no default")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

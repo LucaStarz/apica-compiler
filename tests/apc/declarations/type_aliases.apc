@@ -1,0 +1,54 @@
+specs {
+    id: "test_type_aliases",
+    title: "Test Type Aliases",
+    version: "1.0.0",
+    logger: true,
+}
+
+import "tests/modules/geometry.apc" as Geometry
+
+func assertTrue(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+// An alias can use another one, declared before or after it.
+typealias Grid = list<typealias<Row>>!
+typealias Row = list<int!>!
+typealias Callback = function<int!, int!>
+typealias Shape = list<typealias<Geometry::Path>>!
+
+struct Board {
+    public var cells: typealias<Grid> = []
+    public constructor() {}
+}
+
+func total(grid: typealias<Grid>): int! {
+    var sum = 0
+    foreach (const row in grid) {
+        foreach (const cell in row) sum += cell
+    }
+    return sum
+}
+
+entry init {
+    const grid: typealias<Grid> = [[1, 2], [3]]
+    assertTrue(total(grid) == 6, "an alias as a parameter")
+
+    var board = Board()
+    board.cells.push([4])
+    assertTrue(total(board.cells) == 4, "an alias as an attribute")
+
+    const nothing: typealias<Callback> = null
+    assertTrue(nothing == null, "an alias keeps its nullability")
+    const twice: typealias<Callback>! = lambda(x: int!): int! { return x * 2 }
+    assertTrue(twice(4) == 8, "`!` excludes null")
+
+    const shape: typealias<Shape> = [[Geometry::Point(1, 2)]]
+    assertTrue(shape[0][0].x == 1, "an alias of another file")
+}
+
+entry update {
+    APICA::QuitApp()
+}
+
+entry quit {}

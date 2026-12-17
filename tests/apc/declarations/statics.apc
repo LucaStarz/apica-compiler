@@ -69,6 +69,13 @@ entry init {
     assertTrue(Enemy.KINDS[1] == "elf" && Enemy.KINDS.length == 2, "a static list")
     assertTrue(Enemy.twice(MAX_LIFE) == 6 && twice(1) == 20, "the names of the file are others")
 
+    #allow(naming)
+    {
+        // A variable hides the structure.
+        const Enemy = ["hidden"]
+        assertTrue(Enemy.length == 1, "a variable with the name of the structure")
+    }
+
     const strong = Fighters::Fighter.strong()
     assertTrue(strong.remaining() == 25 && Fighters::Fighter.created == 1, "imported statics")
     Fighters::Fighter.forget()

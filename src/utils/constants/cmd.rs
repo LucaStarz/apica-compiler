@@ -19,7 +19,9 @@ Options:
   -a <dirs>   Asset directories to package, separated by ';' (pack)
   --nodes     Display the generated AST nodes
   --werror    Treat warnings as errors
-  --no-debug  Leave out the names and lines shown in runtime errors (build)";
+  --no-debug  Leave out the names and lines shown in runtime errors (build)
+  --release   Keep the `#if release` code instead of the `#if debug` code, and leave
+              out the names and lines shown in runtime errors (build)";
 
 /// Page written by `apic doc` without `-o`.
 pub const DEFAULT_DOCUMENTATION_PATH: &str = "doc.html";

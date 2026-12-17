@@ -42,6 +42,16 @@ use crate::nodes::operations::binary_op::NodeBinaryOperation;
 use crate::nodes::operations::ternary_op::NodeTernaryOperation;
 use crate::nodes::operations::unary_op::NodeUnaryOperation;
 
+mod annotations;
+mod blocks;
+mod declarations;
+pub(crate) mod loops;
+
+/// `flag Name { A, B }`: a contextual keyword, so `flag` stays a valid name elsewhere.
+pub const FLAG_KEYWORD: &str = "flag";
+/// `typealias Name = type`: a contextual keyword.
+pub const TYPEALIAS_KEYWORD: &str = "typealias";
+
 #[derive(Debug, Clone, Copy, Default)]
 struct ParserModifier {
     full_statement: bool,
@@ -61,6 +71,8 @@ pub struct Parser<'a> {
     pending_members: Vec<Node>,
     /// Static attributes of the structure being parsed: initialized before anything uses it.
     pending_statics: Vec<Node>,
+    /// Number of `repeat` loops parsed: each one names its hidden counter.
+    repeat_count: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -76,6 +88,8 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
+        let tokens = crate::core::macros::apply_conditions(tokens, context);
+        context.diagnostic_bag.annotations = Default::default();
         Self {
             context,
             tokens,
@@ -83,6 +97,7 @@ impl<'a> Parser<'a> {
             pending_greater: 0,
             pending_members: Vec::new(),
             pending_statics: Vec::new(),
+            repeat_count: 0,
         }
     }
 
@@ -113,6 +128,7 @@ impl<'a> Parser<'a> {
         let current = self.get();
 
         let result = match current.kind {
+            TokenKind::Macro => return self.parse_annotated_statement(modifier),
             TokenKind::LeftBrace => return self.parse_compound(modifier),
             TokenKind::Entrypoint => return self.parse_entrypoint(modifier),
             TokenKind::Specifications => return self.parse_specifications(modifier),
@@ -124,9 +140,27 @@ impl<'a> Parser<'a> {
             TokenKind::Foreach => return self.parse_foreach_statement(modifier),
             TokenKind::Do => self.parse_do_while_statement(modifier),
             TokenKind::Var => self.parse_var_const_declaration(false),
+            TokenKind::Const if self.get_at(1).kind == TokenKind::Func => {
+                self.advance();
+                let mut node = self.parse_function_declaration(modifier);
+                if let NodeContent::FunctionDecl(decl) = &mut node.content {
+                    decl.is_const = true;
+                }
+                return node;
+            }
             TokenKind::Const => self.parse_var_const_declaration(true),
             TokenKind::Func => return self.parse_function_declaration(modifier),
-            TokenKind::Enum => return self.parse_enum_declaration(modifier),
+            TokenKind::Enum => return self.parse_enum_declaration(modifier, false),
+            TokenKind::Identifier if self.starts_contextual_declaration(FLAG_KEYWORD) => {
+                return self.parse_enum_declaration(modifier, true);
+            }
+            TokenKind::Identifier if self.starts_contextual_declaration(TYPEALIAS_KEYWORD) => self.parse_type_alias(modifier),
+            TokenKind::Identifier if self.starts_repeat() => return self.parse_repeat_statement(modifier),
+            TokenKind::Identifier if self.starts_defer() => {
+                self.report_error(current.position, "`defer` must be placed directly in a block `{ … }`: it runs when the block ends");
+                self.advance();
+                return self.parse_statement(modifier);
+            }
             TokenKind::Struct => return self.parse_struct_declaration(modifier),
             TokenKind::Export => return self.parse_export(modifier),
             TokenKind::Import => return self.parse_import(modifier),
@@ -409,13 +443,8 @@ impl<'a> Parser<'a> {
         inner_modifier.inner_scope = true;
         inner_modifier.global_scope = false;
 
-        let mut current = self.get();
-        while current.kind != TokenKind::EndOfFile && current.kind != TokenKind::RightBrace {
-            let statement = self.parse_statement(inner_modifier);
-            nodes.push(statement);
-            self.skip_new_lines();
-            current = self.get();
-        }
+        nodes.extend(self.parse_block_statements(inner_modifier));
+        let current = self.get();
 
         let position = Position::from(start_pos, current.position);
         self.match_token(TokenKind::RightBrace, par_err::PAR_BRACE_AWAITED);
@@ -649,7 +678,24 @@ impl<'a> Parser<'a> {
             ) {
                 self.report_error(current.position, par_err::PAR_CASE_WITHOUT_VALUE);
             } else {
-                values.push(self.parse_binary_unary_expression(0));
+                let value = self.parse_binary_unary_expression(0);
+                // `case 0..10:`: from the start, up to the end excluded.
+                if self.get().kind == TokenKind::DotDot {
+                    self.advance();
+                    let end = self.parse_binary_unary_expression(0);
+                    let position = Position::from(value.position, end.position);
+                    values.push(Node::create(
+                        NodeContent::BinaryOp(NodeBinaryOperation {
+                            operator: TokenKind::DotDot,
+                            left: Box::new(value),
+                            right: Some(Box::new(end)),
+                            field_index: None,
+                        }),
+                        position,
+                    ));
+                } else {
+                    values.push(value);
+                }
             }
             if self.get().kind != TokenKind::Comma {
                 return values;
@@ -958,7 +1004,8 @@ impl<'a> Parser<'a> {
         }
 
         let mut is_nullable = true;
-        if self.get().kind == TokenKind::Bang {
+        // In `list<list<int>>!`, the `!` follows the second `>`: it belongs to the outer type.
+        if self.pending_greater == 0 && self.get().kind == TokenKind::Bang {
             self.advance();
             is_nullable = false;
         }
@@ -1067,6 +1114,7 @@ impl<'a> Parser<'a> {
                 is_used: true,
                 is_exported: false,
                 member: None,
+                is_const: false,
             }),
             func_pos,
         )
@@ -1188,7 +1236,9 @@ impl<'a> Parser<'a> {
         if !matches!(
             self.get().kind,
             TokenKind::Var | TokenKind::Const | TokenKind::Func | TokenKind::Enum | TokenKind::Struct
-        ) {
+        ) && !self.starts_contextual_declaration(FLAG_KEYWORD)
+            && !self.starts_contextual_declaration(TYPEALIAS_KEYWORD)
+        {
             self.report_error(export_pos, par_err::PAR_EXPORT_WITHOUT_DECLARATION);
             return Node::create(NodeContent::Bad, export_pos);
         }
@@ -1199,6 +1249,7 @@ impl<'a> Parser<'a> {
             NodeContent::FunctionDecl(decl) => decl.is_exported = true,
             NodeContent::EnumDecl(decl) => decl.is_exported = true,
             NodeContent::StructDecl(decl) => decl.is_exported = true,
+            NodeContent::TypeAlias(decl) => decl.is_exported = true,
             _ => {}
         }
         node
@@ -1297,7 +1348,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Parses `enum Name { A, B = value, C }`.
-    fn parse_enum_declaration(&mut self, modifier: ParserModifier) -> Node {
+    fn parse_enum_declaration(&mut self, modifier: ParserModifier, is_flag: bool) -> Node {
         let keyword_pos = self.get().position;
         self.advance();
         self.skip_new_lines();
@@ -1369,6 +1420,7 @@ impl<'a> Parser<'a> {
                 name,
                 members,
                 is_exported: false,
+                is_flag,
             }),
             name_tok.position,
         )
@@ -1401,13 +1453,27 @@ impl<'a> Parser<'a> {
             full_statement: true,
             ..Default::default()
         };
+        // The macros of the member being parsed.
+        let mut annotated = None;
         loop {
+            let member_end = self.previous_end();
+            if annotated.as_ref().is_some_and(|(_, _, _, member_start)| *member_start < self.index)
+                && let Some((annotations, start, target, _)) = annotated.take()
+            {
+                self.record_annotations(annotations, Position::init(start, member_end), target);
+            }
             while matches!(self.get().kind, TokenKind::NewLine | TokenKind::SemiColon) {
                 self.advance();
             }
             let tok = self.get();
             if tok.kind == TokenKind::RightBrace || tok.kind == TokenKind::EndOfFile {
                 break;
+            }
+            if tok.kind == TokenKind::Macro {
+                let annotations = self.parse_annotations();
+                // Saved once the member is parsed: they apply to all of it.
+                annotated = Some((annotations, tok.position.start, self.declaration_name(), self.index));
+                continue;
             }
 
             let visibility = match (tok.kind, self.token_text(tok).as_str()) {
@@ -1549,6 +1615,7 @@ impl<'a> Parser<'a> {
                 func_index: 0,
                 is_used: true,
                 is_exported: false,
+                is_const: false,
                 member: Some(Box::new(MemberInfo {
                     struct_name: struct_name.to_string(),
                     kind: MemberKind::Constructor,
@@ -1678,6 +1745,7 @@ impl<'a> Parser<'a> {
                 try_body: Box::new(try_body),
                 catches,
                 finally_body,
+                deferred: false,
             }),
             Position::from(start_pos, last_pos),
         )
@@ -1744,6 +1812,18 @@ impl<'a> Parser<'a> {
         )
     }
 
+    /// The text of the string literal `token`, decoded; empty when it is invalid (reported).
+    fn string_value(&mut self, token: Token) -> String {
+        let text = self.context.source.text_from(token.position).unwrap_or("");
+        match decoder::decode_string(text) {
+            Some(decoded) => decoded,
+            None => {
+                self.report_error(token.position, par_err::PAR_INVALID_LITERAL);
+                String::new()
+            }
+        }
+    }
+
     fn create_string(&mut self, position: Position) -> Node {
         let text = self.context.source.text_from(position).unwrap_or("");
         let Some(decoded) = decoder::decode_string(text) else {
@@ -1783,6 +1863,32 @@ impl<'a> Parser<'a> {
         )
     }
 
+    /// An element of a list literal: a value, or `...list`, whose elements are spread.
+    fn parse_list_element(&mut self) -> Node {
+        let start = self.get();
+        let spreads = start.kind == TokenKind::Ellipsis;
+        if spreads {
+            self.advance();
+        }
+        let element = self.parse_statement(ParserModifier {
+            inner_scope: true,
+            ..Default::default()
+        });
+        if !spreads {
+            return element;
+        }
+        let position = Position::from(start.position, element.position);
+        Node::create(
+            NodeContent::UnaryOp(NodeUnaryOperation { operator: TokenKind::Ellipsis, operand: Box::new(element) }),
+            position,
+        )
+    }
+
+    /// Whether `node` is `...list` in a list literal.
+    fn is_spread(node: &Node) -> bool {
+        matches!(&node.content, NodeContent::UnaryOp(op) if op.operator == TokenKind::Ellipsis)
+    }
+
     fn parse_list_literal(&mut self, position: Position) -> Node {
         self.skip_new_lines();
 
@@ -1814,14 +1920,11 @@ impl<'a> Parser<'a> {
             );
         }
 
-        let first = self.parse_statement(ParserModifier {
-            inner_scope: true,
-            ..Default::default()
-        });
+        let first = self.parse_list_element();
         self.skip_new_lines();
 
         // Switch to dictionary literal if `:` follows the first expression
-        if self.get().kind == TokenKind::Colon {
+        if self.get().kind == TokenKind::Colon && !Self::is_spread(&first) {
             self.advance();
             self.skip_new_lines();
             let first_val = self.parse_statement(ParserModifier {
@@ -1872,10 +1975,7 @@ impl<'a> Parser<'a> {
             if self.get().kind == TokenKind::RightBracket {
                 break;
             }
-            let element = self.parse_statement(ParserModifier {
-                inner_scope: true,
-                ..Default::default()
-            });
+            let element = self.parse_list_element();
             items.push(element);
             self.skip_new_lines();
         }
@@ -2264,7 +2364,13 @@ impl<'a> Parser<'a> {
                 .source
                 .text_from(token.position)
                 .is_some_and(|name| {
-                    TypeBytecode::from_name(name).is_some() || name == apica_common::values::BUILTIN_TYPE_NAME
+                    TypeBytecode::from_name(name).is_some()
+                        || matches!(
+                            name,
+                            apica_common::values::BUILTIN_TYPE_NAME
+                                | crate::utils::type_spec::FLAG_TYPE_NAME
+                                | crate::utils::type_spec::TYPEALIAS_TYPE_NAME
+                        )
                 })
     }
 
@@ -2529,7 +2635,7 @@ mod tests {
         );
         assert_eq!(ctx.diagnostic_bag.error_count, 0);
         let text = show(&root);
-        assert!(text.contains("NodeEnumDeclaration<name: \"Color\">"), "{text}");
+        assert!(text.contains("NodeEnumDeclaration<name: \"Color\", flag: false>"), "{text}");
         assert_eq!(text.matches("EnumMember<").count(), 3, "{text}");
         assert!(text.contains("type: enum<APICA::Key>!>"), "{text}");
         assert!(text.contains("NodeTypeof<type: enum<Color>>"), "{text}");

@@ -509,7 +509,7 @@ impl<'a> Emitter<'a> {
 
     /// Evaluates `node` into a hidden variable that replaces it, unless evaluating it again
     /// makes no difference.
-    fn settle_value(&mut self, node: &mut Node) -> Result<(), InternalError> {
+    pub(crate) fn settle_value(&mut self, node: &mut Node) -> Result<(), InternalError> {
         if is_repeatable(node) {
             return Ok(());
         }

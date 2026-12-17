@@ -105,7 +105,8 @@ fn split_words(name: &str) -> Vec<String> {
 /// Warns when `name`, declared at `position`, does not follow the convention of its kind.
 pub fn check(kind: NameKind, name: &str, position: Position, analyzer: &mut Analyzer) {
     let plain = name.trim_start_matches('_');
-    if plain.is_empty() {
+    // `#repeat1`: a name made by the compiler.
+    if plain.is_empty() || name.starts_with('#') {
         return;
     }
     let (convention, what, also_camel) = match kind {

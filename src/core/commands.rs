@@ -98,11 +98,12 @@ fn load_program(options: &ApicOptions, stderr: &mut dyn Write) -> Result<Option<
 
     // Import paths are relative to the project root: the directory the compiler runs from.
     let project_root = std::env::current_dir().unwrap_or_else(|_| Path::new(".").to_path_buf());
-    Ok(Some(Program::load(
+    Ok(Some(Program::load_with(
         Path::new(&source_path),
         code,
         &project_root,
         &|path| fs::read_to_string(path).ok(),
+        options.has(ApicOptionKind::Release),
     )))
 }
 
@@ -184,7 +185,9 @@ pub fn build_bytecode_file(
 
     if !has_errors {
         let output_path = Path::new(options.option(ApicOptionKind::OutputPath).unwrap_or(DEFAULT_OUTPUT_PATH));
-        let bytecode = program.emit(!options.has(ApicOptionKind::NoDebugInfo))?;
+        // A release build leaves out the debug information too.
+        let with_debug_info = !options.has(ApicOptionKind::NoDebugInfo) && !options.has(ApicOptionKind::Release);
+        let bytecode = program.emit(with_debug_info)?;
         if !write_output(output_path, &bytecode, stderr)? {
             return Ok(false);
         }
@@ -2176,5 +2179,103 @@ entry quit {}
         assert_eq!(duplicate.related.len(), 1);
         assert!(duplicate.related[0].0.start < duplicate.position.unwrap().start);
         assert!(duplicate.related[0].1.contains("first declared here"));
+    }
+
+    #[test]
+    fn conditions_and_annotations_are_checked() {
+        assert_diagnostics("#if debug\nconst _A = 1\n#else\nconst _A = 2\n#end", &[]);
+        assert_diagnostics("#if fast\n#end", &["E: Unknown condition `fast`"]);
+        assert_diagnostics("#if debug\nconst _A = 1", &["E: This `#if` has no `#end`"]);
+        assert_diagnostics("#end", &["E: This `#end` has no `#if`"]);
+        assert_diagnostics("#else", &["E: This `#else` has no `#if`"]);
+        assert_diagnostics("#if debug\n#else\n#else\n#end", &["E: already has an `#else`"]);
+        assert_diagnostics("#inline\nfunc _f() {}", &["E: Unknown macro `#inline`"]);
+        assert_diagnostics("#allow(everything)\nfunc _f() {}", &["E: Unknown warning category `everything`"]);
+        assert_diagnostics("func _f() {\n#deprecated\nconst _x = 1\n}", &["E: `#deprecated` must be placed before"]);
+        // `@` is not a token anymore.
+        assert!(!diagnostics("const _A = @1").is_empty());
+
+        let deprecated = "#deprecated(\"use `g`\")\nfunc f(): int! { return 1 }\nfunc _g(): int! { return f() }";
+        assert_diagnostics(deprecated, &["W: `f` is deprecated: use `g`"]);
+        assert_diagnostics(&deprecated.replace("func _g", "#allow(deprecated)\nfunc _g"), &[]);
+        assert_diagnostics("#deprecated\nstruct S { public constructor() {} }\nconst _S = S()", &["W: `S` is deprecated"]);
+        assert_diagnostics("#allow(naming)\nconst lower = 1\nconst _B = lower", &[]);
+        assert_diagnostics("const lower = 1\nconst _B = lower", &["W: `lower`"]);
+
+        assert_diagnostics("#todo(\"name it\")\nfunc _f() {\n#todo\n}", &["W: Something is still to do: name it", "W: Something is still to do"]);
+        assert_diagnostics("#allow(all)\nfunc _f() { #todo }", &["W: Something is still to do"]);
+        assert_diagnostics("#todo(3)", &["E: `#todo(…)` takes a text", "W: Something is still to do"]);
+        let mut context = Context::init("#todo(\"later\")\nconst _A = 1".to_string());
+        context.release = true;
+        let _ = Parser::init(&mut context).parse();
+        let errors: Vec<_> = context.diagnostic_bag.diagnostics.iter().filter(|d| d.severity == Severity::Error).collect();
+        assert!(errors.len() == 1 && errors[0].message.contains("a `--release` build refuses it: later"));
+    }
+
+    #[test]
+    fn type_aliases_and_flags_are_checked() {
+        assert_diagnostics("typealias Grid = list<list<int!>!>!\nconst _G: typealias<Grid> = [[1]]", &[]);
+        assert_diagnostics("typealias Loop = typealias<Loop>", &["E: The alias `Loop` stands for itself"]);
+        assert_diagnostics("typealias Bad = list<nothing>", &["E: Invalid type"]);
+        assert_diagnostics("typealias int = uint!", &["E: `int` is a builtin type name"]);
+
+        let flag = "flag Right { Read, Write, Run }\n";
+        assert_diagnostics(&format!("{flag}const _R: flag<Right> = Right.Read | Right.Write"), &[]);
+        assert_diagnostics(&format!("{flag}const _R: enum<Right> = Right.Read"), &["E:"]);
+        assert_diagnostics(&format!("{flag}const _R = 8 as flag<Right>"), &["E: `8` is not a combination of the members of the flag `Right`"]);
+        assert_diagnostics(&format!("{flag}flag Other {{ A }}\nconst _R = Right.Read | Other.A"), &["E: Cannot combine values of two different flags"]);
+        let wide = (0..65).map(|i| format!("M{i}")).collect::<Vec<_>>().join(", ");
+        assert_diagnostics(&format!("flag Wide {{ {wide} }}"), &["E: needs a 65th bit"]);
+    }
+
+    #[test]
+    fn defer_repeat_and_case_ranges_are_checked() {
+        let in_function = |body: &str, expected: &[&str]| {
+            assert_diagnostics(&format!("func _f(x: int!): int! {{\n{body}\n}}"), expected);
+        };
+        in_function("defer APICA::LognInfo(x)\nreturn x", &[]);
+        in_function("defer { return 1 }\nreturn x", &["E: `return` cannot leave a deferred statement"]);
+        in_function("if (x > 0) defer APICA::LognInfo(x)\nreturn x", &["E: `defer` must be placed directly in a block"]);
+        in_function("var n = 0\nrepeat (x) n++\nreturn n", &[]);
+        in_function("var n = 0\nrepeat (0) n++\nreturn n", &["W: This `repeat` runs 0 times"]);
+        in_function("switch (x) { case 0..10: return 1 }\nreturn 0", &[]);
+        in_function("switch (x) { case 5..5: return 1 }\nreturn 0", &["W: This range is always empty"]);
+        in_function("switch (\"a\") { case \"a\"..\"b\": return 1 }\nreturn 0", &["E: A range in a `case` needs a `switch` on numbers or characters"]);
+    }
+
+    #[test]
+    fn conditional_members_and_spreads_are_checked() {
+        let code = |body: &str| {
+            format!("struct S {{ public var life: int! = 1\npublic constructor() {{}}\npublic func hit() {{ this.life-- }} }}\nfunc _f(s: struct<S>) {{\n{body}\n}}")
+        };
+        assert_diagnostics(&code("s?.hit()\nconst _l: int = s?.life"), &[]);
+        assert_diagnostics(&code("s?.life = 2"), &["E: `?.` cannot be assigned"]);
+        assert_diagnostics(&code("s?.life++"), &["E: `?.` cannot be changed"]);
+
+        assert_diagnostics("const _A = [1, 2]\nconst _B: list<uint!>! = [..._A, 3]", &[]);
+        assert_diagnostics("const _B = [...3]", &["E: `...` spreads a list, not a value of type"]);
+    }
+
+    #[test]
+    fn const_functions_are_computed_at_compile_time() {
+        let functions = "const func square(x: int!): int! { return x * x }\nconst func divide(a: int!, b: int!): int! { return a / b }";
+        // A call with known arguments is replaced with its result.
+        let twice = "const func twice(x: uint!): uint! { return x * 2 }";
+        assert_eq!(program(twice, "APICA::LognInfo(twice(21))"), program(twice, "APICA::LognInfo(42)"));
+        assert_ne!(program(twice, "var n: uint! = 20\nn++\nAPICA::LognInfo(twice(n))"), program(twice, "var n: uint! = 20\nn++\nAPICA::LognInfo(42)"));
+
+        assert_diagnostics(&format!("{functions}\nconst _A = divide(1, 0)"), &["E: This call of `divide` fails at compile time: ZeroDivisionError"]);
+        assert_diagnostics("const func forever(): int! { while (true) { continue } }\nconst _A = forever()", &["E: does not end within"]);
+        assert_diagnostics("const func deep(n: uint!): uint! { return ?(n > 1000) : n : deep(n + 1) }\nconst _A = deep(0)", &["E: nests more than"]);
+
+        let body = |body: &str| format!("const LIMIT: int! = 3\nfunc helper(): int! {{ return LIMIT }}\nconst func _f(x: int!): int! {{\n{body}\n}}");
+        assert_diagnostics(&body("return x + LIMIT"), &["E: A `const func` cannot use the global `LIMIT`"]);
+        assert_diagnostics(&body("return helper() + x"), &["E: A `const func` can only call other `const func`s: `helper` is not one"]);
+        assert_diagnostics(&body("const _l = [x]\nreturn x"), &["E: A `const func` cannot use lists"]);
+        assert_diagnostics(&body("APICA::LognInfo(x)\nreturn x"), &["E: depends on more than its arguments"]);
+        assert_diagnostics(&body("const g = lambda(): int! { return 1 }\nreturn g() + x"), &["E: cannot use lambdas", "E: cannot use function values"]);
+        assert_diagnostics(&body("var y: int\ny = x\nreturn y ?? 0"), &["W: The fallback of `??` is never used", "E: `y` needs a value"]);
+        assert_diagnostics(&body("return APICA::Abs(x) + \"ab\".length() as int!"), &[]);
+        assert_diagnostics("const func _f(xs<int!>): int! { return 0 }", &["E: cannot take a variadic parameter"]);
     }
 }

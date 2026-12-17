@@ -1,7 +1,7 @@
 use std::io::Write;
 use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
 use apica_common::utils::InternalError;
-use apica_common::values::TypeValue;
+use apica_common::values::{TypeValue, Value};
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
 use crate::core::lints::constant_references::ConstantReference;
@@ -150,6 +150,9 @@ impl NodeUnaryOperation {
             self.operator,
             TokenKind::PlusPlus | TokenKind::MinusMinus | TokenKind::Ampersand
         ) {
+            if NodeBinaryOperation::is_conditional_attribute(&self.operand) {
+                analyzer.report_error(pos, "`?.` cannot be changed or referenced: compare the instance with `null` first");
+            }
             NodeBinaryOperation::check_attribute_mutation(&self.operand, pos, analyzer);
         }
         if matches!(self.operator, TokenKind::PlusPlus | TokenKind::MinusMinus) {
@@ -176,6 +179,39 @@ impl NodeUnaryOperation {
         super::operand_types::check_unary(self.operator, &eff_op.info.associated_type, pos, analyzer);
         if self.operator == TokenKind::Bang {
             crate::core::lints::style::check_negated_comparison(&self.operand, pos, analyzer);
+        }
+        // `~bits` on a flag keeps the bits of its members: `bits ^ mask`.
+        if self.operator == TokenKind::Tilde
+            && let Some(name) = &eff_op.info.associated_type.enum_name
+            && let Some(flag) = analyzer.enums.get(&**name).filter(|e| e.is_flag)
+        {
+            let flag_type = TypeValue::enumeration(name.clone(), eff_op.info.associated_type.is_nullable);
+            let mask = flag.mask();
+            let mut complement = match &eff_op.content {
+                NodeContent::Literal(NodeLiteral { value: Value::UnsignedInteger(Some(bits)) }) => {
+                    let mut literal = Node::create(NodeContent::Literal(NodeLiteral { value: Value::UnsignedInteger(Some(bits ^ mask)) }), pos);
+                    literal.info.optimized_modifier = OptimizedResultModifier::LITERAL;
+                    literal
+                }
+                _ => {
+                    let mut mask_node = Node::create(NodeContent::Literal(NodeLiteral { value: Value::UnsignedInteger(Some(mask)) }), pos);
+                    mask_node.info.associated_type = flag_type.clone();
+                    mask_node.info.optimized_modifier = OptimizedResultModifier::LITERAL;
+                    Node::create(
+                        NodeContent::BinaryOp(NodeBinaryOperation {
+                            operator: TokenKind::Hat,
+                            left: self.operand.clone(),
+                            right: Some(Box::new(mask_node)),
+                            field_index: None,
+                        }),
+                        pos,
+                    )
+                }
+            };
+            complement.info.associated_type = flag_type.clone();
+            info.associated_type = flag_type;
+            info.optimized_result = Some(Box::new(complement));
+            return Ok(());
         }
         if let NodeContent::Literal(lit) = &eff_op.content
             && let Some(folded_val) = analyzer.fold_unary(self.operator, &lit.value) {

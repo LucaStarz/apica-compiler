@@ -1,6 +1,7 @@
 use crate::utils::position::Position;
 use crate::utils::source::SourceText;
 use apica_common::utils::InternalError;
+use std::collections::HashMap;
 use std::io::Write;
 
 #[repr(u8)]
@@ -25,6 +26,99 @@ impl Severity {
             Self::Error => 1,
             Self::Warning => 2,
         }
+    }
+}
+
+/// The families of warnings, which `#allow(…)` silences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WarningCategory {
+    /// Something declared and never used, or never changed.
+    Unused,
+    /// A name that does not follow the conventions.
+    Naming,
+    /// The use of something marked `#deprecated`.
+    Deprecated,
+    /// Code that never runs, or whose result is never used.
+    DeadCode,
+    /// Code that can be written more simply.
+    Style,
+    /// Work repeated on every frame.
+    Performance,
+    /// Code that is probably a mistake.
+    Suspicious,
+}
+
+impl WarningCategory {
+    /// Every category, with its name in `#allow(…)`.
+    pub const ALL: &'static [(&'static str, Self)] = &[
+        ("unused", Self::Unused),
+        ("naming", Self::Naming),
+        ("deprecated", Self::Deprecated),
+        ("dead_code", Self::DeadCode),
+        ("style", Self::Style),
+        ("performance", Self::Performance),
+        ("suspicious", Self::Suspicious),
+    ];
+
+    /// The category named `name` in `#allow(…)`; `all` is handled by the caller.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.iter().find(|(n, _)| *n == name).map(|(_, c)| *c)
+    }
+
+    /// The category of a warning, told by its message.
+    pub fn of(message: &str) -> Self {
+        let has = |part: &str| message.contains(part);
+        if message.starts_with("Unused") || has("is never mutated") {
+            Self::Unused
+        } else if has("is the name of") {
+            Self::Naming
+        } else if has("is deprecated") {
+            Self::Deprecated
+        } else if has("never runs")
+            || has("not compiled")
+            || has("never used")
+            || has("is never tested")
+            || has("runs only once")
+            || has("always empty")
+        {
+            Self::DeadCode
+        } else if has("every frame") {
+            Self::Performance
+        } else if has("is simpler as")
+            || has("is not needed")
+            || has("changes nothing")
+            || has("returns its condition")
+            || has("returns the opposite")
+            || has("This ternary gives")
+            || has("empty body")
+            || has("body is empty")
+            || has("Constant arithmetic")
+        {
+            Self::Style
+        } else {
+            Self::Suspicious
+        }
+    }
+}
+
+/// The annotations of a file that the analysis needs: read by the parser.
+#[derive(Debug, Clone, Default)]
+pub struct Annotations {
+    /// Code where some warnings are silenced: `#allow(naming) const Enemy = …`.
+    pub allowed: Vec<(Position, Vec<WarningCategory>)>,
+    /// Declarations marked `#deprecated`, by the start of their name, with their message.
+    pub deprecated: HashMap<u32, Option<String>>,
+}
+
+impl Annotations {
+    fn allows(&self, diagnostic: &Diagnostic) -> bool {
+        let Some(position) = diagnostic.position else {
+            return false;
+        };
+        let category = WarningCategory::of(&diagnostic.message);
+        self.allowed.iter().any(|(span, categories)| {
+            span.start <= position.start && position.end <= span.end && categories.contains(&category)
+        })
     }
 }
 
@@ -145,6 +239,7 @@ pub struct DiagnosticBag {
     pub diagnostics: Vec<Diagnostic>,
     /// Code that never runs, which the editors fade out.
     pub unused_code: Vec<Position>,
+    pub annotations: Annotations,
     pub error_count: u32,
     pub warning_count: u32,
 }
@@ -177,6 +272,9 @@ impl DiagnosticBag {
     }
 
     pub fn add_diagnostic(&mut self, diagnostic: Diagnostic) {
+        if diagnostic.severity == Severity::Warning && self.annotations.allows(&diagnostic) {
+            return;
+        }
         if diagnostic.severity == Severity::Error {
             self.error_count += 1;
         } else if diagnostic.severity == Severity::Warning {
@@ -188,6 +286,7 @@ impl DiagnosticBag {
     pub fn clear(&mut self) {
         self.diagnostics.clear();
         self.unused_code.clear();
+        self.annotations = Annotations::default();
         self.error_count = 0;
         self.warning_count = 0;
     }

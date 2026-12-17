@@ -30,7 +30,7 @@ fn known_arguments(parameters: &[Node]) -> Option<Vec<Element>> {
 }
 
 /// Whether `value` can be written in the program: a number, a text…
-fn is_writable(value: &Value) -> bool {
+pub(crate) fn is_writable(value: &Value) -> bool {
     match value {
         Value::Integer(Some(_)) | Value::UnsignedInteger(Some(_)) | Value::Boolean(Some(_)) | Value::Character(Some(_)) => true,
         Value::Float(Some(value)) => value.is_finite(),
@@ -40,7 +40,7 @@ fn is_writable(value: &Value) -> bool {
 }
 
 /// Replaces the analyzed expression described by `info` with `value`.
-fn replace(info: &mut NodeInfo, value: Value, position: Position) {
+pub(crate) fn replace(info: &mut NodeInfo, value: Value, position: Position) {
     let mut literal = Node::create(NodeContent::Literal(NodeLiteral { value }), position);
     literal.info.associated_type = info.associated_type.clone();
     literal.info.optimized_modifier = OptimizedResultModifier::LITERAL;

@@ -73,6 +73,7 @@ impl NodeVarConstCall {
             if let Some(func) = analyzer.lookup_function(&self.name).cloned() {
                 analyzer.mark_function_used(&self.name);
                 let key = analyzer.qualify(&self.name);
+                analyzer.check_deprecation(&key, pos);
                 analyzer.functions_as_values.insert(key);
                 if !self.name.contains("::") {
                     analyzer.add_reference(pos, func.position, true);
@@ -112,6 +113,14 @@ impl NodeVarConstCall {
                         self.name
                     ),
                 );
+            } else if analyzer.in_const_function && analyzer.module_globals.contains(&self.name) {
+                analyzer.report_error(
+                    pos,
+                    format!(
+                        "A `const func` cannot use the global `{}`: it only uses its parameters and its locals",
+                        self.name
+                    ),
+                );
             } else {
                 let hint = analyzer.name_hint(&self.name);
                 analyzer.report_error(pos, format!("Undefined identifier `{}`{hint}", display_name(&self.name)));
@@ -121,6 +130,10 @@ impl NodeVarConstCall {
         };
 
         analyzer.mark_symbol_used(&self.name);
+        if sym.is_global {
+            let key = analyzer.qualify(&self.name);
+            analyzer.check_deprecation(&key, pos);
+        }
         if self.name == crate::nodes::declarations::structure::THIS_NAME {
             analyzer.note_this_use();
         }

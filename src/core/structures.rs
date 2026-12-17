@@ -266,6 +266,7 @@ impl Analyzer<'_> {
                 self.export_name(&decl.name);
             }
             crate::core::lints::naming::check(crate::core::lints::naming::NameKind::Type, &decl.name, pos, self);
+            self.note_deprecation(pos, &key, &decl.name);
             self.add_reference(pos, pos, false);
             self.structs.insert(
                 key.clone(),

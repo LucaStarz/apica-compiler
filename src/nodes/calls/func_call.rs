@@ -91,6 +91,8 @@ impl NodeFunctionCall {
             if analyzer.lookup_function(&self.name).is_none()
                 && let Some(struct_key) = analyzer.resolve_struct_name(&self.name)
             {
+                let name_pos = Position::init(pos.start, pos.start + self.name.len() as u32);
+                analyzer.check_deprecation(&struct_key, name_pos);
                 match analyzer.constructor_for(&struct_key, self.parameters.len()) {
                     Ok(constructor) => {
                         if let Some(symbol) = analyzer.structs.get(&struct_key)
@@ -127,6 +129,8 @@ impl NodeFunctionCall {
             };
             analyzer.mark_function_used(&self.name);
             let name_pos = Position::init(pos.start, pos.start + self.name.len() as u32);
+            let key = analyzer.qualify(&self.name);
+            analyzer.check_deprecation(&key, if self.name.contains(MEMBER_SEPARATOR) { pos } else { name_pos });
             if !self.name.contains("::") && !self.name.contains(MEMBER_SEPARATOR) {
                 analyzer.add_reference(name_pos, func_sym.position, true);
             }
@@ -267,7 +271,40 @@ impl NodeFunctionCall {
         }
 
         self.compiled_args = Some(final_args);
+        self.compute_const_call(pos, info, analyzer);
         Ok(())
+    }
+
+    /// Replaces a call of a `const func` whose arguments are known with its result.
+    fn compute_const_call(&self, pos: Position, info: &mut NodeInfo, analyzer: &mut Analyzer) {
+        use crate::core::const_eval::{self, Failure, MAX_DEPTH, MAX_STEPS};
+        let Some(index) = self.func_index else { return };
+        if analyzer.in_const_function || !analyzer.const_functions.contains_key(&index) {
+            return;
+        }
+        let Some(arguments) = self.compiled_args.as_deref().and_then(const_eval::known_arguments) else {
+            return;
+        };
+        let name = display_name(&self.name);
+        let message = match const_eval::call(&analyzer.const_functions, index, arguments) {
+            Ok(value) => {
+                if crate::core::folding::is_writable(&value) {
+                    crate::core::folding::replace(info, value, pos);
+                }
+                return;
+            }
+            Err(Failure::Unsupported) => return,
+            Err(Failure::Failed(details)) => format!("This call of `{name}` fails at compile time: {details}"),
+            Err(Failure::TooLong) => {
+                format!("This call of `{name}` does not end within {MAX_STEPS} steps at compile time")
+            }
+            Err(Failure::TooDeep) => {
+                format!("This call of `{name}` nests more than {MAX_DEPTH} calls at compile time")
+            }
+        };
+        if !analyzer.in_dead_code {
+            analyzer.report_error(pos, message);
+        }
     }
 
     /// Analyzes a call through a function value: the arguments are checked against

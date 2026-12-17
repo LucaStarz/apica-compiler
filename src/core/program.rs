@@ -74,6 +74,18 @@ impl Program {
         project_root: &Path,
         read: &dyn Fn(&Path) -> Option<String>,
     ) -> Self {
+        Self::load_with(main_path, main_code, project_root, read, false)
+    }
+
+    /// [`Program::load`], with the `#if release` code instead of the `#if debug` code when
+    /// `release`.
+    pub fn load_with(
+        main_path: &Path,
+        main_code: String,
+        project_root: &Path,
+        read: &dyn Fn(&Path) -> Option<String>,
+        release: bool,
+    ) -> Self {
         let root = std::fs::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
         let mut loader = Loader {
             root,
@@ -81,6 +93,7 @@ impl Program {
             modules: Vec::new(),
             by_path: HashMap::new(),
             in_progress: Vec::new(),
+            release,
         };
         let main_canonical = std::fs::canonicalize(main_path).unwrap_or_else(|_| main_path.to_path_buf());
         let display = loader.display_path(&main_canonical);
@@ -197,6 +210,8 @@ struct Loader<'r> {
     by_path: HashMap<PathBuf, usize>,
     /// Files being loaded, outermost first: importing one of them again is a cycle.
     in_progress: Vec<(PathBuf, String)>,
+    /// Whether the `#if release` code is kept, instead of the `#if debug` code.
+    release: bool,
 }
 
 impl Loader<'_> {
@@ -211,6 +226,7 @@ impl Loader<'_> {
 
     fn load(&mut self, canonical: PathBuf, display_path: String, code: String, is_main: bool) -> usize {
         let mut context = Context::init(code);
+        context.release = self.release;
         let root = Parser::init(&mut context).parse();
         self.in_progress.push((canonical.clone(), display_path.clone()));
 

@@ -1,6 +1,9 @@
 use std::io::Write;
 use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
 use apica_common::operations::{equals, repr_type, repr_value};
+use std::cmp::Ordering;
+use crate::nodes::literals::literal::NodeLiteral;
+use crate::utils::token::TokenKind;
 use apica_common::results::Element;
 use apica_common::utils::{InternalError, boolean_state};
 use apica_common::values::{TypeValue, Value};
@@ -39,6 +42,22 @@ struct LiveCase<'n> {
     tested: Vec<&'n Node>,
     /// Whether the case runs even when none of them is equal.
     always: bool,
+}
+
+/// How two known values compare, when they can be.
+fn compare_ordered(left: &Value, right: &Value) -> Option<Ordering> {
+    let (left, right) = (Element::init(left.clone()), Element::init(right.clone()));
+    let less = boolean_state(&apica_common::operations::less_than(&left, &right).ok()?.value);
+    let equal = boolean_state(&equals(&left, &right).ok()?.value);
+    Some(if less { Ordering::Less } else if equal { Ordering::Equal } else { Ordering::Greater })
+}
+
+/// The bounds of a range `case start..end:`, if `value` is one.
+pub fn case_range(value: &Node) -> Option<(&Node, &Node)> {
+    match &value.content {
+        NodeContent::BinaryOp(op) if op.operator == TokenKind::DotDot => Some((&op.left, op.right.as_deref()?)),
+        _ => None,
+    }
 }
 
 impl NodeSwitch {
@@ -124,6 +143,16 @@ impl NodeSwitch {
 
     /// Whether a case value equals the one of the `switch`, when both are known.
     fn known_match(&self, case: &Node) -> Option<bool> {
+        if let Some((start, end)) = case_range(case) {
+            let (NodeContent::Literal(value), NodeContent::Literal(start), NodeContent::Literal(end)) =
+                (&self.value.effective().content, &start.effective().content, &end.effective().content)
+            else {
+                return None;
+            };
+            let from = compare_ordered(&value.value, &start.value)?;
+            let to = compare_ordered(&value.value, &end.value)?;
+            return Some(from != Ordering::Less && to == Ordering::Less);
+        }
         let (NodeContent::Literal(value), NodeContent::Literal(case)) =
             (&self.value.effective().content, &case.effective().content)
         else {
@@ -166,8 +195,27 @@ impl NodeSwitch {
         for (position, LiveCase { index, tested, always }) in live.iter().enumerate() {
             let mut body_patches = Vec::new();
             let mut next_case = None;
+            let mut next_patches = Vec::new();
             for (i, value) in tested.iter().enumerate() {
-                if i + 1 == tested.len() && !always {
+                let is_last = i + 1 == tested.len() && !always;
+                if let Some((start, end)) = case_range(value) {
+                    // `null`, below the start or from the end on: not in the range.
+                    let null = Node::create(NodeContent::Literal(NodeLiteral { value: Value::Null }), Position::empty());
+                    let outside = [
+                        emitter.emit_jump_on_equality(stored, &null, true)?,
+                        emitter.emit_jump_on_comparison(stored, TokenKind::Less, start, true)?,
+                        emitter.emit_jump_on_comparison(stored, TokenKind::GreaterEquals, end, true)?,
+                    ];
+                    if is_last {
+                        next_patches.extend(outside);
+                    } else {
+                        emitter.write_op(ApicaBytecode::Jump)?;
+                        body_patches.push(emitter.emit_jump_placeholder()?);
+                        for patch in outside {
+                            emitter.patch_jump(patch)?;
+                        }
+                    }
+                } else if is_last {
                     next_case = Some(emitter.emit_jump_on_equality(stored, value, false)?);
                 } else {
                     body_patches.push(emitter.emit_jump_on_equality(stored, value, true)?);
@@ -184,6 +232,9 @@ impl NodeSwitch {
                 end_patches.push(emitter.emit_jump_placeholder()?);
             }
             if let Some(patch) = next_case {
+                emitter.patch_jump(patch)?;
+            }
+            for patch in next_patches {
                 emitter.patch_jump(patch)?;
             }
         }
@@ -256,6 +307,16 @@ impl NodeSwitch {
         let mut seen: Vec<(Value, Position)> = Vec::new();
         for case in &mut self.cases {
             for value in &mut case.values {
+                if let NodeContent::BinaryOp(range) = &mut value.content
+                    && range.operator == TokenKind::DotDot
+                {
+                    range.left.analyze(analyzer)?;
+                    if let Some(end) = &mut range.right {
+                        end.analyze(analyzer)?;
+                    }
+                    Self::check_case_range(value, &switch_type, analyzer);
+                    continue;
+                }
                 value.analyze(analyzer)?;
                 Self::check_case_value(value, &switch_type, &mut seen, analyzer);
             }
@@ -282,6 +343,10 @@ impl NodeSwitch {
         let Some(enumeration) = switch_type.enum_name.as_deref().and_then(|name| analyzer.enums.get(name)) else {
             return;
         };
+        // A flag also takes the combinations of its members: no `switch` handles them all.
+        if enumeration.is_flag {
+            return;
+        }
         let handled: Vec<&Value> = self
             .cases
             .iter()
@@ -344,6 +409,40 @@ impl NodeSwitch {
 
     /// A case value must be comparable to the value of the `switch`, and a constant one
     /// must not repeat a previous case, which would always win.
+    /// `case start..end:` needs numbers or characters, of the type of the `switch`.
+    fn check_case_range(value: &Node, switch_type: &TypeValue, analyzer: &mut Analyzer) {
+        let Some((start, end)) = case_range(value) else {
+            return;
+        };
+        let is_ordered = |ty: &TypeValue| {
+            ty.enum_name.is_none()
+                && matches!(ty.kind, TypeBytecode::Int | TypeBytecode::UnsignedInt | TypeBytecode::Float | TypeBytecode::Char)
+        };
+        if switch_type.kind != TypeBytecode::Any && !is_ordered(switch_type) {
+            analyzer.report_error(
+                value.position,
+                format!("A range in a `case` needs a `switch` on numbers or characters, not on {}", repr_type(switch_type)),
+            );
+            return;
+        }
+        for bound in [start, end] {
+            let mut bound_type = bound.effective().info.associated_type.clone();
+            bound_type.is_nullable = false;
+            if !is_ordered(&bound_type) || !Analyzer::is_type_compatible(switch_type, &bound_type) {
+                analyzer.report_error(
+                    bound.position,
+                    format!("A bound of type {} cannot limit a range of {}", repr_type(&bound_type), repr_type(switch_type)),
+                );
+                return;
+            }
+        }
+        if let (NodeContent::Literal(from), NodeContent::Literal(to)) = (&start.effective().content, &end.effective().content)
+            && compare_ordered(&from.value, &to.value).is_some_and(|order| order != Ordering::Less)
+        {
+            analyzer.report_warning(value.position, "This range is always empty: no value of the `switch` is in it");
+        }
+    }
+
     fn check_case_value(
         value: &Node,
         switch_type: &TypeValue,

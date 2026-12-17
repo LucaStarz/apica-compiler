@@ -331,6 +331,9 @@ impl NodeBinaryOperation {
             };
         };
 
+        if self.operator == TokenKind::QuestionDot && (self.field_index.is_some() || self.method_call().is_some()) {
+            return self.emit_conditional_member(emitter);
+        }
         if let Some(field) = self.field_index {
             return emitter.emit_attribute(self, field);
         }
@@ -580,6 +583,7 @@ impl NodeBinaryOperation {
             return Ok(());
         };
         let is_local = !enum_name.contains("::");
+        analyzer.check_deprecation(enum_name, self.left.position);
         if let (NodeContent::VarConstCall(_), Some(decl), true) =
             (&self.left.content, enumeration.position, is_local)
         {
@@ -687,6 +691,14 @@ impl NodeBinaryOperation {
                 lit_node.info.optimized_modifier = OptimizedResultModifier::LITERAL;
                 info.optimized_result = Some(Box::new(lit_node));
             }
+            _ if analyzer.enums.get(enum_name).is_some_and(|e| e.is_flag) => analyzer.report_error(
+                pos,
+                format!(
+                    "`{}` is not a combination of the members of the flag `{}`",
+                    apica_common::operations::repr_value(&lit.value),
+                    Analyzer::plain_name(enum_name)
+                ),
+            ),
             _ => analyzer.report_error(
                 pos,
                 format!(
@@ -867,6 +879,9 @@ impl NodeBinaryOperation {
 
         let place_method = self.place_method();
         let Some(right_node) = &mut self.right else {
+            if Self::is_conditional_attribute(&self.left) {
+                analyzer.report_error(pos, "`?.` cannot be changed: compare the instance with `null` first");
+            }
             // `x++` and `x--`.
             super::operand_types::check_unary(self.operator, &eff_left.info.associated_type, pos, analyzer);
             Self::check_attribute_mutation(&self.left, pos, analyzer);
@@ -1161,6 +1176,9 @@ impl NodeBinaryOperation {
         }
 
         if Analyzer::is_assignment_operator(self.operator) {
+            if Self::is_conditional_attribute(&self.left) {
+                analyzer.report_error(pos, "`?.` cannot be assigned: compare the instance with `null` first");
+            }
             if let Some(root_name) = Self::extract_root_var_name(&self.left) {
                 analyzer.mark_symbol_mutated(root_name);
             }
@@ -1285,12 +1303,18 @@ impl NodeBinaryOperation {
             return Ok(());
         }
 
+        let flag = Self::flag_of_operands(
+            self.operator,
+            &eff_left.info.associated_type,
+            &eff_right.info.associated_type,
+            analyzer,
+        );
         if let (NodeContent::Literal(l_lit), NodeContent::Literal(r_lit)) =
             (&eff_left.content, &eff_right.content)
             && let Some(folded_val) =
                 analyzer.fold_binary(self.operator, &l_lit.value, &r_lit.value, pos)
             {
-                let assoc_ty = Analyzer::type_of_value(&folded_val);
+                let assoc_ty = flag.clone().unwrap_or_else(|| Analyzer::type_of_value(&folded_val));
                 let mut lit =
                     Node::create(NodeContent::Literal(NodeLiteral { value: folded_val }), pos);
                 lit.info.associated_type = assoc_ty.clone();
@@ -1300,11 +1324,69 @@ impl NodeBinaryOperation {
                 return Ok(());
             }
 
-        info.associated_type = Analyzer::infer_binary_type(
-            self.operator,
-            eff_left.info.associated_type,
-            eff_right.info.associated_type,
-        );
+        info.associated_type = match flag {
+            Some(flag) => flag,
+            None => Analyzer::infer_binary_type(
+                self.operator,
+                eff_left.info.associated_type,
+                eff_right.info.associated_type,
+            ),
+        };
         Ok(())
+    }
+
+    /// `instance?.attribute` and `instance?.method(…)`: null, without evaluating the
+    /// arguments, when the instance is null. The instance is evaluated once.
+    fn emit_conditional_member(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
+        let mut receiver = (*self.left).clone();
+        let is_place = match &receiver.effective().content {
+            NodeContent::VarConstCall(_) => true,
+            NodeContent::BinaryOp(op) => op.field_index.is_some() || op.operator == TokenKind::LeftBracket,
+            NodeContent::UnaryOp(op) => op.operator == TokenKind::Star,
+            _ => false,
+        };
+        if !is_place {
+            emitter.settle_value(&mut receiver)?;
+        } else if let Some(settled) = emitter.settle_place(&receiver)? {
+            receiver = settled;
+        }
+        let receiver = &receiver;
+        receiver.emit(emitter)?;
+        emitter.write_op(ApicaBytecode::JumpIfNotNull)?;
+        let member_patch = emitter.emit_jump_placeholder()?;
+        emitter.write_op(ApicaBytecode::LoadNull)?;
+        emitter.write_op(ApicaBytecode::Jump)?;
+        let end_patch = emitter.emit_jump_placeholder()?;
+        emitter.patch_jump(member_patch)?;
+        if let Some(field) = self.field_index {
+            emitter.write_op(ApicaBytecode::FieldGet)?;
+            emitter.write_u16(field)?;
+        } else if let Some(call) = self.method_call() {
+            // The method receives the place of the instance, to change it.
+            emitter.write_op(ApicaBytecode::Pop)?;
+            emitter.emit_place_ref(receiver)?;
+            call.emit(emitter)?;
+            if call.effective().info.is_void {
+                emitter.write_op(ApicaBytecode::LoadNull)?;
+            }
+        }
+        emitter.patch_jump(end_patch)
+    }
+
+    /// Whether `node` is `instance?.attribute`, which cannot be assigned or referenced.
+    pub(crate) fn is_conditional_attribute(node: &Node) -> bool {
+        matches!(&node.content, NodeContent::BinaryOp(access) if access.operator == TokenKind::QuestionDot && access.field_index.is_some())
+    }
+
+    /// The type of `a | b`, `a & b` or `a ^ b` on two values of the same flag: that flag.
+    fn flag_of_operands(op: TokenKind, left: &TypeValue, right: &TypeValue, analyzer: &Analyzer) -> Option<TypeValue> {
+        if !matches!(op, TokenKind::Pipe | TokenKind::Ampersand | TokenKind::Hat) {
+            return None;
+        }
+        let name = left.enum_name.as_ref()?;
+        if right.enum_name.as_ref() != Some(name) || !analyzer.enums.get(&**name).is_some_and(|e| e.is_flag) {
+            return None;
+        }
+        Some(TypeValue::enumeration(name.clone(), left.is_nullable || right.is_nullable))
     }
 }

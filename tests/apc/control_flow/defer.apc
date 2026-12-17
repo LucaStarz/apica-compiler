@@ -1,0 +1,37 @@
+specs {
+    id: "test_defer",
+    title: "Test Defer",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assertTrue(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+var trace = ""
+func work(fail: bool!): int! {
+    trace += "a"
+    defer trace += "z"
+    defer { trace += "y" }
+    trace += "b"
+    if (fail) throw error("Boom")
+    return 1
+}
+entry init {
+    const defer = 2
+    assertTrue(work(false) == 1 && trace == "abyz", trace)
+    trace = ""
+    try { work(true) } catch (_e: error) {}
+    assertTrue(trace == "abyz", "on an error")
+    trace = ""
+    foreach (const i in 0..3) {
+        defer trace += "."
+        if (i == 1) continue
+        trace += i as string!
+    }
+    assertTrue(trace == "0..2.", trace)
+    assertTrue(defer == 2, "defer stays a name")
+}
+entry update { APICA::QuitApp() }
+entry quit {}
