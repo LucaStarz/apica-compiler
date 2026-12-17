@@ -235,6 +235,27 @@ These are warnings:
 | `==` or `!=` on a computed float (`a + 0.2 == 0.3`); `x * 2` and `x / 8` are exact | yes |
 | a calculation on integer constants that overflows: `2 - 3` is a `uint` | yes |
 | a parameter, or a `private` attribute or method, that nothing uses: a name starting with `_` is ignored | the method is not |
+| a parameter of a lambda, a member of an enumeration or an import that nothing uses (an exported enumeration or import is left alone) | yes |
+| `x as int!` when `x` is already an `int!` | yes |
+| `!(a == b)` instead of `a != b`, `if (c) return true else return false` instead of `return c`, `? c : true : false` instead of `c` | yes |
+| an `else` after an `if` branch that always leaves: its code can follow the `if` | yes |
+| `while (true) {}`, which never ends, and any other loop with an empty body | yes |
+| `x?.y` or `x ?? y` when `x` is never null | yes |
+| a `default` in a `switch` whose cases handle every member of the enumeration | yes |
+| `APICA::LoadFont`, `LoadSound`, `CreateCanvas`… or a timer (`Every`, `After`) called whatever happens in `entry update`, so on every frame | yes |
+| a name that does not follow the conventions below | yes |
+
+The names follow these conventions, and a leading `_` is ignored:
+
+| Name | Convention | Example |
+| --- | --- | --- |
+| structure, enumeration | PascalCase | `PlayerShip` |
+| function, method | camelCase | `drawField` |
+| variable, attribute, parameter, local constant | snake_case | `life_left` |
+| global or static constant | UPPER_CASE | `MAX_LIFE` |
+
+A name declared twice, a repeated case or key, a condition tested twice: the message also points to
+the first one.
 
 The editors that use `apic lsp` fade out the code that never runs.
 

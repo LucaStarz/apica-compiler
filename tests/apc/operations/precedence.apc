@@ -5,67 +5,67 @@ specs {
     logger: true,
 }
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
-func id_int(x: int!): int! {
+func idInt(x: int!): int! {
     return x
 }
 
 entry init {
     // Each expression is computed at run time (from variables) and compared with the
     // same one folded at compile time.
-    const two: int! = id_int(2)
-    const three: int! = id_int(3)
-    const four: int! = id_int(4)
-    const five: int! = id_int(5)
+    const two: int! = idInt(2)
+    const three: int! = idInt(3)
+    const four: int! = idInt(4)
+    const five: int! = idInt(5)
 
-    assert_true(two + three * four == 14 && 2 + 3 * 4 == 14, "* before +")
-    assert_true((two + three) * four == 20 && (2 + 3) * 4 == 20, "parentheses")
-    assert_true(five - three - two == 0 && 5 - 3 - 2 == 0, "- is left associative")
-    assert_true(five * four % three == 2 && 5 * 4 % 3 == 2, "* and % from left to right")
-    assert_true(five + four % three == 6, "% before +")
+    assertTrue(two + three * four == 14 && 2 + 3 * 4 == 14, "* before +")
+    assertTrue((two + three) * four == 20 && (2 + 3) * 4 == 20, "parentheses")
+    assertTrue(five - three - two == 0 && 5 - 3 - 2 == 0, "- is left associative")
+    assertTrue(five * four % three == 2 && 5 * 4 % 3 == 2, "* and % from left to right")
+    assertTrue(five + four % three == 6, "% before +")
 
-    assert_true((two + three << two) == 20 && (2 + 3 << 2) == 20, "+ before <<")
-    assert_true((five & three | four) == 5 && (5 & 3 | 4) == 5, "& before |")
-    assert_true((five | three & two) == 7 && (5 | 3 & 2) == 7, "& before |, on the right")
-    assert_true((five ^ three & two) == 7 && (5 ^ 3 & 2) == 7, "& before ^")
-    assert_true((five | three ^ two) == 5 && (5 | 3 ^ 2) == 5, "^ before |")
-    assert_true((two << three >> two) == 4, "shifts from left to right")
+    assertTrue((two + three << two) == 20 && (2 + 3 << 2) == 20, "+ before <<")
+    assertTrue((five & three | four) == 5 && (5 & 3 | 4) == 5, "& before |")
+    assertTrue((five | three & two) == 7 && (5 | 3 & 2) == 7, "& before |, on the right")
+    assertTrue((five ^ three & two) == 7 && (5 ^ 3 & 2) == 7, "& before ^")
+    assertTrue((five | three ^ two) == 5 && (5 | 3 ^ 2) == 5, "^ before |")
+    assertTrue((two << three >> two) == 4, "shifts from left to right")
 
-    assert_true(two + three > four && four < two * three, "arithmetic before comparisons")
-    assert_true(two < three == true, "< before ==")
-    assert_true(two == 2 && three == 3 || four == 0, "== before &&, && before ||")
-    assert_true(true || false && false, "&& before ||")
-    assert_true((true || false) && !false, "! before &&")
+    assertTrue(two + three > four && four < two * three, "arithmetic before comparisons")
+    assertTrue(two < three == true, "< before ==")
+    assertTrue(two == 2 && three == 3 || four == 0, "== before &&, && before ||")
+    assertTrue(true || false && false, "&& before ||")
+    assertTrue((true || false) && !false, "! before &&")
 
     // Unary operators apply to their operand first, after calls and members.
-    assert_true(-two + three == 1 && -2 + 3 == 1, "unary - before +")
-    assert_true(-two * three == -6, "unary - before *")
-    assert_true(three - -two == 5, "- followed by unary -")
-    assert_true((~two & 0xFF) == 0xFD, "~ before &")
-    assert_true(!(two == three), "! on a comparison")
+    assertTrue(-two + three == 1 && -2 + 3 == 1, "unary - before +")
+    assertTrue(-two * three == -6, "unary - before *")
+    assertTrue(three - -two == 5, "- followed by unary -")
+    assertTrue((~two & 0xFF) == 0xFD, "~ before &")
+    assertTrue(!(two > three), "! on a comparison")
     const values: list<int!>! = [7, 8]
-    assert_true(-values[1] == -8 && -id_int(3) == -3, "index and call before unary -")
-    assert_true(!values.isEmpty(), "method before !")
+    assertTrue(-values[1] == -8 && -idInt(3) == -3, "index and call before unary -")
+    assertTrue(!values.isEmpty(), "method before !")
 
     // `as` binds more than the arithmetic operators.
-    assert_true(five as float / 2 == 2.5, "as before /")
-    assert_true("n" + three as string == "n3" && (two + three) as string == "5", "as before +")
+    assertTrue(five as float / 2 == 2.5, "as before /")
+    assertTrue("n" + three as string == "n3" && (two + three) as string == "5", "as before +")
 
     // Steps: the value before or after the change.
     var n: int! = 5
-    assert_true(n++ * 2 == 10 && n == 6, "postfix step")
-    assert_true(++n * 2 == 14 && n == 7, "prefix step")
-    assert_true(n-- - 1 == 6 && --n == 5, "decrements")
+    assertTrue(n++ * 2 == 10 && n == 6, "postfix step")
+    assertTrue(++n * 2 == 14 && n == 7, "prefix step")
+    assertTrue(n-- - 1 == 6 && --n == 5, "decrements")
 
     // Assignments come last.
     n = 2
     n *= 3 + 1
-    assert_true(n == 8, "*= applies to the whole right side")
+    assertTrue(n == 8, "*= applies to the whole right side")
     n -= 2 - 1
-    assert_true(n == 7, "-= applies to the whole right side")
+    assertTrue(n == 7, "-= applies to the whole right side")
 }
 
 entry update {

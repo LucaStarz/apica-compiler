@@ -5,22 +5,22 @@ specs {
     logger: true,
 }
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
 var level: int! = 1
 
-func read_level(): int! { return level }
+func readLevel(): int! { return level }
 
-func local_level(): int! {
+func localLevel(): int! {
     const level: int! = 50
-    return level + read_level()
+    return level + readLevel()
 }
 
-func parameter_level(level: int!): int! { return level * 2 }
+func parameterLevel(level: int!): int! { return level * 2 }
 
-func count_calls(): int! {
+func countCalls(): int! {
     var calls: int! = 0
     calls++
     return calls
@@ -28,29 +28,29 @@ func count_calls(): int! {
 
 entry init {
     // A local or a parameter hides the global of the same name, here only.
-    assert_true(local_level() == 51 && level == 1, "local over a global")
-    assert_true(parameter_level(4) == 8 && level == 1, "parameter over a global")
+    assertTrue(localLevel() == 51 && level == 1, "local over a global")
+    assertTrue(parameterLevel(4) == 8 && level == 1, "parameter over a global")
     level = 3
-    assert_true(read_level() == 3, "the global is shared")
+    assertTrue(readLevel() == 3, "the global is shared")
 
     // Locals are new at each call.
-    assert_true(count_calls() == 1 && count_calls() == 1, "locals do not persist")
+    assertTrue(countCalls() == 1 && countCalls() == 1, "locals do not persist")
 
     // Each block has its own names, which end with it.
     if (level == 3) {
         const message: string! = "then"
-        assert_true(message.length() == 4, "then block")
+        assertTrue(message.length() == 4, "then block")
     } else {
         const message: int! = 12
-        assert_true(message == 12, "else block")
+        assertTrue(message == 12, "else block")
     }
     for (var i: int! = 0; i < 2; i++) {
         const inside: int! = i * 10
-        assert_true(inside == i * 10, "constant of a loop body")
+        assertTrue(inside == i * 10, "constant of a loop body")
     }
     for (var i: string! = "x"; i.length() < 3; i += "x") {
         const inside: string! = i
-        assert_true(inside.startsWith("x"), "same names, other types")
+        assertTrue(inside.startsWith("x"), "same names, other types")
     }
 
     // Variables of a loop body start again at each step.
@@ -60,21 +60,21 @@ entry init {
         fresh += i
         seen += fresh as string
     }
-    assert_true(seen == "012", "variable of a loop body")
+    assertTrue(seen == "012", "variable of a loop body")
 
     // The variable of a catch clause belongs to it.
     for (var i: int! = 0; i < 2; i++) {
         try {
             throw error($"Error{i}")
         } catch (e: error) {
-            assert_true(e.name() == $"Error{i}", "catch variable")
+            assertTrue(e.name() == $"Error{i}", "catch variable")
         }
     }
 
     // Outer variables are modified from the inner blocks.
     var depth: int! = 0
     if (true) { if (true) { depth++ } depth++ }
-    assert_true(depth == 2, "outer variable")
+    assertTrue(depth == 2, "outer variable")
 }
 
 entry update {

@@ -609,6 +609,7 @@ impl NodeBinaryOperation {
         if let (Some(decl), true) = (member.position, is_local) {
             analyzer.add_reference(right.position, decl, false);
         }
+        analyzer.used_enum_members.insert(format!("{enum_name}.{}", member.name));
 
         let enum_type = TypeValue::enumeration(enum_name, false);
         let mut lit_node = Node::create(
@@ -672,6 +673,12 @@ impl NodeBinaryOperation {
         };
         match converted {
             Ok(converted) if is_member(&converted.value) => {
+                if let (Value::UnsignedInteger(Some(v)), Some(enumeration)) = (&converted.value, analyzer.enums.get(enum_name))
+                    && let Some(member) = enumeration.members.iter().find(|m| m.value == *v)
+                {
+                    let used = format!("{enum_name}.{}", member.name);
+                    analyzer.used_enum_members.insert(used);
+                }
                 let mut lit_node = Node::create(
                     NodeContent::Literal(NodeLiteral { value: converted.value }),
                     pos,
@@ -830,6 +837,19 @@ impl NodeBinaryOperation {
         self.left.analyze(analyzer)?;
         analyzer.this_as_receiver = false;
         let eff_left = self.left.effective().clone();
+        let left_type = &eff_left.info.associated_type;
+        if self.operator == TokenKind::QuestionDot
+            && !left_type.is_nullable
+            && !matches!(left_type.kind, TypeBytecode::Any | TypeBytecode::Null)
+        {
+            analyzer.report_warning(
+                pos,
+                format!(
+                    "`?.` is not needed: the value of type {} is never null, `.` is enough",
+                    apica_common::operations::repr_type(left_type)
+                ),
+            );
+        }
         let mutates = self.right.is_none() || Analyzer::is_assignment_operator(self.operator);
         if mutates && let Some(name) = Self::builtin_constant_name(&self.left) {
             analyzer.report_error(pos, format!("Cannot modify the builtin constant `APICA::{name}`"));
@@ -1059,8 +1079,24 @@ impl NodeBinaryOperation {
             // Converting a value that is never null never gives null (it gives a value or
             // throws), whatever the nullability written after `as`.
             let source = &eff_left.info.associated_type;
+            let written = info.associated_type.clone();
             if !source.is_nullable && source.kind != TypeBytecode::Any {
                 info.associated_type.is_nullable = false;
+            }
+            // `x as int!` when `x` is already an `int!`.
+            let same_type = TypeValue { is_nullable: written.is_nullable, ..source.clone() } == written;
+            if same_type
+                && !matches!(source.kind, TypeBytecode::Any | TypeBytecode::Null)
+                && (written.is_nullable || !source.is_nullable)
+                && !matches!(eff_left.content, NodeContent::Literal(_))
+            {
+                analyzer.report_warning(
+                    pos,
+                    format!(
+                        "This cast changes nothing: the value is already {}",
+                        apica_common::operations::repr_type(source)
+                    ),
+                );
             }
             let target = info.associated_type.clone();
             // Enumeration casts and literals have their own, more precise, checks.

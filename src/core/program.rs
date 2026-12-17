@@ -232,6 +232,7 @@ impl Loader<'_> {
                     severity: Severity::Error,
                     message,
                     position: Some(position),
+                    related: Vec::new(),
                 });
             };
             if entry.alias == BUILTIN_PACKAGE_NAME {
@@ -280,6 +281,7 @@ impl Loader<'_> {
         }
 
         self.in_progress.pop();
+        report_unused_imports(&mut context, &import_positions, &imports);
         let prefix = if is_main {
             String::new()
         } else {
@@ -297,6 +299,61 @@ impl Loader<'_> {
         let index = self.modules.len() - 1;
         self.by_path.insert(canonical, index);
         index
+    }
+}
+
+/// Warns about the imports whose name is never used: an imported file is only reached
+/// through `Name::item`, so a name that is never followed by `::` is unused. An exported import
+/// is used by the files that import this one.
+fn report_unused_imports(
+    context: &mut Context,
+    positions: &HashMap<String, Position>,
+    imports: &HashMap<String, (Option<usize>, bool)>,
+) {
+    use crate::core::lexer::Lexer;
+    use crate::utils::token::TokenKind;
+    let mut scratch = Context::init(context.source.source.clone());
+    let mut tokens = Vec::new();
+    {
+        let mut lexer = Lexer::init(&mut scratch);
+        loop {
+            let token = lexer.lex();
+            if token.kind == TokenKind::EndOfFile {
+                break;
+            }
+            if token.kind != TokenKind::NewLine {
+                tokens.push(token);
+            }
+        }
+    }
+    let text = |position: Position| scratch.source.source.get(position.start as usize..position.end as usize).unwrap_or("");
+    let mut used = std::collections::HashSet::new();
+    for (i, token) in tokens.iter().enumerate() {
+        match token.kind {
+            TokenKind::Identifier if tokens.get(i + 1).is_some_and(|next| next.kind == TokenKind::DoubleColon) => {
+                used.insert(text(token.position));
+            }
+            // `$"{Name::item}"`
+            TokenKind::FormattedString => {
+                let content = text(token.position);
+                for name in positions.keys().filter(|name| content.contains(&format!("{name}::"))) {
+                    used.insert(name.as_str());
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut unused: Vec<(&String, &Position)> = positions
+        .iter()
+        .filter(|(name, _)| !used.contains(name.as_str()) && imports.get(*name).is_some_and(|(_, exported)| !exported))
+        .collect();
+    unused.sort_by_key(|(_, position)| position.start);
+    for (name, position) in unused {
+        context.diagnostic_bag.add_diagnostic(Diagnostic::at(
+            Severity::Warning,
+            format!("Unused import `{name}`"),
+            Some(*position),
+        ));
     }
 }
 
@@ -340,6 +397,21 @@ pub(crate) mod tests {
     }
 
     const MAIN_HEAD: &str = "specs { id: \"a\", title: \"a\", version: \"1\" }\nentry update {}\nentry quit {}\n";
+
+    #[test]
+    fn unused_imports_are_reported() {
+        let root = temp_project(
+            "unused",
+            &[
+                ("src/main.apc", &format!("{MAIN_HEAD}import (\n    \"src/a.apc\" as A,\n    \"src/a.apc\" as B,\n    \"src/a.apc\" as C,\n)\nentry init {{ APICA::LognInfo(A::X, $\"{{C::X}}\") }}\n")),
+                ("src/a.apc", "export const X: int! = 1\n"),
+            ],
+        );
+        let program = load(&root);
+        let warnings: Vec<&str> = program.main().context.diagnostic_bag.diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(warnings, ["Unused import `B`"]);
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn imports_are_loaded_once_dependencies_first() {

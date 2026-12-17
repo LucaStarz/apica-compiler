@@ -5,7 +5,7 @@ specs {
     logger: true,
 }
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
@@ -34,28 +34,28 @@ func find(names: list<string!>!, start: char!): string {
 entry init {
     // On null, the result is null: nothing is thrown.
     const names: list<string!>! = ["ana", "bob"]
-    assert_true(find(names, 'z')?.length() == null, "method of null")
-    assert_true(find(names, 'b')?.length() == 3, "method of a value")
+    assertTrue(find(names, 'z')?.length() == null, "method of null")
+    assertTrue(find(names, 'b')?.length() == 3, "method of a value")
 
     // Chained: the null goes to the end.
-    assert_true(find(names, 'z')?.toUpper()?.length() == null, "chain from null")
-    assert_true(find(names, 'a')?.toUpper()?.substring(0, 2) == "AN", "chain from a value")
+    assertTrue(find(names, 'z')?.toUpper()?.length() == null, "chain from null")
+    assertTrue(find(names, 'a')?.toUpper()?.substring(0, 2) == "AN", "chain from a value")
 
     // On the attributes of a structure.
     const nobody = Hero()
     const hero = Hero("Zoe", ["axe", "bow"])
-    assert_true(nobody.nickname?.toLower() == null && hero.nickname?.toLower() == "zoe", "string attribute")
-    assert_true(nobody.bag?.length() == null && hero.bag?.length() == 2, "list attribute")
-    assert_true(hero.bag?.first()?.toUpper() == "AXE", "element of a list attribute")
+    assertTrue(nobody.nickname?.toLower() == null && hero.nickname?.toLower() == "zoe", "string attribute")
+    assertTrue(nobody.bag?.length() == null && hero.bag?.length() == 2, "list attribute")
+    assertTrue(hero.bag?.first()?.toUpper() == "AXE", "element of a list attribute")
 
     // The arguments are only evaluated for a value.
-    assert_true(nobody.nickname?.repeat(next()) == null && calls == 0, "arguments on null")
-    assert_true(hero.nickname?.repeat(next()) == "Zoe" && calls == 1, "arguments on a value")
+    assertTrue(nobody.nickname?.repeat(next()) == null && calls == 0, "arguments on null")
+    assertTrue(hero.nickname?.repeat(next()) == "Zoe" && calls == 1, "arguments on a value")
 
     // With `??`, a default for the whole chain.
-    assert_true((nobody.nickname?.toUpper() ?? "NONE") == "NONE", "default used")
-    assert_true((hero.nickname?.toUpper() ?? "NONE") == "ZOE", "default not used")
-    assert_true((nobody.bag?.length() ?? 0) + 1 == 1, "in an operation")
+    assertTrue((nobody.nickname?.toUpper() ?? "NONE") == "NONE", "default used")
+    assertTrue((hero.nickname?.toUpper() ?? "NONE") == "ZOE", "default not used")
+    assertTrue((nobody.bag?.length() ?? 0) + 1 == 1, "in an operation")
 
     // `.` on null throws.
     var caught = false
@@ -64,7 +64,7 @@ entry init {
     } catch (e: NullMethodError) {
         caught = true
     }
-    assert_true(caught, ". on null throws")
+    assertTrue(caught, ". on null throws")
 }
 
 entry update {

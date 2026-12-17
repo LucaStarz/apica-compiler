@@ -24,6 +24,6 @@ export func area(shape: enum<Shape>!, size: float!): float! {
     return size * size
 }
 
-export func calls_count(): uint! {
+export func callsCount(): uint! {
     return calls
 }

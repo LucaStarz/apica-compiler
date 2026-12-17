@@ -9,7 +9,7 @@ specs {
 
 import "tests/modules/maths/utils.apc" as MathUtils
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LogError("ASSERT FAILED: ", msg)
 }
 
@@ -22,10 +22,10 @@ struct Box {
     public constructor(width: float!) { this.width = width }
 
     public func area(height: float! = 2.0): float! { return this.width * height }
-    public func is_wide(): bool! { return this.width > 10.0 }
+    public func isWide(): bool! { return this.width > 10.0 }
     public func widen(by: float!) { this.width += by }
-    public func tag_count(): uint! { return this.tags.length }
-    public func twice_area(): float! { return this.area() + this.area(2.0) }
+    public func tagCount(): uint! { return this.tags.length }
+    public func twiceArea(): float! { return this.area() + this.area(2.0) }
 }
 
 const OFFSET: int! = 100
@@ -35,9 +35,9 @@ func double(x: int!): int! { return x * 2 }
 func difference(a: int!, b: int! = 1): int! { return a - b }
 func shifted(x: int!): int! { return x + OFFSET }
 func counted(): int! { return calls }
-func side_name(side: enum<Side>!): string! { return ? side == Side.Left : "left" : "right" }
+func sideName(side: enum<Side>!): string! { return ? side == Side.Left : "left" : "right" }
 func half(x: float!): float! { return x / 2 }
-func is_between(x: int!, low: int!, high: int!): bool! { return x >= low && x <= high }
+func isBetween(x: int!, low: int!, high: int!): bool! { return x >= low && x <= high }
 func constant(): string! { return "constant" }
 func maybe(x: int): bool! { return x == null }
 func next(): int! {
@@ -53,45 +53,45 @@ func functions() {
     const a: int! = 1
     const b: int! = 10
     const x: int! = 5
-    assert_true(difference(b, a) == 9 && difference(a, b) == -9 && difference(x) == 4, "arguments")
-    assert_true(a == 1 && b == 10 && x == 5, "the variables of the caller")
-    assert_true(double(double(double(x))) == 40, "nested calls")
-    assert_true(difference(double(difference(b, a)), double(a)) == 16, "nested calls as arguments")
-    assert_true(shifted(1) == 101 && start == 42, "globals")
-    assert_true(side_name(Side.Left) + side_name(Side.Right) == "leftright", "ternary")
-    assert_true(half(5) == 2.5, "converted argument")
-    assert_true(constant() == "constant", "no parameter")
-    assert_true(maybe(null) && !maybe(1), "null argument")
+    assertTrue(difference(b, a) == 9 && difference(a, b) == -9 && difference(x) == 4, "arguments")
+    assertTrue(a == 1 && b == 10 && x == 5, "the variables of the caller")
+    assertTrue(double(double(double(x))) == 40, "nested calls")
+    assertTrue(difference(double(difference(b, a)), double(a)) == 16, "nested calls as arguments")
+    assertTrue(shifted(1) == 101 && start == 42, "globals")
+    assertTrue(sideName(Side.Left) + sideName(Side.Right) == "leftright", "ternary")
+    assertTrue(half(5) == 2.5, "converted argument")
+    assertTrue(constant() == "constant", "no parameter")
+    assertTrue(maybe(null) && !maybe(1), "null argument")
     calls = 50
-    assert_true(MathUtils::calls_count() == 0 && MathUtils::double(4) == 8, "imported functions")
-    assert_true(MathUtils::calls_count() == 1 && counted() == 50, "globals with the same name")
+    assertTrue(MathUtils::callsCount() == 0 && MathUtils::double(4) == 8, "imported functions")
+    assertTrue(MathUtils::callsCount() == 1 && counted() == 50, "globals with the same name")
     start = 43
-    assert_true(start == 43, "changed global")
+    assertTrue(start == 43, "changed global")
 
     // Each argument is computed once, in order.
     calls = 0
-    assert_true(difference(next(), next()) == -1 && calls == 2, "arguments with effects")
-    assert_true(is_between(next(), 3, 3) && calls == 3, "argument used twice")
-    assert_true(counted() == 3, "global read by a function")
+    assertTrue(difference(next(), next()) == -1 && calls == 2, "arguments with effects")
+    assertTrue(isBetween(next(), 3, 3) && calls == 3, "argument used twice")
+    assertTrue(counted() == 3, "global read by a function")
 
     const f: function<int!, int!>! = double
-    assert_true(f(4) == 8 && double(4) == 8, "function value")
-    assert_true([1, 2, 3].map(lambda(value: int!): int! { return double(value) + OFFSET }) as string == "[102, 104, 106]", "lambda")
+    assertTrue(f(4) == 8 && double(4) == 8, "function value")
+    assertTrue([1, 2, 3].map(lambda(value: int!): int! { return double(value) + OFFSET }) as string == "[102, 104, 106]", "lambda")
 }
 
 func methods() {
     var box = Box(3.0)
-    assert_true(box.area() == 6.0 && box.area(3.0) == 9.0 && !box.is_wide(), "attributes")
+    assertTrue(box.area() == 6.0 && box.area(3.0) == 9.0 && !box.isWide(), "attributes")
     box.widen(half(16))
-    assert_true(box.is_wide() && box.twice_area() == 44.0, "method calling methods")
-    assert_true(box.tag_count() == 2, "property of an attribute")
+    assertTrue(box.isWide() && box.twiceArea() == 44.0, "method calling methods")
+    assertTrue(box.tagCount() == 2, "property of an attribute")
     const boxes: list<struct<Box>!>! = [Box(1.0), Box(20.0)]
     var wide: int! = 0
-    foreach (const item in boxes) if (item.is_wide()) wide++
-    assert_true(wide == 1 && boxes[1].area(half(1)) == 10.0, "element of a list")
-    assert_true(Box(4.0).area() == 8.0, "temporary instance")
+    foreach (const item in boxes) if (item.isWide()) wide++
+    assertTrue(wide == 1 && boxes[1].area(half(1)) == 10.0, "element of a list")
+    assertTrue(Box(4.0).area() == 8.0, "temporary instance")
     const reference = &box
-    assert_true(reference.area(1.0) == 11.0, "through a reference")
+    assertTrue(reference.area(1.0) == 11.0, "through a reference")
 }
 
 func loops() {
@@ -104,7 +104,7 @@ func loops() {
         const names: dict<string!, list<int!>!>! = ["a": [1], "b": [2, 3]]
         trace += $"{steps}{names["b"][1]}{[1, 2]}"
     }
-    assert_true(trace == "[9, 2, 0]3[1, 2][9, 2, 2]3[1, 2][9, 2, 4]3[1, 2]", $"copies: {trace}")
+    assertTrue(trace == "[9, 2, 0]3[1, 2][9, 2, 2]3[1, 2][9, 2, 4]3[1, 2]", $"copies: {trace}")
 
     var count: int! = 0
     foreach (const i in 0..2) {
@@ -112,7 +112,7 @@ func loops() {
             foreach (const k in [10, 20]) count += k + j as int! + i as int!
         }
     }
-    assert_true(count == 244, $"nested loops: {count}")
+    assertTrue(count == 244, $"nested loops: {count}")
 
     // The same values with another type.
     var total: float! = 0.0
@@ -122,10 +122,10 @@ func loops() {
         const decimal: list<float!>! = [1, 2]
         const any_value: list<any!>! = [1, 2]
         total += decimal[index] / 2 + whole[index] as float!
-        assert_true(any_value.length() == 2, "list of any")
+        assertTrue(any_value.length() == 2, "list of any")
         index++
     }
-    assert_true(total == 4.5, $"types: {total}")
+    assertTrue(total == 4.5, $"types: {total}")
 
     // Left by a jump, or by an error.
     var caught: int! = 0
@@ -138,20 +138,20 @@ func loops() {
             if ([7, 8].contains(turn + 5)) break
         }
     }
-    assert_true(caught == 11, $"jumps: {caught}")
+    assertTrue(caught == 11, $"jumps: {caught}")
 }
 
 func simplifications() {
     const n: int! = next()
     const u: uint! = n as uint!
     const yes: bool! = n > 0
-    assert_true(n * 1 == n && 1 * n == n && n + 0 == n && 0 + n == n && n - 0 == n && n / 1 == n, "int")
-    assert_true(0 - n == -n && u * 1 == u && u + 0 == u, "negation and uint")
+    assertTrue(n * 1 == n && 1 * n == n && n + 0 == n && 0 + n == n && n - 0 == n && n / 1 == n, "int")
+    assertTrue(0 - n == -n && u * 1 == u && u + 0 == u, "negation and uint")
     const decimal: list<float!>! = [u * 1.0, u + 0.0]
-    assert_true(decimal[0] / 2 == 0.5 * u, "the type of the result")
-    assert_true(!!yes && yes == true && yes != false && !(yes == false) && !(yes != true), "booleans")
+    assertTrue(decimal[0] / 2 == 0.5 * u, "the type of the result")
+    assertTrue(!!yes && yes == true && yes != false && !(yes && false) && !!(yes || false), "booleans")
     const unknown: bool = null
-    assert_true(!(unknown == true) && !(unknown == false) && unknown != true, "null booleans")
+    assertTrue(unknown != true && unknown != false && unknown == null, "null booleans")
 }
 
 entry init {

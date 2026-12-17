@@ -160,6 +160,9 @@ impl NodeFor {
             analyzer.analyze_branch(never_runs, |analyzer| analyzer.analyze_statement(&mut self.body))
         })?;
         if !self.never_runs {
+            crate::core::lints::style::check_empty_loop(&self.condition, &self.body, analyzer);
+        }
+        if !self.never_runs && !crate::core::walk::is_empty_block(&self.body) {
             let parts: Vec<&Node> = [Some(&self.body), self.end.as_ref()].into_iter().flatten().map(|part| &**part).collect();
             loops::check_condition_changes(&self.condition, &parts, analyzer);
         }

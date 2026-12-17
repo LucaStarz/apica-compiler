@@ -67,6 +67,12 @@ impl NodeTernaryOperation {
             return Ok(());
         }
 
+        crate::core::lints::style::check_boolean_ternary(
+            &self.true_expression,
+            &self.false_expression,
+            self.condition.position,
+            analyzer,
+        );
         // Null when either value can be: `c ? x : null` is as nullable as `null`.
         let first = &self.true_expression.effective().info.associated_type;
         let second = &self.false_expression.effective().info.associated_type;

@@ -33,20 +33,33 @@ pub struct Diagnostic {
     pub severity: Severity,
     pub message: String,
     pub position: Option<Position>,
+    /// Other places the message refers to, each with a short note: "already declared
+    /// here".
+    pub related: Vec<(Position, String)>,
 }
 
 impl Diagnostic {
+    /// A diagnostic at `position`, without other places.
+    pub fn at(severity: Severity, message: impl Into<String>, position: Option<Position>) -> Self {
+        Self { severity, message: message.into(), position, related: Vec::new() }
+    }
+
     pub fn show(&self, source: &SourceText, io: &mut dyn Write) -> Result<(), InternalError> {
         let color = self.severity.ansi_color();
         if let Some(pos) = self.position {
-            self.show_with_position(source, color, pos, io)
+            Self::show_with_position(&self.message, source, color, pos, io)?;
         } else {
-            writeln!(io, "{color}{}\x1b[0m", self.message).map_err(|_| InternalError::WriteFailed)
+            writeln!(io, "{color}{}\x1b[0m", self.message).map_err(|_| InternalError::WriteFailed)?;
         }
+        // The other places, in the color of notes.
+        for (position, note) in &self.related {
+            Self::show_with_position(note, source, "\x1b[36m", *position, io)?;
+        }
+        Ok(())
     }
 
     fn show_with_position(
-        &self,
+        message: &str,
         source: &SourceText,
         color: &str,
         position: Position,
@@ -57,7 +70,7 @@ impl Diagnostic {
         };
 
         // "Did you mean `x`?" needs nothing after it.
-        let end = if self.message.ends_with('?') { "" } else { "." };
+        let end = if message.ends_with('?') { "" } else { "." };
         if infos.line_start == infos.line_end {
             let Some(line_text) = source.line_text(infos.line_start) else {
                 return Ok(());
@@ -83,7 +96,7 @@ impl Diagnostic {
                 infos.line_start + 1,
                 infos.left_offset + 1,
                 infos.left_offset + utf8_len,
-                self.message
+                message
             )
                 .map_err(|_| InternalError::WriteFailed)
         } else {
@@ -120,7 +133,7 @@ impl Diagnostic {
                 "{color}[From line {} to line {}]: {}{end}\x1b[0m",
                 infos.line_start + 1,
                 infos.line_end + 1,
-                self.message
+                message
             )
                 .map_err(|_| InternalError::WriteFailed)
         }
@@ -201,6 +214,7 @@ mod tests {
             severity: Severity::Error,
             message: "Unexpected integer literal".into(),
             position: Some(Position::init(15, 17)),
+            related: Vec::new(),
         };
 
         let mut buf = Vec::new();
@@ -220,6 +234,7 @@ mod tests {
             severity: Severity::Warning,
             message: "Constant arithmetic expression".into(),
             position: Some(Position::init(8, 28)),
+            related: Vec::new(),
         };
 
         let mut buf = Vec::new();
@@ -234,5 +249,17 @@ mod tests {
         "\x1b[33m[From line 1 to line 3]: Constant arithmetic expression.\x1b[0m\n"
         );
         assert_eq!(String::from_utf8(buf).unwrap(), expected);
+    }
+
+    #[test]
+    fn diagnostic_with_another_place() {
+        let src = SourceText::init("var a = 1\nvar a = 2");
+        let mut diag = Diagnostic::at(Severity::Error, "Symbol `a` is already declared", Some(Position::init(14, 15)));
+        diag.related.push((Position::init(4, 5), "first declared here".into()));
+        let mut buf = Vec::new();
+        diag.show(&src, &mut buf).unwrap();
+        let text = String::from_utf8(buf).unwrap();
+        assert!(text.contains("[At line 2, column 5-5]: Symbol `a` is already declared."), "{text}");
+        assert!(text.contains("\x1b[36m    ^\n[At line 1, column 5-5]: first declared here."), "{text}");
     }
 }

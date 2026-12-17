@@ -5,7 +5,7 @@ specs {
     logger: true,
 }
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
@@ -15,25 +15,25 @@ entry init {
     // Trigonometry and its inverses.
     foreach (const degrees in [0.0, 30.0, 60.0, 90.0]) {
         const angle: float! = APICA::ToRadians(degrees)
-        assert_true(close(APICA::Acos(APICA::Cos(angle)), angle), $"Acos of {degrees}")
-        assert_true(close(APICA::Asin(APICA::Sin(angle)), angle), $"Asin of {degrees}")
-        assert_true(close(APICA::Atan2(APICA::Sin(angle), APICA::Cos(angle)), angle), $"Atan2 of {degrees}")
-        assert_true(close(APICA::Pow(APICA::Sin(angle), 2) + APICA::Pow(APICA::Cos(angle), 2), 1), "sin² + cos²")
+        assertTrue(close(APICA::Acos(APICA::Cos(angle)), angle), $"Acos of {degrees}")
+        assertTrue(close(APICA::Asin(APICA::Sin(angle)), angle), $"Asin of {degrees}")
+        assertTrue(close(APICA::Atan2(APICA::Sin(angle), APICA::Cos(angle)), angle), $"Atan2 of {degrees}")
+        assertTrue(close(APICA::Pow(APICA::Sin(angle), 2) + APICA::Pow(APICA::Cos(angle), 2), 1), "sin² + cos²")
     }
     var caught: int! = 0
     try { APICA::LognInfo(APICA::Acos(1.5)) } catch (e: ArgumentError) { caught++ }
     try { APICA::LognInfo(APICA::Sqrt(-1)) } catch (e: NegativeOperandError) { caught++ }
     try { APICA::LognInfo(APICA::RandomInt(5, 1)) } catch (e: ArgumentError) { caught++ }
-    assert_true(caught == 3, "values out of range")
+    assertTrue(caught == 3, "values out of range")
 
     // Random numbers stay in their range and follow the seed.
     APICA::SetRandomSeed(1234)
     var rolls: list<int!>! = []
     foreach (const i in 0..200) rolls.push(APICA::RandomInt(-3, 3))
-    assert_true(rolls.min() >= -3 && rolls.max() <= 3, "bounds of RandomInt")
-    foreach (const value in -3..4) assert_true(rolls.contains(value), $"{value} never drawn")
+    assertTrue(rolls.min() >= -3 && rolls.max() <= 3, "bounds of RandomInt")
+    foreach (const value in -3..4) assertTrue(rolls.contains(value), $"{value} never drawn")
     APICA::SetRandomSeed(1234)
-    assert_true(rolls.all(lambda(roll: int!): bool! { return roll == APICA::RandomInt(-3, 3) }), "same seed, same numbers")
+    assertTrue(rolls.all(lambda(roll: int!): bool! { return roll == APICA::RandomInt(-3, 3) }), "same seed, same numbers")
 
     // Easings go from 0 to 1 without going back.
     const easings: list<function<float!, float!>!>! = [
@@ -46,16 +46,16 @@ entry init {
         var last: float! = 0
         foreach (const step in 0..11) {
             const value: float! = ease(step / 10.0)
-            assert_true(value >= last && value <= 1, "increasing easing")
+            assertTrue(value >= last && value <= 1, "increasing easing")
             last = value
         }
-        assert_true(close(ease(0), 0) && close(last, 1), "ends of an easing")
+        assertTrue(close(ease(0), 0) && close(last, 1), "ends of an easing")
     }
 
     // Without a gamepad, nothing is pressed.
     foreach (const pad in 0..4) {
-        assert_true(!APICA::IsGamepadButtonJustPressed(pad, APICA::GamepadButton.South), "button just pressed")
-        assert_true(!APICA::IsGamepadButtonJustReleased(pad, APICA::GamepadButton.South), "button just released")
+        assertTrue(!APICA::IsGamepadButtonJustPressed(pad, APICA::GamepadButton.South), "button just pressed")
+        assertTrue(!APICA::IsGamepadButtonJustReleased(pad, APICA::GamepadButton.South), "button just released")
     }
 }
 

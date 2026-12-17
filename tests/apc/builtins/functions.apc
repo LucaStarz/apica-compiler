@@ -172,12 +172,12 @@ entry init {
     APICA::DrawRoundedRectangleOutlineAt(20, 20, 120, 40, 8, 1.5, APICA::HexColor(0xFFFFFFFF))
 
     // Colour, animation and maths utilities.
-    check(!(APICA::HSVColor(120, 1, 1) != 0xFF00FF00), "HSVColor")
-    check(!(APICA::LerpColor(APICA::HexColor(0xFF000000), APICA::HexColor(0xFFFFFFFF), 1) != 0xFFFFFFFF), "LerpColor")
+    check(APICA::HSVColor(120, 1, 1) == 0xFF00FF00, "HSVColor")
+    check(APICA::LerpColor(APICA::HexColor(0xFF000000), APICA::HexColor(0xFFFFFFFF), 1) == 0xFFFFFFFF, "LerpColor")
     check(APICA::ColorWithAlpha(APICA::RGBColor(1, 2, 3), 0) == 0x00010203, "ColorWithAlpha")
     check(!(APICA::EaseIn(0.5) != 0.125 || APICA::EaseOut(1) != 1.0 || APICA::EaseInOut(0.5) != 0.5), "easing")
     const wrapped: int! = APICA::Wrap(-1, 0, 4)
-    check(!(wrapped != 3), "Wrap")
+    check(wrapped == 3, "Wrap")
     check(!(APICA::MoveTowards(0, 10, 4) != 4.0 || APICA::MoveTowards(9, 10, 4) != 10.0), "MoveTowards")
     check(!(APICA::Abs(APICA::Asin(1) - APICA::PI / 2) > 0.000001 || APICA::Abs(APICA::Log(APICA::Exp(2)) - 2) > 0.000001), "Asin, Log or Exp")
     const noise = APICA::Noise2D(3.7, -1.2, 42)

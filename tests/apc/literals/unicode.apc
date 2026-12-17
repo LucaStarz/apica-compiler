@@ -5,39 +5,39 @@ specs {
     logger: true,
 }
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
 entry init {
     // Positions and lengths count characters, whatever their size in bytes.
     const text: string! = "héé€🎮!"
-    assert_true(text.length() == 6, "length")
-    assert_true(text[3] == '€' && text[4] == '🎮' && text[-1] == '!', "indexing")
-    assert_true(text.substring(1, 4) == "éé€" && text.indexOf('🎮') == 4, "substring / indexOf")
-    assert_true(text.lastIndexOf("é") == 2 && text.count("é") == 2, "lastIndexOf / count")
-    assert_true(text.replace("🎮", "") == "héé€!", "replace")
-    assert_true(text.chars().length() == 6, "chars")
-    assert_true("ÉTÉ".toLower() == "été" && "ñandú".toUpper() == "ÑANDÚ", "upper and lower case")
-    assert_true("€".padLeft(3, '·') == "··€", "pad")
+    assertTrue(text.length() == 6, "length")
+    assertTrue(text[3] == '€' && text[4] == '🎮' && text[-1] == '!', "indexing")
+    assertTrue(text.substring(1, 4) == "éé€" && text.indexOf('🎮') == 4, "substring / indexOf")
+    assertTrue(text.lastIndexOf("é") == 2 && text.count("é") == 2, "lastIndexOf / count")
+    assertTrue(text.replace("🎮", "") == "héé€!", "replace")
+    assertTrue(text.chars().length() == 6, "chars")
+    assertTrue("ÉTÉ".toLower() == "été" && "ñandú".toUpper() == "ÑANDÚ", "upper and lower case")
+    assertTrue("€".padLeft(3, '·') == "··€", "pad")
 
     var reversed: string! = ""
     foreach (const letter in text) reversed = letter as string! + reversed
-    assert_true(reversed == "!🎮€ééh", "foreach")
+    assertTrue(reversed == "!🎮€ééh", "foreach")
 
     var edited: string! = "日本"
     edited.push('語')
-    assert_true(edited.length() == 3 && edited.pop() == '語' && edited == "日本", "push / pop")
+    assertTrue(edited.length() == 3 && edited.pop() == '語' && edited == "日本", "push / pop")
 
     // Keys, comparisons and serialization.
     const capitals: dict<string!, string!>! = ["日本": "東京", "Österreich": "Wien"]
-    assert_true(capitals["日本"] == "東京" && capitals.hasKey("Österreich"), "keys of a dictionary")
-    assert_true(text.serialize().deserialize() == text, "serialization")
-    assert_true($"<{'é'}{"🎮"}>" == "<é🎮>", "formatted string")
+    assertTrue(capitals["日本"] == "東京" && capitals.hasKey("Österreich"), "keys of a dictionary")
+    assertTrue(text.serialize().deserialize() == text, "serialization")
+    assertTrue($"<{'é'}{"🎮"}>" == "<é🎮>", "formatted string")
     var words: list<string!>! = ["é", "z", "Z", "a"]
     words.sort()
-    assert_true(words.join("") == "Zazé", "order of the character codes")
-    assert_true('é' as uint! == 0xE9 && '🎮' as uint! == 0x1F3AE, "character codes")
+    assertTrue(words.join("") == "Zazé", "order of the character codes")
+    assertTrue('é' as uint! == 0xE9 && '🎮' as uint! == 0x1F3AE, "character codes")
 }
 
 entry update {

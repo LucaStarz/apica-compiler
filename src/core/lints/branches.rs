@@ -30,9 +30,10 @@ pub fn check_if(node: &NodeIfElse, analyzer: &mut Analyzer) {
     let mut next = node.else_body.as_deref();
     while let Some(Node { content: NodeContent::IfElse(other), .. }) = next {
         if is_same(&node.condition, &other.condition) {
-            analyzer.report_warning(
+            analyzer.report_warning_with(
                 other.condition.position,
                 "This condition is already tested by a previous `if`: this branch never runs",
+                vec![(node.condition.position, "tested here".to_string())],
             );
             analyzer.mark_unused_code(span(&other.if_body));
             return;

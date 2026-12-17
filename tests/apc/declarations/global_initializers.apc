@@ -15,34 +15,34 @@ const BOTH: bool! = NAMES.length() > 1 && GRID.length() > 1
 const EITHER: bool! = NAMES.isEmpty() || AGES.length() == 2
 var calls: uint! = 0
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
-func first_name(): string! {
+func firstName(): string! {
     calls++
     return NAMES[0]
 }
 
-func grid_sum(): uint! {
+func gridSum(): uint! {
     calls++
     return GRID[0][0] + GRID[0][1] + GRID[1][0] + GRID[1][1]
 }
 
 const LAST: int! = ? AGES["y"] == 2 : -1 : -2
 
-func pick_twice(): int! {
+func pickTwice(): int! {
     calls++
     return PICK * 2
 }
 
 entry init {
-    assert_true(first_name() == "a", "first function after list globals")
-    assert_true(grid_sum() == 10, "second function after nested list globals")
-    assert_true(pick_twice() == 20, "function declared after a ternary global")
-    assert_true(BOTH && EITHER, "short-circuit globals")
-    assert_true(LAST == -1, "ternary global between functions")
-    assert_true(calls == 3, "every function was called")
+    assertTrue(firstName() == "a", "first function after list globals")
+    assertTrue(gridSum() == 10, "second function after nested list globals")
+    assertTrue(pickTwice() == 20, "function declared after a ternary global")
+    assertTrue(BOTH && EITHER, "short-circuit globals")
+    assertTrue(LAST == -1, "ternary global between functions")
+    assertTrue(calls == 3, "every function was called")
 }
 
 entry update {

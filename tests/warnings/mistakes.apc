@@ -9,7 +9,7 @@ specs {
 
 var calls: int! = 0
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LogError("ASSERT FAILED: ", msg)
 }
 
@@ -30,33 +30,33 @@ struct Counter {
 entry init {
     const n: int! = next(1)
     const u: uint! = n as uint!
-    assert_true(n == 1 && u >= 0 && n == n && !(n == null), "comparisons")
-    assert_true(!(n > 5 && n < 2) && (n > 0 || n < 3), "chains")
+    assertTrue(n == 1 && u >= 0 && n == n && !(n == null), "comparisons")
+    assertTrue(!(n > 5 && n < 2) && (n > 0 || n < 3), "chains")
 
     var branch: string! = ""
     if (n > 3) { branch += "a" } else if (n == 1) { branch += "b" } else if (n > 3) { branch += "c" }
     if (n > 3) { branch += "d" } else { branch += "d" }
-    assert_true(branch == "bd", "branches")
+    assertTrue(branch == "bd", "branches")
 
     // The condition is still evaluated when it can do something.
     if (next(1) > 5) {}
     if (n > 5) {}
-    assert_true(calls == 2, "empty if")
+    assertTrue(calls == 2, "empty if")
     branch = branch
     var list: list<int!>! = [1, 2]
     list[0] = list[0]
-    assert_true(branch == "bd" && list as string == "[1, 2]", "own value")
+    assertTrue(branch == "bd" && list as string == "[1, 2]", "own value")
 
     try { throw error("Hidden") } catch (e: error) {}
     while (n > 5) calls++
-    assert_true(calls == 2, "loop that would never end")
-    assert_true(0.1 + 0.2 != 0.3, "floats")
+    assertTrue(calls == 2, "loop that would never end")
+    assertTrue(0.1 + 0.2 != 0.3, "floats")
     const computed: float! = n as float! / 10.0
-    assert_true(computed + 0.2 != 0.3, "computed floats")
-    assert_true(18446744073709551615 + 1 == 0, "overflow")
+    assertTrue(computed + 0.2 != 0.3, "computed floats")
+    assertTrue(18446744073709551615 + 1 == 0, "overflow")
 
     const counter = Counter()
-    assert_true(counter.get() == 4 && calls == 3, "unused members")
+    assertTrue(counter.get() == 4 && calls == 3, "unused members")
 }
 
 entry update {

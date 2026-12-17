@@ -90,6 +90,7 @@ impl NodeTryCatch {
 
             if let Some(var_name) = &clause.catch_var {
                 let var_pos = clause.var_position.unwrap_or(pos);
+                crate::core::lints::naming::check(crate::core::lints::naming::NameKind::Variable { holds_function: false }, var_name, var_pos, analyzer);
                 analyzer.declare_symbol(
                     var_pos,
                     crate::core::analyzer::Symbol {

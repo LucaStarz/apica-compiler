@@ -124,24 +124,29 @@ impl NodeDictLiteral {
             NodeContent::Literal(literal) => Some(literal.value.clone()),
             _ => None,
         };
-        let keys: Vec<_> = self.entries.iter().map(|(key, _)| literal(key)).collect();
+        let keys: Vec<_> = self.entries.iter().map(|(key, _)| (literal(key), key.position)).collect();
         let mut index = 0;
         self.entries.retain(|(key, value)| {
-            let current = keys[index].as_ref();
+            let current = keys[index].0.as_ref();
             index += 1;
-            let is_replaced = current
-                .is_some_and(|current| keys[index..].iter().flatten().any(|later| are_same_key(current, later)));
-            if !is_replaced {
+            let replacement = current.and_then(|current| {
+                keys[index..]
+                    .iter()
+                    .find(|(later, _)| later.as_ref().is_some_and(|later| are_same_key(current, later)))
+                    .map(|(_, position)| *position)
+            });
+            let Some(replacement) = replacement else {
                 return true;
-            }
+            };
             let is_removed = effects::is_inert(value);
             let consequence = if is_removed { " and is not compiled" } else { "" };
-            analyzer.report_warning(
+            analyzer.report_warning_with(
                 key.position,
                 format!(
                     "The key `{}` is repeated: this value is replaced by a later one{consequence}",
                     current.map(apica_common::operations::repr_value).unwrap_or_default()
                 ),
+                vec![(replacement, "replaced by this one".to_string())],
             );
             !is_removed
         });

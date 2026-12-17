@@ -993,7 +993,7 @@ mod tests {
     #[test]
     fn code_that_never_runs_is_reported() {
         let warnings = |body: &str| -> Vec<String> {
-            let code = format!("const OFF = false\nconst TWO = 2\nentry init {{\n{body}\n}}\nconst _unused = OFF || TWO == 2\n");
+            let code = format!("const OFF = false\nconst TWO = 2\nentry init {{\n{body}\n}}\nconst _UNUSED = OFF || TWO == 2\n");
             let mut context = Context::init(code);
             let mut root = Parser::init(&mut context).parse();
             let mut analyzer = Analyzer::init(&mut context);
@@ -1124,7 +1124,7 @@ mod tests {
         for incomplete in [
             "a++",
             "if (a > 1) return 1",
-            "if (a > 1) { return 1 } else a++",
+            "if (a > 1) { a++ } else return 1",
             "while (a > 1) return 1",
             "while (true) { if (a > 2) break; a++ }",
             "switch (a) { case 1: return 1 }",
@@ -1222,7 +1222,7 @@ mod tests {
     fn an_operation_that_always_fails_is_an_error() {
         let check = |body: &str, expected: &[&str]| {
             assert_diagnostics(
-                &format!("const ZERO: int! = 0\nconst LIST = [1, 2]\nconst DICT = [\"a\": 1]\nfunc change(l: reference<list<uint!>!>!) {{ (*l).push(1) }}\nfunc _f(x: int!, s: string!) {{ {body} }}\nconst _used = ZERO + LIST[0] + DICT[\"a\"]\nfunc _g() {{ var l = [1]; change(&l) }}"),
+                &format!("const ZERO: int! = 0\nconst LIST = [1, 2]\nconst DICT = [\"a\": 1]\nfunc change(l: reference<list<uint!>!>!) {{ (*l).push(1) }}\nfunc _f(x: int!, s: string!) {{ {body} }}\nconst _USED = ZERO + LIST[0] + DICT[\"a\"]\nfunc _g() {{ var l = [1]; change(&l) }}"),
                 expected,
             );
         };
@@ -1241,7 +1241,7 @@ mod tests {
         check("const _y = x / 2 + x % -1 + LIST[1] + LIST[-2] + DICT[\"a\"] + x << 0", &[]);
         check("const _y = \"été\"[2]", &[]);
         check("var l = [1]\nl.push(2)\nconst _y = l[1]", &[]);
-        check("const LIST = [1, 2, 3]\nconst _y = LIST[2]", &[]);
+        check("const list = [1, 2, 3]\nconst _y = list[2]", &[]);
         check("const l = [1]\nchange(&l)\nconst _y = l[1]", &["E: Index 1 is always out of bounds", "E: `change` can modify its parameter `l`"]);
         // Code that never runs does not fail.
         check("if (ZERO != 0) x = x / ZERO", &["W: always false"]);
@@ -1298,7 +1298,7 @@ mod tests {
             "return ? a > 1 : f(a - 1) : 0",
             "if (a > 1 && f(a - 1) > 2) { return 1 }\nreturn 2",
             "if (a < 0) { throw error(\"A\") }\nreturn f(a - 1)",
-            "foreach (const i in 0..a) { f(i as int!) }\nreturn 1",
+            "foreach (const i in 0..a) { f(i) }\nreturn 1",
             "while (a > 1) { a = f(a - 1) }\nreturn 1",
             "try { return f(a) } catch (_e: error) { return 1 }",
             "const g = lambda(x: int!): int! { return f(x) }\nreturn g(a) - 1",
@@ -1321,9 +1321,14 @@ mod tests {
         assert_eq!(unused("func _f(a: int!, _b: int!, c: int! = 2): int! { return c }"), ["Unused parameter `a`"]);
         // Something else decides the parameters of a function used as a value.
         assert_eq!(unused("func f(a: int!): int! { return 1 }\nconst _g = f"), Vec::<String>::new());
-        assert_eq!(unused("const _g = lambda(a: int!): int! { return 1 }"), Vec::<String>::new());
+        // A lambda says with `_` that its signature imposes a parameter it does not need.
+        assert_eq!(
+            unused("const _g = lambda(a: int!): int! { return 1 }"),
+            ["Unused parameter `a` of this lambda: start its name with `_` if the signature requires it"]
+        );
+        assert_eq!(unused("const _g = lambda(_a: int!): int! { return 1 }"), Vec::<String>::new());
         let structure = |members: &str| {
-            unused(&format!("struct S {{\n{members}\npublic constructor(a: int!) {{ this.x = a }}\n}}\nconst _s = S(1)"))
+            unused(&format!("struct S {{\n{members}\npublic constructor(a: int!) {{ this.x = a }}\n}}\nconst _S = S(1)"))
         };
         assert_eq!(
             structure("private var x: int!\nprivate var y: int! = 2\nprivate var _z: int! = 2\nprivate func m() {}\npublic func n() {}"),
@@ -1429,11 +1434,11 @@ mod tests {
     #[test]
     fn integer_overflows_between_constants_are_reported() {
         let overflow = "W: This operation overflows its integer type";
-        assert_diagnostics("const _a = 2 - 3", &[overflow]);
-        assert_diagnostics("const _a = 18446744073709551615 * 2", &[overflow]);
-        assert_diagnostics("const _a = -9223372036854775807 - 5", &[overflow]);
-        assert_diagnostics("const _a = 3 - 2 + 4 * 5", &[]);
-        assert_diagnostics("const _a = -2 - 3", &[]);
+        assert_diagnostics("const _A = 2 - 3", &[overflow]);
+        assert_diagnostics("const _A = 18446744073709551615 * 2", &[overflow]);
+        assert_diagnostics("const _A = -9223372036854775807 - 5", &[overflow]);
+        assert_diagnostics("const _A = 3 - 2 + 4 * 5", &[]);
+        assert_diagnostics("const _A = -2 - 3", &[]);
     }
 
     fn program(functions: &str, body: &str) -> Vec<u8> {
@@ -1465,15 +1470,15 @@ mod tests {
         check("", "APICA::LognInfo(s.MAX)", &["E: `MAX` is static: write `S.MAX`"]);
         check("", "s.twice(1)", &["E: `twice` is static: call it with `S.twice(…)`"]);
         check("public static func bad(): int! { return this.life }", "", &["E: `this` does not exist here", "E: Unknown member property `life`"]);
-        check("public static func MAX() {}", "", &["E: `S` already has a member named `MAX`"]);
+        check("public static func _count() {}", "", &["E: `S` already has a member named `_count`"]);
         check("public static var life: int! = 0", "", &["E: `S` already has a member named `life`"]);
         check("public static constructor(_x: int!) {}", "", &["E: it cannot be `static`"]);
         check("static const X: int! = 0", "", &["E: must be declared `public` or `private`"]);
         check("public static var total: int! = 0", "APICA::LognInfo(S.total)", &["W: Static attribute `S.total` is never mutated"]);
-        check("", "while (S._count < 3) {}", &["W: nothing in it changes `S._count`"]);
-        let members = "struct S { private static const a: int! = 0; private static func b() {}; private static const _c: int! = 0; public static const d: int! = 0; public constructor() {} }";
+        check("", "while (S._count < 3) { APICA::LognInfo(1) }", &["W: nothing in it changes `S._count`"]);
+        let members = "struct S { private static const A: int! = 0; private static func b() {}; private static const _C: int! = 0; public static const D: int! = 0; public constructor() {} }";
         let unused: Vec<_> = analyzer_warnings(members);
-        assert_eq!(unused, ["Unused private static attribute `a` of `S`", "Unused private static method `b` of `S`"]);
+        assert_eq!(unused, ["Unused private static attribute `A` of `S`", "Unused private static method `b` of `S`"]);
     }
 
     fn analyzer_warnings(code: &str) -> Vec<String> {
@@ -2088,5 +2093,88 @@ entry quit {}
         assert!(errors("if (true) { continue }").iter().any(|e| e.contains("`continue` cannot leave a `finally` block")));
         assert!(!errors("while (true) { break }").iter().any(|e| e.contains("cannot leave")));
         assert!(!errors("foreach (const i in 0..3) { if (i == 1) continue }").iter().any(|e| e.contains("cannot leave")));
+    }
+
+    /// Whether one of the warnings of `code` contains `part`.
+    fn warns(code: &str, part: &str) -> bool {
+        analyzer_warnings(code).iter().any(|w| w.contains(part))
+    }
+
+    #[test]
+    fn work_repeated_on_every_frame_is_reported() {
+        let update = |body: &str| format!("entry update {{ {body} }}");
+        assert!(warns(&update("const _f = APICA::LoadFont(\"a.png\")"), "`APICA::LoadFont` runs on every frame here"));
+        assert!(warns(&update("const _t = APICA::Every(1.0, lambda() {})"), "`APICA::Every` creates a new timer on every frame"));
+        assert!(!warns(&update("if (APICA::IsKeyPressed(APICA::Key.A)) { const _f = APICA::LoadFont(\"a.png\") }"), "every frame"));
+        assert!(!warns("entry init { const _f = APICA::LoadFont(\"a.png\") }", "every frame"));
+    }
+
+    #[test]
+    fn empty_loops_are_reported() {
+        assert!(warns("func _f() { while (true) {} }", "This loop does nothing and never ends: its body is empty"));
+        assert!(warns("func _f(x: int!) { while (x > 0) {} }", "The body of this loop is empty"));
+        assert!(warns("func _f() { foreach (const _i in 0..3) {} }", "The body of this loop is empty"));
+        assert!(!warns("func _f(x: int!) { var y = x\nwhile (y > 0) { y-- } }", "is empty"));
+    }
+
+    #[test]
+    fn needless_code_is_reported() {
+        assert!(warns("func _f(i: int!): int! { return i as int! }", "This cast changes nothing: the value is already <int!>"));
+        assert!(!warns("func _f(i: int): int! { return i as int! }", "changes nothing"));
+        assert!(warns("func _f(a: int!, b: int!): bool! { return !(a == b) }", "`!(a == b)` is simpler as `a != b`"));
+        assert!(warns("func _f(a: int!): bool! { if (a > 1) return true else return false }", "This `if` returns its condition"));
+        assert!(warns("func _f(a: int!): bool! { if (a > 1) { return false } else { return true } }", "returns the opposite of its condition"));
+        assert!(warns("func _f(a: int!): bool! { return ? a > 1 : true : false }", "This ternary gives its condition"));
+        assert!(warns("func _f(a: int!): int! { if (a > 1) { return 1 } else { APICA::LognInfo(a) }\nreturn 2 }", "This `else` is not needed"));
+        assert!(!warns("func _f(a: int!): int! { if (a > 1) { APICA::LognInfo(a) } else { return 1 }\nreturn 2 }", "else"));
+        assert!(warns("func _f(s: string!): uint! { return s?.length }", "`?.` is not needed: the value of type <string!> is never null"));
+        assert!(!warns("func _f(s: string): uint { return s?.length }", "is not needed"));
+    }
+
+    #[test]
+    fn unused_names_are_reported() {
+        assert!(warns("func _f(): function<int!, int!>! { return lambda(a: int!): int! { return 1 } }", "Unused parameter `a` of this lambda"));
+        assert!(!warns("func _f(): function<int!, int!>! { return lambda(_a: int!): int! { return 1 } }", "Unused parameter"));
+        let members = analyzer_warnings("enum E { A, B, _C }\nfunc _f(): enum<E>! { return E.A }");
+        assert_eq!(members.iter().filter(|w| w.contains("of enumeration `E`")).collect::<Vec<_>>(), ["Unused member `B` of enumeration `E`"]);
+        assert!(!warns("export enum E { A, B }\nfunc _f(): enum<E>! { return E.A }", "Unused member"));
+    }
+
+    #[test]
+    fn a_default_that_never_runs_is_reported() {
+        let switch = |cases: &str| format!("enum E {{ A, B }}\nfunc _f(e: enum<E>!) {{ switch (e) {{ {cases} }} }}");
+        assert!(warns(&switch("case E.A: APICA::LognInfo(1)\ncase E.B: APICA::LognInfo(2)\ndefault: APICA::LognInfo(3)"), "This `default` never runs"));
+        assert!(!warns(&switch("case E.A: APICA::LognInfo(1)\ndefault: APICA::LognInfo(3)"), "never runs"));
+    }
+
+    #[test]
+    fn names_follow_the_conventions() {
+        let names = |code: &str| analyzer_warnings(code).into_iter().filter(|w| w.contains("is the name of")).collect::<Vec<_>>();
+        assert_eq!(
+            names("struct point_2d { public var X: int! = 0; public constructor() {} }\nenum color { Red }\nconst max = 3\nfunc do_it(Value: int!): int! { const Local = Value\nreturn Local + max }"),
+            [
+                "`color` is the name of a type, written in PascalCase: `Color`",
+                "`point_2d` is the name of a type, written in PascalCase: `Point2d`",
+                "`X` is the name of a variable, written in snake_case: `x`",
+                "`do_it` is the name of a function, written in camelCase: `doIt`",
+                "`max` is the name of a constant, written in UPPER_CASE: `MAX`",
+                "`Value` is the name of a variable, written in snake_case: `value`",
+                "`Local` is the name of a variable, written in snake_case: `local`",
+            ],
+        );
+        assert!(names("struct Point { public var x_pos: int! = 0; public constructor() {} }\nconst MAX_LIFE = 3\nfunc _doIt(value: int!): int! { const local_value = value\nconst on_hit = lambda() {}\non_hit()\nreturn local_value + MAX_LIFE }").is_empty());
+    }
+
+    #[test]
+    fn duplicates_point_to_the_first_declaration() {
+        let mut context = Context::init("enum E { A }\nenum E { B }".to_string());
+        let mut root = Parser::init(&mut context).parse();
+        let mut analyzer = Analyzer::init(&mut context);
+        analyzer.require_program_structure = false;
+        analyzer.analyze_root(&mut root).unwrap();
+        let duplicate = context.diagnostic_bag.diagnostics.iter().find(|d| d.message.contains("already declared")).unwrap();
+        assert_eq!(duplicate.related.len(), 1);
+        assert!(duplicate.related[0].0.start < duplicate.position.unwrap().start);
+        assert!(duplicate.related[0].1.contains("first declared here"));
     }
 }

@@ -253,7 +253,7 @@ impl NodeSwitch {
             analyzer.report_error(self.value.position, "The expression of `switch` has no value");
         }
 
-        let mut seen: Vec<Value> = Vec::new();
+        let mut seen: Vec<(Value, Position)> = Vec::new();
         for case in &mut self.cases {
             for value in &mut case.values {
                 value.analyze(analyzer)?;
@@ -276,7 +276,7 @@ impl NodeSwitch {
     fn check_members(&mut self, switch_type: &TypeValue, analyzer: &mut Analyzer) {
         const MAX_LISTED: usize = 5;
         let is_known = matches!(self.value.effective().content, NodeContent::Literal(_));
-        if is_known || self.default_body.is_some() {
+        if is_known {
             return;
         }
         let Some(enumeration) = switch_type.enum_name.as_deref().and_then(|name| analyzer.enums.get(name)) else {
@@ -303,6 +303,15 @@ impl NodeSwitch {
         }
         if switch_type.is_nullable && !handled.iter().any(|value| value.is_null()) {
             missing.push("null");
+        }
+        if let Some(default) = self.default_body.as_deref() {
+            if missing.is_empty() {
+                analyzer.report_warning(
+                    default.position,
+                    format!("This `default` never runs: the cases handle every value of {}", repr_type(switch_type)),
+                );
+            }
+            return;
         }
         // Also when members are missing: that is the only error to report.
         self.is_exhaustive = true;
@@ -338,7 +347,7 @@ impl NodeSwitch {
     fn check_case_value(
         value: &Node,
         switch_type: &TypeValue,
-        seen: &mut Vec<Value>,
+        seen: &mut Vec<(Value, Position)>,
         analyzer: &mut Analyzer,
     ) {
         let position: Position = value.position;
@@ -360,13 +369,14 @@ impl NodeSwitch {
             return;
         }
         if let NodeContent::Literal(literal) = &case.content {
-            if seen.iter().any(|v| Self::are_equal(v, &literal.value)) {
-                analyzer.report_error(
+            if let Some((_, first)) = seen.iter().find(|(v, _)| Self::are_equal(v, &literal.value)) {
+                analyzer.report_error_with(
                     position,
                     format!("Duplicate case value `{}`", repr_value(&literal.value)),
+                    vec![(*first, "first handled here".to_string())],
                 );
             } else {
-                seen.push(literal.value.clone());
+                seen.push((literal.value.clone(), position));
             }
         }
     }

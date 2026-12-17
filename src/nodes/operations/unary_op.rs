@@ -174,6 +174,9 @@ impl NodeUnaryOperation {
         }
 
         super::operand_types::check_unary(self.operator, &eff_op.info.associated_type, pos, analyzer);
+        if self.operator == TokenKind::Bang {
+            crate::core::lints::style::check_negated_comparison(&self.operand, pos, analyzer);
+        }
         if let NodeContent::Literal(lit) = &eff_op.content
             && let Some(folded_val) = analyzer.fold_unary(self.operator, &lit.value) {
                 let mut lit_node =

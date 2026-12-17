@@ -197,6 +197,15 @@ impl NodeVarConstDeclaration {
             },
         );
 
+        let holds_function = inferred_type.kind == TypeBytecode::Function;
+        let is_global = self.member.is_some() || analyzer.current_scope == analyzer.global_scope;
+        let kind = if self.is_const && is_global {
+            crate::core::lints::naming::NameKind::Constant { holds_function }
+        } else {
+            crate::core::lints::naming::NameKind::Variable { holds_function }
+        };
+        let written = self.member.as_ref().map_or(self.name.as_str(), |member| member.member_name.as_str());
+        crate::core::lints::naming::check(kind, written, pos, analyzer);
         if starts_non_null && inferred_type.is_nullable {
             analyzer.assume_non_null(&[&self.name]);
         }

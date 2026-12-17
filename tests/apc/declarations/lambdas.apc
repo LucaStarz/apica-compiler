@@ -5,7 +5,7 @@ specs {
     logger: true,
 }
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
@@ -34,50 +34,50 @@ func twice(f: function<int!, int!>!): function<int!, int!>! {
     return f
 }
 
-func run_init_checks() {
+func runInitChecks() {
     // Function types: the first type is the return type.
     const l: function<null, uint!> = lambda(a: uint!) { BUMP(a) }
     l(5)
-    assert_true(counter == 5, "void lambda called through a variable")
+    assertTrue(counter == 5, "void lambda called through a variable")
 
     const f2 = square
-    assert_true(f2(7) == 49, "named function used as a value")
-    assert_true(typeof<function<int!, int!>!> == typeof<function<int!, int!>!>, "function typeof")
+    assertTrue(f2(7) == 49, "named function used as a value")
+    assertTrue(typeof<function<int!, int!>!> == typeof<function<int!, int!>!>, "function typeof")
 
     const f5: function<any, any> = lambda(args<bool>): bool {
         for (var i: uint! = 0; i < args.length(); i++) if (!args[i]) return false
         return true
     }
-    assert_true(f5([true, true]), "variadic lambda receives a list")
-    assert_true(!f5([true, false, true]), "variadic lambda result")
+    assertTrue(f5([true, true]), "variadic lambda receives a list")
+    assertTrue(!f5([true, false, true]), "variadic lambda result")
 
     const total = sum
-    assert_true(total([1, 2, 3]) == 6, "variadic function value receives a list")
+    assertTrue(total([1, 2, 3]) == 6, "variadic function value receives a list")
 
     // Higher-order functions.
-    assert_true(apply(square, 4) == 16, "function passed as argument")
-    assert_true(apply(lambda(x: int!): int! { return x + 1 }, 4) == 5, "lambda passed as argument")
-    assert_true(twice(square)(2) == 16, "call on a returned function value")
-    assert_true(lambda(a: int!, b: int!): int! { return a - b }(9, 4) == 5, "immediately called lambda")
+    assertTrue(apply(square, 4) == 16, "function passed as argument")
+    assertTrue(apply(lambda(x: int!): int! { return x + 1 }, 4) == 5, "lambda passed as argument")
+    assertTrue(twice(square)(2) == 16, "call on a returned function value")
+    assertTrue(lambda(a: int!, b: int!): int! { return a - b }(9, 4) == 5, "immediately called lambda")
 
     // Lists and dictionaries of functions.
     const ops: list<function<int!, int!>!>! = [square, lambda(x: int!): int! { return -x }]
-    assert_true(ops[0](3) == 9 && ops[1](3) == -3, "list of functions")
+    assertTrue(ops[0](3) == 9 && ops[1](3) == -3, "list of functions")
     const named: dict<string!, function<int!, int!>!>! = ["sq": square]
-    assert_true(named["sq"](5) == 25, "dictionary of functions")
+    assertTrue(named["sq"](5) == 25, "dictionary of functions")
 
     // Reassignment and null.
     var op: function<int!, int!> = square
     op = lambda(x: int!): int! { return x * 10 }
-    assert_true(op(2) == 20, "reassigned function variable")
-    assert_true(op != square, "function inequality")
+    assertTrue(op(2) == 20, "reassigned function variable")
+    assertTrue(op != square, "function inequality")
     op = null
-    assert_true(op == null, "null function")
+    assertTrue(op == null, "null function")
     try {
         op(1)
-        assert_true(false, "calling null must throw")
+        assertTrue(false, "calling null must throw")
     } catch (e: NullOperationError) {
-        assert_true(true, "calling a null function throws NullOperationError")
+        assertTrue(true, "calling a null function throws NullOperationError")
     }
 
     // A function returning nothing assigned to a function<null, …> ignores the result.
@@ -87,28 +87,28 @@ func run_init_checks() {
     // A lambda stored in a global is callable from anywhere.
     const calls_before = counter
     BUMP(2)
-    assert_true(counter == calls_before + 2, "global lambda")
+    assertTrue(counter == calls_before + 2, "global lambda")
 
     // Functions emitted after the entrypoints, called directly and as values.
-    assert_true(late_triple(2) == 6, "function declared after the entrypoints")
-    const late = late_triple
-    assert_true(apply(late, 3) == 9, "late function used as a value")
+    assertTrue(lateTriple(2) == 6, "function declared after the entrypoints")
+    const late = lateTriple
+    assertTrue(apply(late, 3) == 9, "late function used as a value")
 
     init_done = true
 }
 
 entry init {
-    run_init_checks()
+    runInitChecks()
 }
 
 entry update {
-    assert_true(init_done, "init ran to completion")
+    assertTrue(init_done, "init ran to completion")
     APICA::QuitApp()
 }
 
 entry quit {}
 
-func late_triple(x: int!): int! {
+func lateTriple(x: int!): int! {
     const triple = lambda(y: int!): int! { return y * 3 }
     return triple(x)
 }

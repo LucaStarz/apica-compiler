@@ -5,11 +5,11 @@ specs {
     logger: true,
 }
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
-func sum_list(values: list<int!>!): int! {
+func sumList(values: list<int!>!): int! {
     var total: int! = 0
     for (var i: uint! = 0; i < values.length(); i++)
         total += values[i]
@@ -17,57 +17,57 @@ func sum_list(values: list<int!>!): int! {
     return total
 }
 
-func double_first_element(target: reference<list<int!>>) {
+func doubleFirstElement(target: reference<list<int!>>) {
     (*target)[0] *= 2
 }
 
 var next_calls: int! = 0
 
-func next_index(): int! {
+func nextIndex(): int! {
     next_calls++
     return next_calls - 1
 }
 
 entry init {
     const empty_list: list<string!>! = []
-    assert_true(empty_list.isEmpty(), "empty list isEmpty()")
-    assert_true(empty_list.length() == 0, "empty list length() == 0")
+    assertTrue(empty_list.isEmpty(), "empty list isEmpty()")
+    assertTrue(empty_list.length() == 0, "empty list length() == 0")
 
     var numbers: list<int!>! = [10, 20, 30, 40]
-    assert_true(!numbers.isEmpty(), "non-empty list !isEmpty()")
-    assert_true(numbers.length() == 4, "numbers length() == 4")
+    assertTrue(!numbers.isEmpty(), "non-empty list !isEmpty()")
+    assertTrue(numbers.length() == 4, "numbers length() == 4")
 
-    assert_true(numbers[0] == 10 && numbers[2] == 30, "positive indexing")
-    assert_true(numbers[-1] == 40 && numbers[-4] == 10, "negative indexing")
+    assertTrue(numbers[0] == 10 && numbers[2] == 30, "positive indexing")
+    assertTrue(numbers[-1] == 40 && numbers[-4] == 10, "negative indexing")
 
     numbers[1] = 25
     numbers[-1] += 10
-    assert_true(numbers[1] == 25, "simple index assignment")
-    assert_true(numbers[3] == 50, "compound index assignment on negative index")
+    assertTrue(numbers[1] == 25, "simple index assignment")
+    assertTrue(numbers[3] == 50, "compound index assignment on negative index")
 
-    assert_true(sum_list(numbers) == 115, "sum_list == 115")
-    double_first_element(&numbers)
-    assert_true(numbers[0] == 20, "list mutated via reference")
+    assertTrue(sumList(numbers) == 115, "sumList == 115")
+    doubleFirstElement(&numbers)
+    assertTrue(numbers[0] == 20, "list mutated via reference")
 
     const matrix: list<list<int!>!>! = [
         [1, 2],
         [3, 4]
     ]
-    assert_true(matrix.length() == 2 && matrix[0].length() == 2, "2D matrix dimensions")
-    assert_true(matrix[1][0] == 3 && matrix[-1][-1] == 4, "2D matrix nested indexing")
+    assertTrue(matrix.length() == 2 && matrix[0].length() == 2, "2D matrix dimensions")
+    assertTrue(matrix[1][0] == 3 && matrix[-1][-1] == 4, "2D matrix nested indexing")
 
     var nullable_items: list<string>! = ["apica", null, "lang"]
-    assert_true(nullable_items.length() == 3, "nullable list length == 3")
-    assert_true(nullable_items[1] == null && nullable_items[0] == "apica", "nullable elements")
+    assertTrue(nullable_items.length() == 3, "nullable list length == 3")
+    assertTrue(nullable_items[1] == null && nullable_items[0] == "apica", "nullable elements")
     nullable_items[1] = "core"
-    assert_true(nullable_items[1] == "core", "assign non-null to nullable slot")
+    assertTrue(nullable_items[1] == "core", "assign non-null to nullable slot")
 
     // The value of an assignment to an element, whose index is evaluated once.
     var grid: list<list<int!>!>! = [[1, 2], [3, 4]]
-    const assigned: int! = grid[next_index()][next_index()] = 7
-    assert_true(assigned == 7 && grid[0][1] == 7 && next_calls == 2, "value of an element assignment")
+    const assigned: int! = grid[nextIndex()][nextIndex()] = 7
+    assertTrue(assigned == 7 && grid[0][1] == 7 && next_calls == 2, "value of an element assignment")
     const added: int! = grid[1][0] += 5
-    assert_true(added == 8 && grid[1][0] == 8, "value of a compound element assignment")
+    assertTrue(added == 8 && grid[1][0] == 8, "value of a compound element assignment")
 
     var caught_oob: bool! = false
     try {
@@ -76,7 +76,7 @@ entry init {
     } catch (e: IndexOutOfBoundsError) {
         caught_oob = true
     }
-    assert_true(caught_oob, "out-of-bounds read raises error")
+    assertTrue(caught_oob, "out-of-bounds read raises error")
 
     var caught_null_list: bool! = false
     const null_list: list<int!> = null
@@ -86,7 +86,7 @@ entry init {
     } catch (e: NullMethodError) {
         caught_null_list = true
     }
-    assert_true(caught_null_list, "NullMethodError raised on null list")
+    assertTrue(caught_null_list, "NullMethodError raised on null list")
 }
 
 entry update {

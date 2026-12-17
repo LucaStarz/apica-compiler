@@ -5,7 +5,7 @@ specs {
     logger: true,
 }
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
@@ -27,7 +27,7 @@ struct Wave {
 }
 
 // Only reads what it refers to: it can be given a reference to a constant.
-func sum_of(values: reference<list<uint!>!>!): uint! {
+func sumOf(values: reference<list<uint!>!>!): uint! {
     var sum: uint! = 0
     foreach (const value in *values) sum += value
     return sum
@@ -39,11 +39,11 @@ func elements() {
     increment(&list[-1])
     const second = &list[1]
     *second = 20
-    assert_true((list as string) == "[2, 20, 4]", $"list elements: {list}")
+    assertTrue((list as string) == "[2, 20, 4]", $"list elements: {list}")
 
     var ages: dict<string!, uint!>! = ["Zoe": 8, "Ali": 12]
     increment(&ages["Zoe"])
-    assert_true(ages["Zoe"] == 9 && ages["Ali"] == 12, $"dict values: {ages}")
+    assertTrue(ages["Zoe"] == 9 && ages["Ali"] == 12, $"dict values: {ages}")
 
     var grid: list<list<uint!>!>! = [[1, 2], [3]]
     increment(&grid[0][1])
@@ -55,7 +55,7 @@ func elements() {
     grid[1][1]++
     ++grid[1][1]
     grid[0].push(6)
-    assert_true((grid as string) == "[[5, 30, 6], [4, 9]]", $"nested lists: {grid}")
+    assertTrue((grid as string) == "[[5, 30, 6], [4, 9]]", $"nested lists: {grid}")
 
     // The elements of a list of instances are modified in place.
     var wave = Wave()
@@ -67,7 +67,7 @@ func elements() {
     increment(&wave.enemies[1].drops[0])
     const enemy = &wave.enemies[0]
     enemy.hit(2)
-    assert_true(wave.enemies[0].hp == 7 && wave.enemies[1].hp == 15 && wave.enemies[1].drops[0] == 2, $"instances: {wave.enemies}")
+    assertTrue(wave.enemies[0].hp == 7 && wave.enemies[1].hp == 15 && wave.enemies[1].drops[0] == 2, $"instances: {wave.enemies}")
 
     // References held by a list.
     var target = Enemy(50)
@@ -79,7 +79,7 @@ func elements() {
     increment(counters[0])
     const counter = &counters[0]
     (**counter)++
-    assert_true(target.hp == 39 && count == 3, $"list of references: {target.hp} {count}")
+    assertTrue(target.hp == 39 && count == 3, $"list of references: {target.hp} {count}")
 
     var caught: string! = ""
     try { increment(&list[3]) } catch (e: IndexOutOfBoundsError) { caught += "index " }
@@ -88,16 +88,16 @@ func elements() {
     list.pop()
     try { increment(last) } catch (e: IndexOutOfBoundsError) { caught += "removed " }
     const fixed: list<uint!>! = [1]
-    assert_true(*(&fixed[0]) == 1, "read through a reference to a constant")
-    assert_true(sum_of(&fixed) == 1, "a function that only reads can be given one")
-    assert_true(caught == "index key removed ", $"errors: {caught}")
+    assertTrue(*(&fixed[0]) == 1, "read through a reference to a constant")
+    assertTrue(sumOf(&fixed) == 1, "a function that only reads can be given one")
+    assertTrue(caught == "index key removed ", $"errors: {caught}")
 }
 
 entry init {
     elements()
     var test: uint! = 12
     increment(&test)
-    assert_true(test == 13, "test incremented by 1 should be equal to 13")
+    assertTrue(test == 13, "test incremented by 1 should be equal to 13")
 }
 
 entry update {

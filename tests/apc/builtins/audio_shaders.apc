@@ -5,7 +5,7 @@ specs {
     logger: true,
 }
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
@@ -52,11 +52,11 @@ entry init {
     APICA::LognInfo("music: ", APICA::IsMusicPlaying(), " at ", APICA::GetMusicPosition())
     APICA::StopMusic()
 
-    assert_true(refused(lambda() { APICA::PlaySound(sound, 2) }), "volume above 1")
-    assert_true(refused(lambda() { APICA::SetSoundPitch(sound, 0) }), "pitch of 0")
-    assert_true(refused(lambda() { APICA::SetSoundPan(sound, 1.5) }), "pan above 1")
+    assertTrue(refused(lambda() { APICA::PlaySound(sound, 2) }), "volume above 1")
+    assertTrue(refused(lambda() { APICA::SetSoundPitch(sound, 0) }), "pitch of 0")
+    assertTrue(refused(lambda() { APICA::SetSoundPan(sound, 1.5) }), "pan above 1")
     APICA::UnloadSound(sound)
-    assert_true(refused(lambda() { APICA::PlaySound(sound, 1) }), "unloaded sound")
+    assertTrue(refused(lambda() { APICA::PlaySound(sound, 1) }), "unloaded sound")
 
     write(shader_path, `@fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
@@ -69,11 +69,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     APICA::UseShader(shader)
     APICA::DrawRectangleAt(0, 0, 10, 10, APICA::WHITE)
     APICA::UseShader(0 as builtin<shader>!)
-    assert_true(refused(lambda() { APICA::SetShaderFloat(shader, 16, 1) }), "number 16 of a shader")
-    assert_true(refused(lambda() { APICA::SetShaderColor(shader, 8, APICA::RED) }), "colour 8 of a shader")
+    assertTrue(refused(lambda() { APICA::SetShaderFloat(shader, 16, 1) }), "number 16 of a shader")
+    assertTrue(refused(lambda() { APICA::SetShaderColor(shader, 8, APICA::RED) }), "colour 8 of a shader")
     APICA::UnloadShader(shader)
-    assert_true(refused(lambda() { APICA::SetShaderFloat(shader, 0, 1) }), "unloaded shader")
-    assert_true(refused(lambda() { APICA::LognInfo(APICA::LoadShader(null, "missing.wgsl")) }), "missing shader")
+    assertTrue(refused(lambda() { APICA::SetShaderFloat(shader, 0, 1) }), "unloaded shader")
+    assertTrue(refused(lambda() { APICA::LognInfo(APICA::LoadShader(null, "missing.wgsl")) }), "missing shader")
 
     APICA::DeleteFile(sound_path)
     APICA::DeleteFile(shader_path)

@@ -5,7 +5,7 @@ specs {
     logger: true,
 }
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
@@ -17,20 +17,20 @@ entry init {
     const name: string! = "Apica"
     const n: int! = square(3)
 
-    assert_true($"Hello {name}!" == "Hello Apica!", "variable interpolation")
-    assert_true($"{n}" == "9", "interpolation only")
-    assert_true($"{n + 1} / {square(2)}" == "10 / 4", "expressions and calls")
-    assert_true($"{name.length()} letters" == "5 letters", "method call")
-    assert_true($"{?(n > 5) : "big" : "small"}" == "big", "ternary inside interpolation")
-    assert_true($"{"quoted"}" == "quoted", "string literal inside interpolation")
-    assert_true($"<{$"[{name}]"}>" == "<[Apica]>", "nested formatted string")
-    assert_true($"{{literal}}" == "{literal}", "escaped braces")
-    assert_true($"tab\tend" == "tab\tend", "escape sequences")
-    assert_true($"plain" == "plain", "no interpolation")
-    assert_true($"" == "", "empty formatted string")
+    assertTrue($"Hello {name}!" == "Hello Apica!", "variable interpolation")
+    assertTrue($"{n}" == "9", "interpolation only")
+    assertTrue($"{n + 1} / {square(2)}" == "10 / 4", "expressions and calls")
+    assertTrue($"{name.length()} letters" == "5 letters", "method call")
+    assertTrue($"{?(n > 5) : "big" : "small"}" == "big", "ternary inside interpolation")
+    assertTrue($"{"quoted"}" == "quoted", "string literal inside interpolation")
+    assertTrue($"<{$"[{name}]"}>" == "<[Apica]>", "nested formatted string")
+    assertTrue($"{{literal}}" == "{literal}", "escaped braces")
+    assertTrue($"tab\tend" == "tab\tend", "escape sequences")
+    assertTrue($"plain" == "plain", "no interpolation")
+    assertTrue($"" == "", "empty formatted string")
 
     const items: list<int!>! = [1, 2, 3]
-    assert_true($"first={items[0]}, count={items.length()}" == "first=1, count=3", "indexing")
+    assertTrue($"first={items[0]}, count={items.length()}" == "first=1, count=3", "indexing")
 }
 
 entry update {

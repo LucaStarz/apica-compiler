@@ -11,7 +11,7 @@ const DEBUG: bool! = false
 const LEVEL: int! = 2
 global var calls: int! = 0
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LogError("ASSERT FAILED: ", msg)
 }
 
@@ -26,7 +26,7 @@ func wrong() {
 
 enum Level { Low, Middle, High }
 
-func level_name(level: enum<Level>!): string! {
+func levelName(level: enum<Level>!): string! {
     switch (level) {
         case Level.Low: return "low"
         case Level.High: return "high"
@@ -70,15 +70,15 @@ entry init {
     if (DEBUG) { wrong() } else calls++
     if (!DEBUG) { calls++ } else { wrong() }
     if (LEVEL > 5) { wrong() } else if (LEVEL > 1) { calls++ } else { wrong() }
-    assert_true(calls == 3, "if")
+    assertTrue(calls == 3, "if")
 
     // The right operand is not evaluated, the left one is when it can do something.
     calls = 0
     if (DEBUG && call(1) == 1) wrong()
     if (call(0) == 1 && DEBUG) wrong()
-    assert_true(calls == 1, "short circuits")
-    assert_true((!DEBUG && call(5) == 5) && calls == 2, "true && x")
-    assert_true((DEBUG || call(5) == 5) && calls == 3, "false || x")
+    assertTrue(calls == 1, "short circuits")
+    assertTrue((!DEBUG && call(5) == 5) && calls == 2, "true && x")
+    assertTrue((DEBUG || call(5) == 5) && calls == 3, "false || x")
 
     while (DEBUG) { wrong(); break }
     for (;DEBUG;) wrong()
@@ -86,11 +86,11 @@ entry init {
     for (var i: int! = -1; i >= 0 && i < call(3); i--) wrong()
     foreach (const i in 5..LEVEL) APICA::LogError("ASSERT FAILED: range", i)
     foreach (const item in []) APICA::LogError("ASSERT FAILED: list", item)
-    assert_true(calls == 3, "loops")
+    assertTrue(calls == 3, "loops")
 
     // The initialization of a loop that never runs is kept.
     for (var i: int! = call(1); DEBUG; i++) wrong()
-    assert_true(calls == 4, "initialization")
+    assertTrue(calls == 4, "initialization")
 
     var turns: int! = 0
     for (;true;) {
@@ -98,7 +98,7 @@ entry init {
         if (turns < 5) continue
         break
     }
-    assert_true(turns == 5, "endless for")
+    assertTrue(turns == 5, "endless for")
 
     var picked: string! = ""
     switch (LEVEL) {
@@ -106,12 +106,12 @@ entry init {
         case 2: picked = "two"
         default: wrong()
     }
-    assert_true(picked == "two", "known case")
+    assertTrue(picked == "two", "known case")
     switch (LEVEL) {
         case 1: wrong()
         default: picked = "default"
     }
-    assert_true(picked == "default", "known default")
+    assertTrue(picked == "default", "known default")
     switch (LEVEL) { case 1: wrong() }
 
     // Only some of the cases are known.
@@ -123,24 +123,24 @@ entry init {
         case call(2): wrong()
         default: wrong()
     }
-    assert_true(picked == "mixed" && calls == 2, "known and unknown cases")
+    assertTrue(picked == "mixed" && calls == 2, "known and unknown cases")
     switch (LEVEL) {
         case 1: wrong()
         case call(2), 2: picked = "called"
         default: wrong()
     }
-    assert_true(picked == "called" && calls == 3, "unknown value before a known one")
+    assertTrue(picked == "called" && calls == 3, "unknown value before a known one")
 
     const chosen: int! = ? DEBUG : call(1) : 7
-    assert_true(chosen == 7 && calls == 3, "ternary")
-    assert_true(early() == "release", "return")
+    assertTrue(chosen == 7 && calls == 3, "ternary")
+    assertTrue(early() == "release", "return")
 
     // After a jump.
     calls = 0
     var visited: list<int!>! = []
-    assert_true(jumps(&visited) == 2 && visited as string == "[0, 2]" && calls == 3, "jumps")
-    assert_true(level_name(Level.Low) == "low" && level_name(Level.Middle) == "middle", "every member")
-    assert_true(level_name(Level.High) == "high", "every member, high")
+    assertTrue(jumps(&visited) == 2 && visited as string == "[0, 2]" && calls == 3, "jumps")
+    assertTrue(levelName(Level.Low) == "low" && levelName(Level.Middle) == "middle", "every member")
+    assertTrue(levelName(Level.High) == "high", "every member, high")
 
     // A lost value: what computes it still runs when it can do something.
     calls = 0
@@ -151,15 +151,15 @@ entry init {
     call(1) + 1
     calls > 5 && call(1) == 1
     calls == 1 && call(1) == 1
-    assert_true(calls == 2, "lost values")
+    assertTrue(calls == 2, "lost values")
     var failure: string = null
     try { visited[10] } catch (e: IndexOutOfBoundsError) { failure = e.name() }
-    assert_true(failure == "IndexOutOfBoundsError", "a lost value that throws")
+    assertTrue(failure == "IndexOutOfBoundsError", "a lost value that throws")
 
     // The last value of a repeated key wins.
     calls = 0
     const ages: dict<string!, int!>! = ["Ada": 1, "Bob": call(2), "Ada": 3, "Bob": call(4)]
-    assert_true(ages.length() == 2 && ages["Ada"] == 3 && ages["Bob"] == 4 && calls == 2, "repeated keys")
+    assertTrue(ages.length() == 2 && ages["Ada"] == 3 && ages["Bob"] == 4 && calls == 2, "repeated keys")
 
     // Assignments in conditions.
     var number: int! = 0
@@ -167,12 +167,12 @@ entry init {
     if (number = 3) turn++
     if (!(number = 0)) turn++
     if (visited[call(1)] = 5) turn++
-    assert_true(number == 0 && turn == 3 && visited as string == "[0, 5]" && calls == 3, "assigned conditions")
+    assertTrue(number == 0 && turn == 3 && visited as string == "[0, 5]" && calls == 3, "assigned conditions")
 
     // A global declared by dead code can be named, like one that was not declared yet.
     if (DEBUG) { global var trace: int! = 1 }
     if (calls == 0) trace++
-    assert_true(calls == 3, "other globals")
+    assertTrue(calls == 3, "other globals")
 }
 
 entry update {

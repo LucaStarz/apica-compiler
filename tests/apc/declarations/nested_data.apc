@@ -5,7 +5,7 @@ specs {
     logger: true,
 }
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
@@ -47,34 +47,34 @@ entry init {
     zoe.take(Item("apple"))
     zoe.bag[1].tag("sharp")
     zoe.bag[1].tags.push("old")
-    assert_true(zoe.bag[1].tags as string == "[sharp, old]", "list in an element of a list")
+    assertTrue(zoe.bag[1].tags as string == "[sharp, old]", "list in an element of a list")
 
     zoe.wear(Slot.Hand, 1)
     zoe.wear(Slot.Head, 0)
-    assert_true(zoe.bag.length() == 1 && zoe.worn.length() == 2, "moved from a list to a dictionary")
-    assert_true(zoe.worn[Slot.Hand].tags[0] == "sharp", "structure in a dictionary")
+    assertTrue(zoe.bag.length() == 1 && zoe.worn.length() == 2, "moved from a list to a dictionary")
+    assertTrue(zoe.worn[Slot.Hand].tags[0] == "sharp", "structure in a dictionary")
     zoe.worn[Slot.Hand].name = "long sword"
     zoe.worn[Slot.Hand].tags[0] += "!"
-    assert_true(zoe.worn[Slot.Hand].name == "long sword" && zoe.worn[Slot.Hand].tags[0] == "sharp!", "modified in place")
+    assertTrue(zoe.worn[Slot.Hand].name == "long sword" && zoe.worn[Slot.Hand].tags[0] == "sharp!", "modified in place")
 
     // Put in the world, it is a copy.
     world.players["zoe"] = zoe
     world.players["ali"] = Player("Ali")
     zoe.position[0] = 5.0
-    assert_true(world.players["zoe"].position[0] == 0.0, "the world has its own copy")
+    assertTrue(world.players["zoe"].position[0] == 0.0, "the world has its own copy")
     world.players["ali"].position[1] -= 2.5
     world.players["ali"].take(Item("map"))
-    assert_true(world.players["ali"].position[1] == -2.5 && world.players["ali"].bag[0].name == "map", "through a global")
-    assert_true(world.players["zoe"].position[1] == 0.0, "defaults are not shared between instances")
+    assertTrue(world.players["ali"].position[1] == -2.5 && world.players["ali"].bag[0].name == "map", "through a global")
+    assertTrue(world.players["zoe"].position[1] == 0.0, "defaults are not shared between instances")
 
     // A reference deep in the data.
     const tags = &world.players["zoe"].worn[Slot.Hand].tags
     tags.push("magic")
-    assert_true(world.players["zoe"].worn[Slot.Hand].tags.length() == 3, "reference to a nested list")
-    assert_true(zoe.worn[Slot.Hand].tags.length() == 2, "the original does not change")
+    assertTrue(world.players["zoe"].worn[Slot.Hand].tags.length() == 3, "reference to a nested list")
+    assertTrue(zoe.worn[Slot.Hand].tags.length() == 2, "the original does not change")
 
     foreach (const name, player in &world.players) player.name = name.toUpper()
-    assert_true(world.players["ali"].name == "ALI" && world.players["zoe"].name == "ZOE", "foreach by reference")
+    assertTrue(world.players["ali"].name == "ALI" && world.players["zoe"].name == "ZOE", "foreach by reference")
 
     // Grids.
     foreach (const y in 0..3) {
@@ -83,17 +83,17 @@ entry init {
         world.map.push(row)
     }
     world.map[1][2] = -1
-    assert_true(world.map as string == "[[0, 0, 0, 0], [0, 1, -1, 3], [0, 2, 4, 6]]", "grid")
+    assertTrue(world.map as string == "[[0, 0, 0, 0], [0, 1, -1, 3], [0, 2, 4, 6]]", "grid")
     foreach (const row in &world.map) row.reverse()
-    assert_true(world.map[2] as string == "[6, 4, 2, 0]", "rows modified in place")
+    assertTrue(world.map[2] as string == "[6, 4, 2, 0]", "rows modified in place")
 
     // Equality goes through everything, and so does the serialization.
     const copy = world
-    assert_true(copy == world, "equal copies")
+    assertTrue(copy == world, "equal copies")
     const loaded = world.serialize().deserialize() as struct<World>!
-    assert_true(loaded == world, "round trip")
+    assertTrue(loaded == world, "round trip")
     world.players["zoe"].worn[Slot.Hand].tags.clear()
-    assert_true(copy != world && loaded == copy, "different once modified")
+    assertTrue(copy != world && loaded == copy, "different once modified")
 }
 
 entry update {

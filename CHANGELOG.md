@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.2]
+
+Requires `apica-common` 0.13.0. The bytecode does not change.
+
+### Added
+
+- Warnings:
+  - a name that does not follow the conventions: PascalCase for the structures and the
+    enumerations, camelCase for the functions and the methods, snake_case for the variables, the
+    attributes, the parameters and the local constants, UPPER_CASE for the global and static
+    constants;
+  - an unused parameter of a lambda, member of an enumeration or import;
+  - a cast that changes nothing (`x as int!` on an `int!`);
+  - `!(a == b)`, an `if` that returns `true` or `false` according to its condition, a ternary
+    that gives `true` or `false`;
+  - an `else` after an `if` branch that always leaves;
+  - a loop with an empty body, and `while (true) {}`, which never ends;
+  - `?.` on a value that is never null;
+  - a `default` that never runs because the cases handle every member of the enumeration;
+  - a resource loaded or a timer created on every frame in `entry update`.
+- The messages about a duplicate (declaration, `case`, key of a dict, condition) also point to
+  the first one, and `apic lsp` gives it as related information.
+
+### Fixed
+
+- A function declared twice with fewer parameters no longer makes the compiler panic.
+
 ## [0.13.1]
 
 Requires `apica-common` 0.13.0. The bytecode does not change.

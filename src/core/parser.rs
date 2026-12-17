@@ -2435,6 +2435,7 @@ impl<'a> Parser<'a> {
             severity: Severity::Error,
             message: message.into(),
             position: Some(position),
+            related: Vec::new(),
         });
     }
 

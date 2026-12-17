@@ -4,5 +4,8 @@
 pub mod branches;
 pub mod comparisons;
 pub mod constant_references;
+pub mod frames;
 pub mod loops;
+pub mod naming;
 pub mod recursion;
+pub mod style;

@@ -205,6 +205,7 @@ impl<'a> Lexer<'a> {
             severity: Severity::Error,
             message: message.to_string(),
             position: Some(position),
+            related: Vec::new(),
         });
     }
 

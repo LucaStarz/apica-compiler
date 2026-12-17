@@ -15,12 +15,12 @@ const EMPTY: list<int!>! = []
 var zero: float! = 0.0
 var nothing: string! = ""
 
-func assert_true(condition: bool!, message: string!) {
+func assertTrue(condition: bool!, message: string!) {
     if (!condition) APICA::LognError("ASSERT FAILED: ", message)
 }
 
 func close(known: float!, computed: float!, message: string!) {
-    assert_true(APICA::Abs(known - computed) < 0.000000001, message)
+    assertTrue(APICA::Abs(known - computed) < 0.000000001, message)
 }
 
 entry init {
@@ -34,28 +34,28 @@ entry init {
     close(APICA::Lerp(2, 4, 0.5), APICA::Lerp(2, 4 + zero, 0.5), "Lerp")
     close(APICA::EaseInOut(0.3), APICA::EaseInOut(0.3 + zero), "EaseInOut")
     close(APICA::Remap(5, 0, 10, 0, 1), APICA::Remap(5 + zero, 0, 10, 0, 1), "Remap")
-    assert_true(APICA::FormatFloat(1.005, 1) == APICA::FormatFloat(1.005 + zero, 1), "FormatFloat")
-    assert_true(APICA::ParseInt("-12") == APICA::ParseInt("-12" + nothing), "ParseInt")
-    assert_true(APICA::ParseInt("twelve") == null, "ParseInt of a word")
+    assertTrue(APICA::FormatFloat(1.005, 1) == APICA::FormatFloat(1.005 + zero, 1), "FormatFloat")
+    assertTrue(APICA::ParseInt("-12") == APICA::ParseInt("-12" + nothing), "ParseInt")
+    assertTrue(APICA::ParseInt("twelve") == null, "ParseInt of a word")
 
-    assert_true("Été".toUpper() == ("Été" + nothing).toUpper(), "toUpper")
-    assert_true(" a b ".trim() == (" a b " + nothing).trim(), "trim")
-    assert_true("abcabc".indexOf("ca") == ("abcabc" + nothing).indexOf("ca"), "indexOf")
-    assert_true("abc".indexOf("z") == null, "indexOf of a missing text")
-    assert_true("a-b".replace("-", "+") == "a+b", "replace")
-    assert_true("ab".repeat(3) == "ababab", "repeat")
-    assert_true("ab".repeat(300).length == 600, "long texts are built by the program")
-    assert_true("7".padLeft(3, '0') == "007", "padLeft")
-    assert_true("été".length == 3, "length of a text")
+    assertTrue("Été".toUpper() == ("Été" + nothing).toUpper(), "toUpper")
+    assertTrue(" a b ".trim() == (" a b " + nothing).trim(), "trim")
+    assertTrue("abcabc".indexOf("ca") == ("abcabc" + nothing).indexOf("ca"), "indexOf")
+    assertTrue("abc".indexOf("z") == null, "indexOf of a missing text")
+    assertTrue("a-b".replace("-", "+") == "a+b", "replace")
+    assertTrue("ab".repeat(3) == "ababab", "repeat")
+    assertTrue("ab".repeat(300).length == 600, "long texts are built by the program")
+    assertTrue("7".padLeft(3, '0') == "007", "padLeft")
+    assertTrue("été".length == 3, "length of a text")
 
-    assert_true(NUMBERS.length == 3 && !NUMBERS.isEmpty, "length of a constant list")
-    assert_true(EMPTY.isEmpty() && EMPTY.length() == 0, "an empty constant list")
-    assert_true(PRICES.length == 2, "length of a constant dict")
+    assertTrue(NUMBERS.length == 3 && !NUMBERS.isEmpty, "length of a constant list")
+    assertTrue(EMPTY.isEmpty() && EMPTY.length() == 0, "an empty constant list")
+    assertTrue(PRICES.length == 2, "length of a constant dict")
 
     // A failure is left to the program, which can catch it.
     var caught: bool! = false
     try { APICA::LognInfo(APICA::Sqrt(-1)) } catch (e) { caught = true }
-    assert_true(caught, "Sqrt of a negative constant")
+    assertTrue(caught, "Sqrt of a negative constant")
 }
 
 entry update { APICA::QuitApp() }

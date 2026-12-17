@@ -5,7 +5,7 @@ specs {
     logger: true,
 }
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
@@ -16,22 +16,22 @@ struct Enemy {
         this.name = name
         this.life = life
     }
-    public func is_alive(): bool! { return this.life > 0 }
+    public func isAlive(): bool! { return this.life > 0 }
 }
 
 global var calls: int! = 0
 global var board: list<int!>! = [3, 1, 2]
 
-func is_even(x: int!): bool! {
+func isEven(x: int!): bool! {
     calls++
     return x % 2 == 0
 }
 func double(x: int!): int! { return x * 2 }
 func half(x: float!): float! { return x / 2 }
 func negate(x: int!): int! { return -x }
-func life_of(e: struct<Enemy>!): int! { return e.life }
-func name_of(e: struct<Enemy>!): string! { return e.name }
-func alive(e: struct<Enemy>!): bool! { return e.is_alive() }
+func lifeOf(e: struct<Enemy>!): int! { return e.life }
+func nameOf(e: struct<Enemy>!): string! { return e.name }
+func alive(e: struct<Enemy>!): bool! { return e.isAlive() }
 func checked(x: int!): int! {
     if (x > 2) throw error("TooBigError", $"{x} is too big")
     return x
@@ -40,53 +40,53 @@ func maybe(x: int!): bool {
     if (x == 2) return null
     return false
 }
-func row_sum(row: list<int!>!): int! { return row.map(double).sum() }
-func first_even(values: list<int!>!): int { return values.find(is_even) }
+func rowSum(row: list<int!>!): int! { return row.map(double).sum() }
+func firstEven(values: list<int!>!): int { return values.find(isEven) }
 func grow(x: int!): int! {
     board.push(x)
     return x
 }
-func sort_through(values: reference<list<int!>!>!) { values.sortBy(negate) }
+func sortThrough(values: reference<list<int!>!>!) { values.sortBy(negate) }
 
 entry init {
     const numbers: list<int!>! = [1, 2, 3, 4]
 
     // map, filter, find.
-    assert_true(numbers.map(double) as string == "[2, 4, 6, 8]", "map")
-    assert_true(numbers.map(half) as string == "[0.5, 1.0, 1.5, 2.0]", "map to another type")
+    assertTrue(numbers.map(double) as string == "[2, 4, 6, 8]", "map")
+    assertTrue(numbers.map(half) as string == "[0.5, 1.0, 1.5, 2.0]", "map to another type")
     const texts: list<string!>! = numbers.map(lambda(x: int!): string! { return $"#{x}" })
-    assert_true(texts.join(" ") == "#1 #2 #3 #4", "map with a lambda")
-    assert_true(numbers.filter(is_even) as string == "[2, 4]", "filter")
-    assert_true(numbers.find(is_even) == 2 && [1, 3].find(is_even) == null, "find")
+    assertTrue(texts.join(" ") == "#1 #2 #3 #4", "map with a lambda")
+    assertTrue(numbers.filter(isEven) as string == "[2, 4]", "filter")
+    assertTrue(numbers.find(isEven) == 2 && [1, 3].find(isEven) == null, "find")
     const none: list<int!>! = []
-    assert_true(none.map(double).isEmpty() && none.filter(is_even).isEmpty() && none.find(is_even) == null, "an empty list")
-    assert_true(numbers as string == "[1, 2, 3, 4]", "the list does not change")
+    assertTrue(none.map(double).isEmpty() && none.filter(isEven).isEmpty() && none.find(isEven) == null, "an empty list")
+    assertTrue(numbers as string == "[1, 2, 3, 4]", "the list does not change")
 
     // any and all stop as soon as they know.
     calls = 0
-    assert_true(numbers.any(is_even) && calls == 2, "any")
+    assertTrue(numbers.any(isEven) && calls == 2, "any")
     calls = 0
-    assert_true(!numbers.all(is_even) && calls == 1, "all")
-    assert_true([2, 4].all(is_even) && ![1, 3].any(is_even), "any / all to the end")
-    assert_true(none.all(is_even) && !none.any(is_even), "any / all of an empty list")
+    assertTrue(!numbers.all(isEven) && calls == 1, "all")
+    assertTrue([2, 4].all(isEven) && ![1, 3].any(isEven), "any / all to the end")
+    assertTrue(none.all(isEven) && !none.any(isEven), "any / all of an empty list")
 
     // Chained, nested and on structures.
-    assert_true(numbers.filter(is_even).map(double).map(double).sum() == 24, "chained")
-    assert_true([[1, 2], [3, 4]].map(row_sum) as string == "[6, 14]", "nested")
-    assert_true([[1, 3], [5, 6]].map(first_even) as string == "[null, 6]", "nullable results")
+    assertTrue(numbers.filter(isEven).map(double).map(double).sum() == 24, "chained")
+    assertTrue([[1, 2], [3, 4]].map(rowSum) as string == "[6, 14]", "nested")
+    assertTrue([[1, 3], [5, 6]].map(firstEven) as string == "[null, 6]", "nullable results")
     var enemies: list<struct<Enemy>!>! = [Enemy("orc", 5), Enemy("bat", 0), Enemy("rat", 1)]
-    assert_true(enemies.filter(alive).map(name_of).join(",") == "orc,rat", "structures")
-    enemies.sortBy(life_of)
-    assert_true(enemies.map(name_of).join(",") == "bat,rat,orc", "sortBy a number")
-    enemies.sortBy(name_of)
-    assert_true(enemies[0].name == "bat" && enemies[2].name == "rat", "sortBy a string")
+    assertTrue(enemies.filter(alive).map(nameOf).join(",") == "orc,rat", "structures")
+    enemies.sortBy(lifeOf)
+    assertTrue(enemies.map(nameOf).join(",") == "bat,rat,orc", "sortBy a number")
+    enemies.sortBy(nameOf)
+    assertTrue(enemies[0].name == "bat" && enemies[2].name == "rat", "sortBy a string")
 
     // sortBy keeps the order of equal keys, and works through a reference.
     var values: list<int!>! = [4, 1, 3, 2]
     values.sortBy(lambda(x: int!): bool! { return x % 2 == 0 })
-    assert_true(values as string == "[1, 3, 4, 2]", "sortBy is stable")
-    sort_through(&values)
-    assert_true(values as string == "[4, 3, 2, 1]", "sortBy through a reference")
+    assertTrue(values as string == "[1, 3, 4, 2]", "sortBy is stable")
+    sortThrough(&values)
+    assertTrue(values as string == "[4, 3, 2, 1]", "sortBy through a reference")
 
     // The functions throw like anywhere else, and the list is left as it was.
     var caught: string! = ""
@@ -95,7 +95,7 @@ entry init {
     } catch (e: TooBigError) {
         caught = e.details() as string!
     }
-    assert_true(caught == "4 is too big" && values as string == "[4, 3, 2, 1]", "an exception in the function")
+    assertTrue(caught == "4 is too big" && values as string == "[4, 3, 2, 1]", "an exception in the function")
     const outer: list<int!>! = numbers.map(lambda(x: int!): int! {
         try {
             return [x, x + 1].map(checked).sum()
@@ -103,33 +103,33 @@ entry init {
             return -1
         }
     })
-    assert_true(outer as string == "[3, -1, -1, -1]", "an exception in a nested call")
+    assertTrue(outer as string == "[3, -1, -1, -1]", "an exception in a nested call")
     var null_result = false
     try {
         APICA::LognInfo(numbers.any(maybe))
     } catch (e: TypeError) {
         null_result = true
     }
-    assert_true(null_result, "a condition must not be null")
+    assertTrue(null_result, "a condition must not be null")
     var changed = false
     try {
         board.sortBy(grow)
     } catch (e: MethodError) {
         changed = true
     }
-    assert_true(changed && board as string == "[3, 1, 2, 3, 1, 2]", "a key function changing the length")
+    assertTrue(changed && board as string == "[3, 1, 2, 3, 1, 2]", "a key function changing the length")
     const anything: any = "text"
     var refused = 0
     try { APICA::LognInfo(anything.map(double)) } catch (e: MethodError) { refused++ }
     try { APICA::LognInfo(numbers.map(anything)) } catch (e: ArgumentError) { refused++ }
     const two: any = lambda(a: int!, b: int!): int! { return a + b }
     try { APICA::LognInfo(numbers.map(two)) } catch (e: ArgumentError) { refused++ }
-    assert_true(refused == 3, "checked when the program runs")
+    assertTrue(refused == 3, "checked when the program runs")
 
     // The stack stays balanced over a long list.
     var many: list<int!>! = []
     for (var i: int! = 0; i < 20000; i++) many.push(i)
-    assert_true(many.map(double).filter(is_even).length() == 20000, "20000 calls")
+    assertTrue(many.map(double).filter(isEven).length() == 20000, "20000 calls")
 }
 
 entry update {

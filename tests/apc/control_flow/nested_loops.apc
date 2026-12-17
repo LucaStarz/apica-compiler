@@ -5,18 +5,18 @@ specs {
     logger: true,
 }
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
-func is_prime(n: uint!): bool! {
+func isPrime(n: uint!): bool! {
     if (n < 2) return false
     for (var d: uint! = 2; d * d <= n; d++) if (n % d == 0) return false
     return true
 }
 
 // Leaves two loops at once.
-func find_pair(values: list<int!>!, target: int!): string! {
+func findPair(values: list<int!>!, target: int!): string! {
     for (var i: uint! = 0; i < values.length(); i++) {
         for (var j: uint! = i + 1; j < values.length(); j++) {
             if (values[i] + values[j] == target) return $"{i},{j}"
@@ -38,11 +38,11 @@ func gcd(first: int!, second: int!): int! {
 
 entry init {
     var primes: list<uint!>! = []
-    for (var n: uint! = 0; primes.length() < 8; n++) if (is_prime(n)) primes.push(n)
-    assert_true(primes as string == "[2, 3, 5, 7, 11, 13, 17, 19]", "prime numbers")
+    for (var n: uint! = 0; primes.length() < 8; n++) if (isPrime(n)) primes.push(n)
+    assertTrue(primes as string == "[2, 3, 5, 7, 11, 13, 17, 19]", "prime numbers")
 
-    assert_true(find_pair([1, 4, 6, 9], 10) == "0,3" && find_pair([1, 2], 10) == "none", "return from two loops")
-    assert_true(gcd(84, 36) == 12 && gcd(7, 5) == 1, "while")
+    assertTrue(findPair([1, 4, 6, 9], 10) == "0,3" && findPair([1, 2], 10) == "none", "return from two loops")
+    assertTrue(gcd(84, 36) == 12 && gcd(7, 5) == 1, "while")
 
     // `break` and `continue` act on the innermost loop.
     var trace: string! = ""
@@ -54,7 +54,7 @@ entry init {
         }
         if (i == 1) break
     }
-    assert_true(trace == "00 02 10 12 ", "innermost loop")
+    assertTrue(trace == "00 02 10 12 ", "innermost loop")
 
     // Mixed loops.
     trace = ""
@@ -68,16 +68,16 @@ entry init {
         }
         trace += ";"
     }
-    assert_true(trace == "001;;012;", "foreach, while and range")
+    assertTrue(trace == "001;;012;", "foreach, while and range")
 
     // Counting down, and loops that never run.
     var countdown: string! = ""
     for (var i: int! = 3; i > 0; i--) countdown += i as string
-    assert_true(countdown == "321", "counting down")
-    for (var i: int! = 3; i < countdown.length() as int!; i++) assert_true(false, "for that never runs")
+    assertTrue(countdown == "321", "counting down")
+    for (var i: int! = 3; i < countdown.length() as int!; i++) assertTrue(false, "for that never runs")
     while (countdown.isEmpty()) {
         countdown += "."
-        assert_true(false, "while that never runs")
+        assertTrue(false, "while that never runs")
     }
 
     // Bubble sort, against `sort`.
@@ -93,7 +93,7 @@ entry init {
             }
         }
     }
-    assert_true(values == expected, $"bubble sort: {values}")
+    assertTrue(values == expected, $"bubble sort: {values}")
 }
 
 entry update {

@@ -47,8 +47,26 @@ pub fn build_diagnostics_json(uri: &str, doc: &DocumentState) -> String {
         let msg = escape_json(&d.message);
         // Unused symbols are tagged `Unnecessary` (1) so editors fade them out.
         let tags = if d.message.starts_with("Unused ") { r#","tags":[1]"# } else { "" };
+        // The other places the message refers to, in the same document.
+        let related: Vec<String> = d
+            .related
+            .iter()
+            .map(|(position, note)| {
+                format!(
+                    r#"{{"location":{{"uri":"{}","range":{}}},"message":"{}"}}"#,
+                    escape_json(uri),
+                    position_to_lsp_range_json(&doc.source, *position),
+                    escape_json(note)
+                )
+            })
+            .collect();
+        let related = if related.is_empty() {
+            String::new()
+        } else {
+            format!(r#","relatedInformation":[{}]"#, related.join(","))
+        };
         diags.push(format!(
-            r#"{{"range":{range},"severity":{sev},"source":"apic","message":"{msg}"{tags}}}"#
+            r#"{{"range":{range},"severity":{sev},"source":"apic","message":"{msg}"{tags}{related}}}"#
         ));
     }
     // The warning is on the condition: the code itself only gets a hint, which fades it out.

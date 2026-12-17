@@ -4,7 +4,7 @@ use apica_common::utils::InternalError;
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
 use crate::core::flow;
-use crate::core::lints::branches;
+use crate::core::lints::{branches, style};
 use crate::core::narrowing;
 use crate::core::walk::span;
 use crate::nodes::node::{Node, NodeInfo};
@@ -69,6 +69,7 @@ impl NodeIfElse {
         info: &mut NodeInfo,
         analyzer: &mut Analyzer,
     ) -> Result<(), InternalError> {
+        let in_reported_chain = std::mem::take(&mut analyzer.in_needless_else_chain);
         analyzer.analyze_condition(&mut self.condition)?;
         let truth = self.condition.known_truth();
         let when_true = narrowing::non_null_facts(&self.condition, true);
@@ -76,7 +77,9 @@ impl NodeIfElse {
         analyzer.with_non_null(&when_true, |analyzer| {
             analyzer.analyze_branch(truth == Some(false), |analyzer| analyzer.analyze_statement(&mut self.if_body))
         })?;
+        let if_leaves = !flow::completes(&self.if_body);
         if let Some(eb) = &mut self.else_body {
+            analyzer.in_needless_else_chain = if_leaves && matches!(eb.content, crate::nodes::node::NodeContent::IfElse(_));
             analyzer.with_non_null(&when_false, |analyzer| {
                 analyzer.analyze_branch(truth == Some(true), |analyzer| analyzer.analyze_statement(eb))
             })?;
@@ -97,7 +100,19 @@ impl NodeIfElse {
             analyzer.assume_non_null(&facts);
         }
 
+        analyzer.in_needless_else_chain = false;
         branches::check_if(self, analyzer);
+        if truth.is_none() {
+            style::check_boolean_return(&self.condition, &self.if_body, self.else_body.as_deref(), analyzer);
+            if let Some(eb) = self.else_body.as_deref()
+                && if_leaves
+                && flow::completes(eb)
+                && !in_reported_chain
+                && !branches_return_bools(&self.if_body, eb)
+            {
+                style::check_needless_else(eb, analyzer);
+            }
+        }
         let dead = match truth {
             Some(true) => self.else_body.as_deref(),
             Some(false) => Some(&*self.if_body),
@@ -120,4 +135,16 @@ impl NodeIfElse {
         info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
         Ok(())
     }
+}
+/// Whether both branches only return `true` or `false`: [`style::check_boolean_return`]
+/// already reports them.
+fn branches_return_bools(if_body: &Node, else_body: &Node) -> bool {
+    let returns_bool = |body: &Node| {
+        crate::core::walk::single_statement(body).is_some_and(|statement| {
+            matches!(&statement.content, crate::nodes::node::NodeContent::Return(ret)
+                if ret.expression.as_deref().is_some_and(|e| matches!(&e.content,
+                    crate::nodes::node::NodeContent::Literal(l) if matches!(l.value, apica_common::values::Value::Boolean(Some(_))))))
+        })
+    };
+    returns_bool(if_body) && returns_bool(else_body)
 }

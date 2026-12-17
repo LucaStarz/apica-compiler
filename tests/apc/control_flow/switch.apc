@@ -21,7 +21,7 @@ struct Size {
 
 global var evaluations: int! = 0
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
@@ -30,7 +30,7 @@ func number(value: int!): int! { return value }
 
 func letter(value: string!): string! { return value }
 
-func next_value(): int! {
+func nextValue(): int! {
     evaluations++
     return evaluations
 }
@@ -46,7 +46,7 @@ func describe(value: int!): string! {
     }
 }
 
-func color_name(color: enum<Color>): string! {
+func colorName(color: enum<Color>): string! {
     switch (color) {
         case Color.Red: return "red"
         case Color.Green: return "green"
@@ -78,18 +78,18 @@ func nested(a: int!, b: int!): int! {
 }
 
 entry init {
-    assert_true(describe(0) == "zero", "first case")
-    assert_true(describe(1) == "few" && describe(2) == "few" && describe(3) == "few", "several values")
-    assert_true(describe(-1) == "minus one", "block body")
-    assert_true(describe(42) == "many", "default")
+    assertTrue(describe(0) == "zero", "first case")
+    assertTrue(describe(1) == "few" && describe(2) == "few" && describe(3) == "few", "several values")
+    assertTrue(describe(-1) == "minus one", "block body")
+    assertTrue(describe(42) == "many", "default")
 
-    assert_true(color_name(Color.Red) == "red" && color_name(Color.Green) == "green", "enumeration")
-    assert_true(color_name(Color.Blue) == "other", "empty case")
-    assert_true(color_name(null) == "none", "null case")
+    assertTrue(colorName(Color.Red) == "red" && colorName(Color.Green) == "green", "enumeration")
+    assertTrue(colorName(Color.Blue) == "other", "empty case")
+    assertTrue(colorName(null) == "none", "null case")
 
-    assert_true(nested(1, 1) == 11 && nested(1, 5) == 10, "nested switch")
-    assert_true(nested(2, 2) == 22 && nested(2, 1) == 1 && nested(2, 7) == 0, "switches in a row")
-    assert_true(nested(3, 1) == -1, "nested switch, no match")
+    assertTrue(nested(1, 1) == 11 && nested(1, 5) == 10, "nested switch")
+    assertTrue(nested(2, 2) == 22 && nested(2, 1) == 1 && nested(2, 7) == 0, "switches in a row")
+    assertTrue(nested(3, 1) == -1, "nested switch, no match")
 
     // No fall-through: only the matching branch runs.
     var runs: list<string!>! = []
@@ -98,7 +98,7 @@ entry init {
         case 2: runs.push("two")
         default: runs.push("default")
     }
-    assert_true(runs.length() == 1 && runs[0] == "one", "no fall-through")
+    assertTrue(runs.length() == 1 && runs[0] == "one", "no fall-through")
 
     // `default` runs last wherever it is written.
     var picked: string! = ""
@@ -107,24 +107,24 @@ entry init {
         case "a": picked = "a"
         case "b": picked = "b"
     }
-    assert_true(picked == "b", "default written first")
+    assertTrue(picked == "b", "default written first")
 
     // The value is evaluated once.
-    switch (next_value()) {
-        case 5: assert_true(false, "wrong case")
-        case 4, 3, 2: assert_true(false, "wrong case")
+    switch (nextValue()) {
+        case 5: assertTrue(false, "wrong case")
+        case 4, 3, 2: assertTrue(false, "wrong case")
         case 1: picked = "once"
     }
-    assert_true(evaluations == 1 && picked == "once", "value evaluated once")
+    assertTrue(evaluations == 1 && picked == "once", "value evaluated once")
 
     // Case values are tested in order, until one matches.
     evaluations = 0
     switch (2) {
-        case next_value(): picked = "first"
-        case next_value(): picked = "second"
-        case next_value(): picked = "third"
+        case nextValue(): picked = "first"
+        case nextValue(): picked = "second"
+        case nextValue(): picked = "third"
     }
-    assert_true(evaluations == 2 && picked == "second", "case values evaluated in order")
+    assertTrue(evaluations == 2 && picked == "second", "case values evaluated in order")
 
     const score: int! = number(70)
     switch (true) {
@@ -132,7 +132,7 @@ entry init {
         case score >= 60: picked = "B"
         default: picked = "C"
     }
-    assert_true(picked == "B", "switch on conditions")
+    assertTrue(picked == "B", "switch on conditions")
 
     // `break` and `continue` act on the enclosing loop.
     var sum: int! = 0
@@ -146,7 +146,7 @@ entry init {
         }
         sum += 100
     }
-    assert_true(sum == 312, "break and continue in a for loop")
+    assertTrue(sum == 312, "break and continue in a for loop")
 
     var n: int! = 0
     while (true) {
@@ -157,7 +157,7 @@ entry init {
             case 4: break
         }
     }
-    assert_true(n == 4, "break and continue in a while loop")
+    assertTrue(n == 4, "break and continue in a while loop")
 
     // A throw leaves the switch, and the same switch can run again.
     var caught: int! = 0
@@ -171,9 +171,9 @@ entry init {
             caught++
         }
     }
-    assert_true(caught == 21, "throw in a switch")
+    assertTrue(caught == 21, "throw in a switch")
 
-    assert_true(Size("small").width == 1 && Size("large").width == 10 && Size("?").width == 5, "attribute assigned in every branch")
+    assertTrue(Size("small").width == 1 && Size("large").width == 10 && Size("?").width == 5, "attribute assigned in every branch")
 }
 
 entry update {

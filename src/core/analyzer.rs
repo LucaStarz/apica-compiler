@@ -392,6 +392,11 @@ pub struct Analyzer<'a> {
     /// Variables known not to be null, one frame per scope or guarded branch (see
     /// [`crate::core::narrowing`]).
     non_null: Vec<Vec<NonNullKey>>,
+    /// Set while the `else if` of an `if` whose branch always leaves is analyzed: the `else`
+    /// that is not needed is reported once, for the whole chain.
+    pub in_needless_else_chain: bool,
+    /// Members of enumerations named in the code, `Key.Member`.
+    pub used_enum_members: HashSet<String>,
 
     /// Whether a missing `specs` block or entrypoint is an error. Only the compilation
     /// requires them: the language server also opens library files and files that are
@@ -441,6 +446,8 @@ impl<'a> Analyzer<'a> {
             in_function: false,
             lambda_outer_scopes: Vec::new(),
             non_null: vec![Vec::new()],
+            in_needless_else_chain: false,
+            used_enum_members: HashSet::new(),
             require_program_structure: true,
             has_init_entry: false,
             has_update_entry: false,
@@ -504,6 +511,7 @@ impl<'a> Analyzer<'a> {
             // 2. Emit warnings for unused global variables/constants and unused functions.
             self.report_unused_globals_and_functions();
             self.report_unused_parameters_and_members();
+            self.report_unused_enum_members();
             self.report_receiver_checks(&mutating_methods);
             for error in reference_errors.iter().filter(|error| error.module == k) {
                 self.report_error(error.position, &*error.message);
@@ -976,6 +984,35 @@ impl<'a> Analyzer<'a> {
 
     /// Reports what the functions and the structures of the current module declare for nothing:
     /// parameters, and private attributes and methods.
+    /// Warns about the members of the enumerations of the current file that nothing names. An
+    /// exported enumeration is left alone: other files can use its members.
+    fn report_unused_enum_members(&mut self) {
+        let module = self.current_module;
+        let prefix = self.modules[module].prefix.clone();
+        let mut unused = Vec::new();
+        for (key, enumeration) in &self.enums {
+            let Some(plain) = key.strip_prefix(prefix.as_str()).filter(|plain| !plain.contains("::")) else {
+                continue;
+            };
+            // A value converted at run time (`n as enum<Name>`) can be any member.
+            if enumeration.position.is_none() || self.is_exported(module, plain) || self.enum_checkers.contains(key) {
+                continue;
+            }
+            for member in &enumeration.members {
+                if !member.name.starts_with('_')
+                    && !self.used_enum_members.contains(&format!("{key}.{}", member.name))
+                    && let Some(position) = member.position
+                {
+                    unused.push((position, format!("Unused member `{}` of enumeration `{plain}`", member.name)));
+                }
+            }
+        }
+        unused.sort_by_key(|(position, _)| position.start);
+        for (position, message) in unused {
+            self.report_warning(position, message);
+        }
+    }
+
     fn report_unused_parameters_and_members(&mut self) {
         let module = self.current_module;
         let mut unused: Vec<(Position, String)> = self
@@ -1142,8 +1179,9 @@ impl<'a> Analyzer<'a> {
             return Ok(());
         }
         let key = self.qualify(&decl.name);
-        if self.enums.contains_key(&key) {
-            self.report_error(pos, format!("Enumeration `{}` is already declared", decl.name));
+        if let Some(first) = self.enums.get(&key) {
+            let related = Self::first_place(first.position.unwrap_or_else(Position::empty));
+            self.report_error_with(pos, format!("Enumeration `{}` is already declared", decl.name), related);
             return Ok(());
         }
         if decl.is_exported {
@@ -1152,15 +1190,18 @@ impl<'a> Analyzer<'a> {
         if decl.members.is_empty() {
             self.report_error(pos, format!("Enumeration `{}` has no member", decl.name));
         }
+        crate::core::lints::naming::check(crate::core::lints::naming::NameKind::Type, &decl.name, pos, self);
         self.add_reference(pos, pos, false);
 
         let mut members: Vec<EnumMemberSymbol> = Vec::with_capacity(decl.members.len());
         let mut next = Some(0u64);
         for member in &mut decl.members {
-            if members.iter().any(|m| m.name == member.name) {
-                self.report_error(
+            if let Some(first) = members.iter().find(|m| m.name == member.name) {
+                let related = Self::first_place(first.position.unwrap_or_else(Position::empty));
+                self.report_error_with(
                     member.position,
                     format!("Member `{}` is already declared in `{}`", member.name, decl.name),
+                    related,
                 );
                 continue;
             }
@@ -1196,12 +1237,14 @@ impl<'a> Analyzer<'a> {
             let value = value.unwrap_or(0);
             next = value.checked_add(1);
             if let Some(twin) = members.iter().find(|m| m.value == value) {
-                self.report_error(
+                let related = twin.position.map(|p| vec![(p, format!("`{}` has the value {value} here", twin.name))]).unwrap_or_default();
+                self.report_error_with(
                     member.position,
                     format!(
                         "`{0}.{1}` has the value {value}, like `{0}.{2}`: each member needs its own value",
                         decl.name, member.name, twin.name
                     ),
+                    related,
                 );
             }
             self.add_reference(member.position, member.position, false);
@@ -1284,12 +1327,18 @@ impl<'a> Analyzer<'a> {
                 }
                 None => format!("Function `{}` is already declared", decl.name),
             };
-            self.report_error(pos, message);
+            let first = self.functions.get(&key).map_or_else(Position::empty, |f| f.position);
+            self.report_error_with(pos, message, Self::first_place(first));
             return Ok(false);
         }
         if decl.member.is_none() && self.structs.contains_key(&key) {
             self.report_error(pos, format!("`{}` is already declared as a structure", decl.name));
             return Ok(false);
+        }
+        match &decl.member {
+            Some(m) if m.kind == crate::nodes::declarations::structure::MemberKind::Constructor => {}
+            Some(m) => crate::core::lints::naming::check(crate::core::lints::naming::NameKind::Function, &m.member_name, pos, self),
+            None => crate::core::lints::naming::check(crate::core::lints::naming::NameKind::Function, &decl.name, pos, self),
         }
         if decl.is_exported {
             self.export_name(&decl.name);
@@ -1676,10 +1725,12 @@ impl<'a> Analyzer<'a> {
         } else {
             self.current_scope
         };
-        if self.scopes[target_idx].symbols.contains_key(&sym.name) {
-            self.report_error(
+        if let Some(first) = self.scopes[target_idx].symbols.get(&sym.name) {
+            let related = Self::first_place(first.position);
+            self.report_error_with(
                 pos,
                 format!("Symbol `{}` is already declared in this scope", display_name(&sym.name)),
+                related,
             );
             return;
         }
@@ -1733,7 +1784,32 @@ impl<'a> Analyzer<'a> {
             severity: Severity::Error,
             message: msg.into(),
             position: Some(pos),
+            related: Vec::new(),
         });
+    }
+
+    /// The place of a first declaration, for the message about a second one; nothing for a
+    /// builtin, which has no place.
+    pub fn first_place(position: Position) -> Vec<(Position, String)> {
+        if position == Position::empty() {
+            Vec::new()
+        } else {
+            vec![(position, "first declared here".to_string())]
+        }
+    }
+
+    /// Reports an error that refers to other places: `related` gives each one with its note.
+    pub fn report_error_with(&mut self, pos: Position, msg: impl Into<String>, related: Vec<(Position, String)>) {
+        let mut diagnostic = Diagnostic::at(Severity::Error, msg, Some(pos));
+        diagnostic.related = related;
+        self.context.diagnostic_bag.add_diagnostic(diagnostic);
+    }
+
+    /// Reports a warning that refers to other places, like [`Self::report_error_with`].
+    pub fn report_warning_with(&mut self, pos: Position, msg: impl Into<String>, related: Vec<(Position, String)>) {
+        let mut diagnostic = Diagnostic::at(Severity::Warning, msg, Some(pos));
+        diagnostic.related = related;
+        self.context.diagnostic_bag.add_diagnostic(diagnostic);
     }
 
     pub fn report_warning(&mut self, pos: Position, msg: impl Into<String>) {
@@ -1741,6 +1817,7 @@ impl<'a> Analyzer<'a> {
             severity: Severity::Warning,
             message: msg.into(),
             position: Some(pos),
+            related: Vec::new(),
         });
     }
 

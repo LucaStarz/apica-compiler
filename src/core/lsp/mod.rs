@@ -398,6 +398,7 @@ impl LspServer {
                 severity: crate::utils::diagnostic::Severity::Error,
                 message: format!("`{display}` contains errors"),
                 position: Some(position),
+                related: Vec::new(),
             });
         }
         let main = program.modules.pop().expect("a program has a main file");

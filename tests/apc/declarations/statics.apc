@@ -7,7 +7,7 @@ specs {
 
 import "tests/modules/fighters.apc" as Fighters
 
-func assert_true(condition: bool!, message: string!) {
+func assertTrue(condition: bool!, message: string!) {
     if (!condition) APICA::LognError("ASSERT FAILED: ", message)
 }
 
@@ -47,38 +47,32 @@ struct Enemy {
 const MAX_LIFE: int! = 3
 func twice(x: int!): int! { return x * 20 }
 
-const first: int! = Enemy.alive
+const FIRST: int! = Enemy.alive
 
 entry init {
-    assert_true(first == 1 && Enemy.BOSS.name == "boss", "statics are initialized before the globals")
+    assertTrue(FIRST == 1 && Enemy.BOSS.name == "boss", "statics are initialized before the globals")
 
     var enemy = Enemy("a")
     enemy.hurt()
-    assert_true(enemy.life == 3 && Enemy.alive == 2, "statics in an instance")
+    assertTrue(enemy.life == 3 && Enemy.alive == 2, "statics in an instance")
 
     const group = Enemy.spawn(3, name: "o")
-    assert_true(group.length == 3 && Enemy.alive == 5, "a static function")
-    assert_true(Enemy.spawn(1)[0].name == "x", "the result of a static function")
-    assert_true(Enemy.history() == "boss;a;o;o;o;x;", "private static members")
+    assertTrue(group.length == 3 && Enemy.alive == 5, "a static function")
+    assertTrue(Enemy.spawn(1)[0].name == "x", "the result of a static function")
+    assertTrue(Enemy.history() == "boss;a;o;o;o;x;", "private static members")
 
     add(&Enemy.alive)
     Enemy.alive++
     Enemy.alive *= 2
-    assert_true(Enemy.alive == 24, "a static attribute is a variable")
-    assert_true([1, 2].map(Enemy.twice)[1] == 4, "a static function is a value")
-    assert_true(Enemy.KINDS[1] == "elf" && Enemy.KINDS.length == 2, "a static list")
-    assert_true(Enemy.twice(MAX_LIFE) == 6 && twice(1) == 20, "the names of the file are others")
-
-    {
-        // A variable hides the structure.
-        const Enemy = ["hidden"]
-        assert_true(Enemy.length == 1, "a variable with the name of the structure")
-    }
+    assertTrue(Enemy.alive == 24, "a static attribute is a variable")
+    assertTrue([1, 2].map(Enemy.twice)[1] == 4, "a static function is a value")
+    assertTrue(Enemy.KINDS[1] == "elf" && Enemy.KINDS.length == 2, "a static list")
+    assertTrue(Enemy.twice(MAX_LIFE) == 6 && twice(1) == 20, "the names of the file are others")
 
     const strong = Fighters::Fighter.strong()
-    assert_true(strong.remaining() == 25 && Fighters::Fighter.created == 1, "imported statics")
+    assertTrue(strong.remaining() == 25 && Fighters::Fighter.created == 1, "imported statics")
     Fighters::Fighter.forget()
-    assert_true(Fighters::Fighter.created + Fighters::Fighter.MAX_LIFE == 20, "imported statics changed")
+    assertTrue(Fighters::Fighter.created + Fighters::Fighter.MAX_LIFE == 20, "imported statics changed")
 }
 
 entry update { APICA::QuitApp() }

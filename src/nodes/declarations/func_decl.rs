@@ -96,7 +96,10 @@ impl NodeFunctionDeclaration {
         }
 
         for (idx, param) in self.params.iter().enumerate() {
-            let resolved_param = &func_sym.params[idx];
+            // A function declared twice may be checked against the other symbol.
+            let Some(resolved_param) = func_sym.params.get(idx) else { break };
+            let holds_function = resolved_param.param_type.kind == TypeBytecode::Function;
+            crate::core::lints::naming::check(crate::core::lints::naming::NameKind::Variable { holds_function }, &param.name, param.position, analyzer);
             let var_type = if param.is_variadic {
                 TypeValue::with_contained(
                     TypeBytecode::List,

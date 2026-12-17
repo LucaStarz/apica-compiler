@@ -115,6 +115,8 @@ impl NodeLambda {
 
         let outer = analyzer.enter_lambda(return_type);
         for (param, var_type) in self.params.iter().zip(param_types) {
+            let holds_function = var_type.kind == TypeBytecode::Function;
+            crate::core::lints::naming::check(crate::core::lints::naming::NameKind::Variable { holds_function }, &param.name, param.position, analyzer);
             analyzer.declare_symbol(
                 param.position,
                 Symbol {
@@ -126,12 +128,26 @@ impl NodeLambda {
                     const_value: None,
                     known_content: None,
                     position: param.position,
-                    used: true,
+                    used: false,
                     mutated: true,
                 },
             );
         }
         self.body.analyze(analyzer)?;
+        // The signature may impose a parameter that the lambda does not need: `_` says so.
+        for param in &self.params {
+            let scope = analyzer.current_scope;
+            if let Some(symbol) = analyzer.scopes[scope].symbols.get_mut(&param.name) {
+                let is_unused = !symbol.used && !param.name.starts_with('_');
+                symbol.used = true;
+                if is_unused {
+                    analyzer.report_warning(
+                        param.position,
+                        format!("Unused parameter `{}` of this lambda: start its name with `_` if the signature requires it", param.name),
+                    );
+                }
+            }
+        }
         let keyword = Position::init(pos.start, pos.start + LAMBDA_KEYWORD.len() as u32);
         analyzer.check_returns("This lambda", keyword, &self.body);
         analyzer.exit_lambda(outer);

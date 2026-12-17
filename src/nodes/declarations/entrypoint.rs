@@ -80,6 +80,9 @@ impl NodeEntrypoint {
         analyzer.push_scope();
         self.body.analyze(analyzer)?;
         analyzer.pop_scope();
+        if self.entrypoint == EntrypointBytecode::Update {
+            crate::core::lints::frames::check_update(&self.body, analyzer);
+        }
         info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
         Ok(())
     }

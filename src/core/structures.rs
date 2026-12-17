@@ -256,12 +256,16 @@ impl Analyzer<'_> {
             }
             let key = self.qualify(&decl.name);
             if self.structs.contains_key(&key) || self.enums.contains_key(&key) {
-                self.report_error(pos, format!("`{}` is already declared", decl.name));
+                let first = self.structs.get(&key).map(|s| s.position)
+                    .or_else(|| self.enums.get(&key).and_then(|e| e.position))
+                    .unwrap_or_else(Position::empty);
+                self.report_error_with(pos, format!("`{}` is already declared", decl.name), Self::first_place(first));
                 continue;
             }
             if decl.is_exported {
                 self.export_name(&decl.name);
             }
+            crate::core::lints::naming::check(crate::core::lints::naming::NameKind::Type, &decl.name, pos, self);
             self.add_reference(pos, pos, false);
             self.structs.insert(
                 key.clone(),
@@ -289,13 +293,17 @@ impl Analyzer<'_> {
             }
             let mut fields: Vec<StructFieldSymbol> = Vec::with_capacity(decl.fields.len());
             for field in &decl.fields {
-                if fields.iter().any(|f| f.name == field.name) {
-                    self.report_error(
+                if let Some(first) = fields.iter().find(|f| f.name == field.name) {
+                    let related = Self::first_place(first.position);
+                    self.report_error_with(
                         field.position,
                         format!("Attribute `{}` is already declared in `{}`", field.name, decl.name),
+                        related,
                     );
                     continue;
                 }
+                let holds_function = field.field_type.name == "function";
+                crate::core::lints::naming::check(crate::core::lints::naming::NameKind::Variable { holds_function }, &field.name, field.position, self);
                 let field_type = self.resolve_type(&field.field_type).unwrap_or_else(|| {
                     self.report_error(
                         field.position,

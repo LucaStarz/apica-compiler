@@ -13,7 +13,7 @@ struct Save {
 
 var calls: int! = 0
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
@@ -30,35 +30,35 @@ func find(values: list<int!>!, wanted: int!): int {
 entry init {
     const save = Save()
     const name: string! = save.name ?? "Player"
-    assert_true(name == "Player", "attribute")
-    save_level(save.level ?? 1)
+    assertTrue(name == "Player", "attribute")
+    saveLevel(save.level ?? 1)
 
-    assert_true((find([4, 5], 5) ?? fallback()) == 5 && calls == 0, "the fallback is not evaluated")
-    assert_true((find([4, 5], 6) ?? fallback()) == -1 && calls == 1, "the fallback is evaluated")
-    assert_true((find([], 1) ?? find([2], 2) ?? fallback()) == 2 && calls == 1, "chained")
+    assertTrue((find([4, 5], 5) ?? fallback()) == 5 && calls == 0, "the fallback is not evaluated")
+    assertTrue((find([4, 5], 6) ?? fallback()) == -1 && calls == 1, "the fallback is evaluated")
+    assertTrue((find([], 1) ?? find([2], 2) ?? fallback()) == 2 && calls == 1, "chained")
     const sum: int! = (find([], 1) ?? 3) + 1
-    assert_true(sum == 4, "in an operation")
+    assertTrue(sum == 4, "in an operation")
 
     // `??` binds less than every other operator but the assignments.
     var flag: bool = null
-    assert_true(flag ?? false || true, "precedence")
+    assertTrue(flag ?? false || true, "precedence")
     flag = flag ?? true
-    assert_true(flag == true, "assignment")
+    assertTrue(flag == true, "assignment")
 
     const scores: dict<string!, int>! = ["a": null, "b": 0]
-    assert_true((scores["a"] ?? 7) == 7 && (scores["b"] ?? 7) == 0, "0 is not null")
+    assertTrue((scores["a"] ?? 7) == 7 && (scores["b"] ?? 7) == 0, "0 is not null")
     const items: list<int!> = null
     foreach (const item in items ?? []) APICA::LognError("ASSERT FAILED: null list ", item)
-    assert_true($"{save.name ?? "nobody"}" == "nobody", "formatted string")
+    assertTrue($"{save.name ?? "nobody"}" == "nobody", "formatted string")
     const mystery: any = null
-    assert_true((mystery ?? 2) as int == 2, "any")
+    assertTrue((mystery ?? 2) as int == 2, "any")
     const ratio: float = null
-    assert_true((ratio ?? 1) / 2 == 0.5, "the fallback takes the type of the value")
+    assertTrue((ratio ?? 1) / 2 == 0.5, "the fallback takes the type of the value")
     APICA::LognSuccess("?? done")
 }
 
-func save_level(level: int!) {
-    assert_true(level == 1, "argument")
+func saveLevel(level: int!) {
+    assertTrue(level == 1, "argument")
 }
 
 entry update {

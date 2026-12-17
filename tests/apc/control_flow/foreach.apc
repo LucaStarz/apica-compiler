@@ -42,25 +42,25 @@ global var scores: list<int!>! = [1, 2, 3]
 global const PRIMES: list<uint!>! = [2, 3, 5, 7]
 global var evaluations: int! = 0
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
-func next_list(): list<int!>! {
+func nextList(): list<int!>! {
     evaluations++
     return [1, 2, 3]
 }
 
-func trace_of(text: string!): string! { return text }
+func traceOf(text: string!): string! { return text }
 
-func first_above(values: list<int!>!, limit: int!): int {
+func firstAbove(values: list<int!>!, limit: int!): int {
     foreach (const value in values) {
         if (value > limit) return value
     }
     return null
 }
 
-func iterate_any(collection: any): string! {
+func iterateAny(collection: any): string! {
     var seen: string! = ""
     foreach (const key, value in collection) seen += $"{key}={value};"
     return seen
@@ -70,25 +70,25 @@ func scale(values: reference<list<int!>!>!, factor: int!) {
     foreach (const value in values) *value *= factor
 }
 
-func by_reference() {
+func byReference() {
     var values: list<int!>! = [1, 2, 3]
     foreach (const value in &values) *value *= 10
-    assert_true((values as string) == "[10, 20, 30]", $"elements of a list: {values}")
+    assertTrue((values as string) == "[10, 20, 30]", $"elements of a list: {values}")
     foreach (const i, value in &values) {
         if (i == 1) continue
         (*value)++
     }
-    assert_true((values as string) == "[11, 20, 31]", $"with indexes: {values}")
+    assertTrue((values as string) == "[11, 20, 31]", $"with indexes: {values}")
     scale(&values, 2)
     scale(&scores, 5)
-    assert_true((values as string) == "[22, 40, 62]" && (scores as string) == "[5, 10, 15]", "through a parameter")
+    assertTrue((values as string) == "[22, 40, 62]" && (scores as string) == "[5, 10, 15]", "through a parameter")
 
     var ages: dict<string!, float!>! = ["zoe": 30.0, "ali": 20.0]
     foreach (const name, age in &ages) {
         *age += 1.5
         if (name == "ali") *age = 0.0
     }
-    assert_true(ages["zoe"] == 31.5 && ages["ali"] == 0.0, $"values of a dict: {ages}")
+    assertTrue(ages["zoe"] == 31.5 && ages["ali"] == 0.0, $"values of a dict: {ages}")
 
     var grid: list<list<int!>!>! = [[1, 2], [3]]
     foreach (const row in &grid) {
@@ -96,7 +96,7 @@ func by_reference() {
         foreach (const cell in row) *cell += 1
         (*row)[0] = 9
     }
-    assert_true((grid as string) == "[[9, 3, 1], [9, 1]]", $"nested lists: {grid}")
+    assertTrue((grid as string) == "[[9, 3, 1], [9, 1]]", $"nested lists: {grid}")
 
     var enemies: list<struct<Enemy>!>! = [Enemy(10), Enemy(20)]
     foreach (const enemy in &enemies) {
@@ -104,11 +104,11 @@ func by_reference() {
         enemy.hit(2)
         enemy.drops.push("gold")
     }
-    assert_true(enemies[0].hp == 7 && enemies[1].hp == 17 && enemies[1].drops.length == 1, $"instances: {enemies}")
+    assertTrue(enemies[0].hp == 7 && enemies[1].hp == 17 && enemies[1].drops.length == 1, $"instances: {enemies}")
     var team = Team(enemies)
     team.heal()
     foreach (const enemy in &team.members) enemy.hit(1)
-    assert_true(team.members[1].hp == 99 && enemies[1].hp == 17, "attribute")
+    assertTrue(team.members[1].hp == 99 && enemies[1].hp == 17, "attribute")
 
     // A variable can be given another reference.
     var best: reference<struct<Enemy>!> = null
@@ -116,7 +116,7 @@ func by_reference() {
         if (best == null || enemy.hp > best.hp) best = enemy
     }
     best.hp = 1000
-    assert_true(enemies[0].hp == 7 && enemies[1].hp == 1000, $"kept reference: {enemies}")
+    assertTrue(enemies[0].hp == 7 && enemies[1].hp == 1000, $"kept reference: {enemies}")
 
     // New elements are not visited, and a removed one can no longer be used.
     var count: int! = 0
@@ -124,7 +124,7 @@ func by_reference() {
         values.push(*value)
         count++
     }
-    assert_true(count == 3 && values.length == 6, "new elements")
+    assertTrue(count == 3 && values.length == 6, "new elements")
     var caught: string! = ""
     try {
         foreach (const value in &values) {
@@ -132,22 +132,22 @@ func by_reference() {
             *value = 1
         }
     } catch (e: IndexOutOfBoundsError) { caught = "removed" }
-    assert_true(caught == "removed", "removed element")
+    assertTrue(caught == "removed", "removed element")
 }
 
 func ranges() {
-    const three: int! = next_list()[2]
+    const three: int! = nextList()[2]
     var seen: string! = ""
     foreach (const i in 0..4) seen += $"{i} "
     foreach (const i in -2..1) seen += $"{i} "
     foreach (const i in 3..three) seen += "empty"
     foreach (const i in three..0) seen += "backwards"
-    assert_true(seen == "0 1 2 3 -2 -1 0 ", $"ranges: {seen}")
+    assertTrue(seen == "0 1 2 3 -2 -1 0 ", $"ranges: {seen}")
 
     // The bounds are evaluated once.
     var list: list<uint!>! = [1, 2, 3]
     foreach (const i in 0..list.length()) list.push(list[i])
-    assert_true((list as string) == "[1, 2, 3, 1, 2, 3]", $"bounds: {list}")
+    assertTrue((list as string) == "[1, 2, 3, 1, 2, 3]", $"bounds: {list}")
 
     var sum: int! = 0
     const size: int! = 3
@@ -156,53 +156,53 @@ func ranges() {
         if (y == 2) break
         sum += x * 10 + y
     }
-    assert_true(sum == 10 + 30 + 31, $"nested, continue and break: {sum}")
+    assertTrue(sum == 10 + 30 + 31, $"nested, continue and break: {sum}")
     foreach (const i in 18446744073709551614..18446744073709551615) sum = 0
-    assert_true(sum == 0, "largest bounds")
+    assertTrue(sum == 0, "largest bounds")
 }
 
 entry init {
-    by_reference()
+    byReference()
 
     var sum: uint! = 0
     foreach (const prime in PRIMES) sum += prime
-    assert_true(sum == 17, "list")
+    assertTrue(sum == 17, "list")
 
     var indexes: uint! = 0
     foreach (const i, prime in PRIMES) {
         if (PRIMES[i] == prime) indexes += i
     }
-    assert_true(indexes == 6, "list with indexes")
+    assertTrue(indexes == 6, "list with indexes")
 
     // The keys of a dict come in order.
     const ages: dict<string!, int!>! = ["zoe": 30, "ali": 20, "max": 25]
     var names: string! = ""
     foreach (const name in ages) names += name
-    assert_true(names == "alimaxzoe", "keys of a dict")
+    assertTrue(names == "alimaxzoe", "keys of a dict")
     var described: string! = ""
     foreach (const name, age in ages) described += $"{name}:{age} "
-    assert_true(described == "ali:20 max:25 zoe:30 ", "keys and values of a dict")
+    assertTrue(described == "ali:20 max:25 zoe:30 ", "keys and values of a dict")
 
     var letters: string! = ""
     foreach (const letter in "été") letters += letter as string
-    assert_true(letters == "été", "characters")
+    assertTrue(letters == "été", "characters")
     foreach (const i, letter in "été") {
-        if (i == 1) assert_true(letter == 't', "characters with indexes")
+        if (i == 1) assertTrue(letter == 't', "characters with indexes")
     }
 
     // The collection is evaluated once, and visited as it was.
     var count: int! = 0
-    foreach (const _ in next_list()) count++
-    assert_true(count == 3 && evaluations == 1, "evaluated once")
+    foreach (const _ in nextList()) count++
+    assertTrue(count == 3 && evaluations == 1, "evaluated once")
     var growing: list<int!>! = [1, 2, 3]
     foreach (const value in growing) growing.push(value * 10)
-    assert_true((growing as string) == "[1, 2, 3, 10, 20, 30]", "changed in the loop")
+    assertTrue((growing as string) == "[1, 2, 3, 10, 20, 30]", "changed in the loop")
 
     const no_list: list<int!>! = []
-    foreach (const value in no_list) assert_true(false, "empty list")
+    foreach (const value in no_list) assertTrue(false, "empty list")
     const no_dict: dict<string!, int!>! = [:]
-    foreach (const key, value in no_dict) assert_true(false, "empty dict")
-    foreach (const c in trace_of("")) assert_true(false, "empty string")
+    foreach (const key, value in no_dict) assertTrue(false, "empty dict")
+    foreach (const c in traceOf("")) assertTrue(false, "empty string")
 
     // `break`, `continue` and nested loops.
     var trace: string! = ""
@@ -214,31 +214,31 @@ entry init {
         }
         if (trace.contains("7")) break
     }
-    assert_true(trace == "134789", $"nested loops: {trace}")
+    assertTrue(trace == "134789", $"nested loops: {trace}")
     for (var i: int! = 0; i < 3; i++) {
         foreach (const value in [1, 2]) {
             if (value == 2) break
             evaluations++
         }
     }
-    assert_true(evaluations == 4, "again in a loop")
-    assert_true(first_above([1, 5, 9], 3) == 5 && first_above([], 3) == null, "return in the loop")
+    assertTrue(evaluations == 4, "again in a loop")
+    assertTrue(firstAbove([1, 5, 9], 3) == 5 && firstAbove([], 3) == null, "return in the loop")
 
-    foreach (const i, point in [Point(4), Point(5)]) assert_true(point.x == 4 + i, "instances")
+    foreach (const i, point in [Point(4), Point(5)]) assertTrue(point.x == 4 + i, "instances")
     const doubled = [1, 2].map(lambda(n: int!): int! {
         var total: int! = 0
         foreach (const x in [n, n]) total += x
         return total
     })
-    assert_true((doubled as string) == "[2, 4]", "in a lambda")
+    assertTrue((doubled as string) == "[2, 4]", "in a lambda")
 
     // The type of an `any` is checked when the loop starts.
-    assert_true(iterate_any([5, 6]) == "0=5;1=6;", "any list")
-    assert_true(iterate_any(["a": 1]) == "a=1;", "any dict")
+    assertTrue(iterateAny([5, 6]) == "0=5;1=6;", "any list")
+    assertTrue(iterateAny(["a": 1]) == "a=1;", "any dict")
     var caught: string! = ""
-    try { iterate_any(12) } catch (e: TypeError) { caught += "type " }
-    try { iterate_any(null) } catch (e: NullOperationError) { caught += "null" }
-    assert_true(caught == "type null", $"errors: {caught}")
+    try { iterateAny(12) } catch (e: TypeError) { caught += "type " }
+    try { iterateAny(null) } catch (e: NullOperationError) { caught += "null" }
+    assertTrue(caught == "type null", $"errors: {caught}")
 
     foreach (const value in [1, 2, 3]) {
         try {
@@ -248,7 +248,7 @@ entry init {
             caught = "stopped"
         }
     }
-    assert_true(caught == "stopped", "with try")
+    assertTrue(caught == "stopped", "with try")
     ranges()
     APICA::LognSuccess("foreach done")
 }

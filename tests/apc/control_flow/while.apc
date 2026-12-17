@@ -5,7 +5,7 @@ specs {
     logger: true,
 }
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
@@ -17,11 +17,11 @@ entry init {
         sum += i
         i++
     }
-    assert_true(sum == 55 && i == 11, "while sum 1..10 == 55")
+    assertTrue(sum == 55 && i == 11, "while sum 1..10 == 55")
 
     var never_runs: int! = 0
     while (never_runs > 0) never_runs++
-    assert_true(never_runs == 0, "a false condition executes 0 times")
+    assertTrue(never_runs == 0, "a false condition executes 0 times")
 
     var n: int! = 0
     var odd_sum: int! = 0
@@ -32,7 +32,7 @@ entry init {
 
         odd_sum += n
     }
-    assert_true(odd_sum == 25 && n == 11, "while with continue and break")
+    assertTrue(odd_sum == 25 && n == 11, "while with continue and break")
 
     var outer: int! = 0
     var total_pairs: int! = 0
@@ -46,7 +46,7 @@ entry init {
 
         outer++
     }
-    assert_true(total_pairs == 12 && outer == 4, "nested while loops with inner break")
+    assertTrue(total_pairs == 12 && outer == 4, "nested while loops with inner break")
 
     var items: list<int!>! = [2, 4, 6, 8]
     var index: uint! = 0
@@ -54,7 +54,7 @@ entry init {
         items[index] *= 2
         index++
     }
-    assert_true(items[0] == 4 && items[3] == 16, "while loop mutating list elements")
+    assertTrue(items[0] == 4 && items[3] == 16, "while loop mutating list elements")
 }
 
 entry update {

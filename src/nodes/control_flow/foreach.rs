@@ -285,6 +285,8 @@ impl NodeForeach {
 
         analyzer.push_scope();
         for (variable, var_type) in self.variables.iter().zip(types) {
+            let holds_function = var_type.kind == TypeBytecode::Function;
+            crate::core::lints::naming::check(crate::core::lints::naming::NameKind::Variable { holds_function }, &variable.name, variable.position, analyzer);
             analyzer.declare_symbol(
                 variable.position,
                 Symbol {
@@ -304,6 +306,9 @@ impl NodeForeach {
         }
         analyzer.analyze_statement(&mut self.body)?;
         analyzer.pop_scope();
+        if crate::core::walk::is_empty_block(&self.body) && !self.is_known_empty() {
+            analyzer.report_warning(self.collection.position, "The body of this loop is empty");
+        }
 
         if self.is_known_empty() {
             analyzer.mark_unused_code(span(&self.body));

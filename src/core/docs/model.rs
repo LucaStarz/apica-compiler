@@ -158,6 +158,7 @@ pub fn check_documentation(module: &mut Module) {
             severity: Severity::Warning,
             message,
             position: Some(position),
+            related: Vec::new(),
         });
     }
 }

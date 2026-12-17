@@ -5,7 +5,7 @@ specs {
     logger: true,
 }
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
@@ -34,82 +34,82 @@ entry init {
     n += 5
     n -= 1
     n *= 2
-    assert_true(n == 208, "+= -= *=")
+    assertTrue(n == 208, "+= -= *=")
     n %= 100
-    assert_true(n == 8, "%=")
+    assertTrue(n == 8, "%=")
     n <<= 3
-    assert_true(n == 64, "<<=")
+    assertTrue(n == 64, "<<=")
     n >>= 2
-    assert_true(n == 16, ">>=")
+    assertTrue(n == 16, ">>=")
     n |= 0b0111
-    assert_true(n == 23, "|=")
+    assertTrue(n == 23, "|=")
     n &= 0b1110
-    assert_true(n == 6, "&=")
+    assertTrue(n == 6, "&=")
     n ^= 0b0011
-    assert_true(n == 5, "^=")
+    assertTrue(n == 5, "^=")
 
     var ratio: float! = 3
     ratio /= 2
-    assert_true(ratio == 1.5, "/= on a float")
+    assertTrue(ratio == 1.5, "/= on a float")
     ratio += 1
-    assert_true(ratio == 2.5, "an integer added to a float")
+    assertTrue(ratio == 2.5, "an integer added to a float")
 
     var text: string! = "a"
     text += "b"
     text += "c" + "d"
-    assert_true(text == "abcd", "+= on a string")
+    assertTrue(text == "abcd", "+= on a string")
 
     // Places: globals, elements, values, attributes and references.
     total -= 3
     total *= 2
-    assert_true(total == 14, "global")
+    assertTrue(total == 14, "global")
 
     var numbers: list<int!>! = [1, 2, 3]
     numbers[0] += 10
     numbers[-1] *= 5
-    assert_true(numbers as string == "[11, 2, 15]", "elements of a list")
+    assertTrue(numbers as string == "[11, 2, 15]", "elements of a list")
     numbers[index()] += 1
-    assert_true(numbers[1] == 3 && evaluations == 1, "the index is evaluated once")
+    assertTrue(numbers[1] == 3 && evaluations == 1, "the index is evaluated once")
     numbers[1]++
     --numbers[1]
-    assert_true(numbers[1] == 3, "steps on an element")
+    assertTrue(numbers[1] == 3, "steps on an element")
     numbers[index()]++
     ++numbers[index()]
-    assert_true(numbers[1] == 5 && evaluations == 3, "the index of a step is evaluated once")
+    assertTrue(numbers[1] == 5 && evaluations == 3, "the index of a step is evaluated once")
     numbers[1] = 3
 
     var scores: dict<string!, int!>! = ["zoe": 1]
     scores["zoe"] += 4
     scores["zoe"] <<= 1
-    assert_true(scores["zoe"] == 10, "values of a dictionary")
+    assertTrue(scores["zoe"] == 10, "values of a dictionary")
 
     var grid: list<list<int!>!>! = [[1, 2], [3, 4]]
     grid[1][0] *= 10
     grid[0][1] -= 2
-    assert_true(grid as string == "[[1, 0], [30, 4]]", "elements of nested lists")
+    assertTrue(grid as string == "[[1, 0], [30, 4]]", "elements of nested lists")
     evaluations = 0
     grid[index()][0] = 5
     grid[index()][index()] += 1
-    assert_true(grid as string == "[[1, 0], [5, 5]]" && evaluations == 3, "indexes of nested lists are evaluated once")
+    assertTrue(grid as string == "[[1, 0], [5, 5]]" && evaluations == 3, "indexes of nested lists are evaluated once")
 
     var stats = Stats()
     stats.hp -= 30
     stats.speed *= 2
     stats.name += "!"
-    assert_true(stats.hp == 70 && stats.speed == 3.0 && stats.name == "orc!", "attributes")
+    assertTrue(stats.hp == 70 && stats.speed == 3.0 && stats.name == "orc!", "attributes")
 
     var army: list<struct<Stats>!>! = [Stats(), Stats()]
     army[1].hp -= 99
-    assert_true(army[0].hp == 100 && army[1].hp == 1, "attribute of an element")
+    assertTrue(army[0].hp == 100 && army[1].hp == 1, "attribute of an element")
     evaluations = 0
     army[index()].hp += 4
     army[index()].hp++
-    assert_true(army[1].hp == 6 && evaluations == 2, "the index before an attribute is evaluated once")
+    assertTrue(army[1].hp == 6 && evaluations == 2, "the index before an attribute is evaluated once")
 
     raise(&n, 5)
     raise(&stats.hp, 1)
     raise(&numbers[2], 0)
-    assert_true(n == 20 && stats.hp == 142 && numbers[2] == 30, "through a reference")
+    assertTrue(n == 20 && stats.hp == 142 && numbers[2] == 30, "through a reference")
 }
 
 entry update {

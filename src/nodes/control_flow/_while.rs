@@ -99,7 +99,10 @@ impl NodeWhile {
             analyzer.analyze_branch(never_runs, |analyzer| analyzer.analyze_statement(&mut self.body))
         })?;
 
-        loops::check_condition_changes(&self.condition, &[&self.body], analyzer);
+        crate::core::lints::style::check_empty_loop(&self.condition, &self.body, analyzer);
+        if !crate::core::walk::is_empty_block(&self.body) {
+            loops::check_condition_changes(&self.condition, &[&self.body], analyzer);
+        }
         if never_runs {
             analyzer.mark_unused_code(span(&self.body));
             analyzer.report_warning(
@@ -114,6 +117,7 @@ impl NodeWhile {
     fn analyze_tested_after(&mut self, info: &mut NodeInfo, analyzer: &mut Analyzer) -> Result<(), InternalError> {
         analyzer.analyze_statement(&mut self.body)?;
         analyzer.analyze_condition(&mut self.condition)?;
+        crate::core::lints::style::check_empty_loop(&self.condition, &self.body, analyzer);
         info.associated_type = Analyzer::make_simple_type(TypeBytecode::Null, true);
         if !self.reaches_test() {
             analyzer.mark_unused_code(span(&self.condition));

@@ -5,7 +5,7 @@ specs {
     logger: true,
 }
 
-func assert_true(cnd: bool!, msg: string!) {
+func assertTrue(cnd: bool!, msg: string!) {
     if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
 }
 
@@ -18,7 +18,7 @@ func taken(): string! {
     return text
 }
 
-func return_in_try(): int! {
+func returnInTry(): int! {
     try {
         steps.push("try")
         return 1
@@ -30,7 +30,7 @@ func return_in_try(): int! {
     return 2
 }
 
-func return_in_catch(): int! {
+func returnInCatch(): int! {
     try {
         throw error("Oops")
     } catch (e: Oops) {
@@ -40,7 +40,7 @@ func return_in_catch(): int! {
     }
 }
 
-func return_in_nested(): int! {
+func returnInNested(): int! {
     try {
         try {
             return 5
@@ -58,7 +58,7 @@ func return_in_nested(): int! {
 }
 
 // The value is computed before `finally` runs.
-func value_before(): int! {
+func valueBefore(): int! {
     var n: int! = 1
     try {
         return n
@@ -85,7 +85,7 @@ func shadowed(): string! {
 }
 
 // A `finally` left by an error does not run twice.
-func throw_in_finally() {
+func throwInFinally() {
     try {
         return
     } catch (e: error) {
@@ -97,7 +97,7 @@ func throw_in_finally() {
 }
 
 // A loop in a `finally` reached by a `break` is not the one that is left.
-func loop_in_finally(): int! {
+func loopInFinally(): int! {
     var total: int! = 0
     while (true) {
         try {
@@ -140,18 +140,18 @@ func cleanup(depth: int!) {
 }
 
 entry init {
-    assert_true(return_in_try() == 1 && taken() == "try finally", "return in try")
-    assert_true(return_in_catch() == 10 && taken() == "finally", "return in catch")
-    assert_true(return_in_nested() == 5 && taken() == "inner outer", "return through two finally")
+    assertTrue(returnInTry() == 1 && taken() == "try finally", "return in try")
+    assertTrue(returnInCatch() == 10 && taken() == "finally", "return in catch")
+    assertTrue(returnInNested() == 5 && taken() == "inner outer", "return through two finally")
 
-    assert_true(value_before() == 1 && taken() == "99", "value computed before finally")
-    assert_true(shadowed() == "inner" && taken() == "outer", "names seen by finally")
-    assert_true(loop_in_finally() == 109 && taken() == "", "loops in finally")
+    assertTrue(valueBefore() == 1 && taken() == "99", "value computed before finally")
+    assertTrue(shadowed() == "inner" && taken() == "outer", "names seen by finally")
+    assertTrue(loopInFinally() == 109 && taken() == "", "loops in finally")
     try {
-        throw_in_finally()
-        assert_true(false, "finally must throw")
+        throwInFinally()
+        assertTrue(false, "finally must throw")
     } catch (e: FromFinally) {
-        assert_true(taken() == "once", "throw in finally after a return")
+        assertTrue(taken() == "once", "throw in finally after a return")
     }
 
     // Loops: `finally` runs at each step, and the loop goes on as asked.
@@ -167,7 +167,7 @@ entry init {
             steps.push(i as string)
         }
     }
-    assert_true(sum == 2 && taken() == "0 1 2 3", "break and continue in a for")
+    assertTrue(sum == 2 && taken() == "0 1 2 3", "break and continue in a for")
 
     foreach (const n in [1, 2, 3, 4]) {
         try {
@@ -181,7 +181,7 @@ entry init {
         }
         steps.push("end")
     }
-    assert_true(taken() == "1 f end f 3 f end f", "break and continue in a catch")
+    assertTrue(taken() == "1 f end f 3 f end f", "break and continue in a catch")
 
     // A try after one that was left early still catches its own errors.
     var caught: int! = 0
@@ -193,17 +193,17 @@ entry init {
             caught++
         }
     }
-    assert_true(caught == 50, "handlers are removed by the jumps")
+    assertTrue(caught == 50, "handlers are removed by the jumps")
 
     // Errors go through the calls up to the first handler.
     try {
         cleanup(5)
-        assert_true(false, "cleanup must throw")
+        assertTrue(false, "cleanup must throw")
     } catch (e: DeepError) {
-        assert_true(e.details() == "bottom", "error through the calls")
+        assertTrue(e.details() == "bottom", "error through the calls")
         steps.push("caught")
     }
-    assert_true(taken() == "cleanup caught", "finally before the outer catch")
+    assertTrue(taken() == "cleanup caught", "finally before the outer catch")
 
     // An error in a catch replaces the first one, after `finally`.
     var name: string! = ""
@@ -218,7 +218,7 @@ entry init {
     } catch (e: error) {
         name = e.name()
     }
-    assert_true(name == "Second" && taken() == "finally", "throw in a catch")
+    assertTrue(name == "Second" && taken() == "finally", "throw in a catch")
 
     // An error in `finally` replaces the one going through.
     try {
@@ -232,7 +232,7 @@ entry init {
     } catch (e: error) {
         name = e.name()
     }
-    assert_true(name == "Last", "throw in finally")
+    assertTrue(name == "Last", "throw in finally")
 }
 
 entry update {
