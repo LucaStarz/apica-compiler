@@ -118,6 +118,7 @@ impl Program {
         let mut scratch = Context::init("");
         let mut analyzer = Analyzer::init(&mut scratch);
         analyzer.require_program_structure = require_program_structure;
+        analyzer.release = self.modules.first().is_some_and(|m| m.context.release);
         let units = self
             .modules
             .iter_mut()

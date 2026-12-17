@@ -25,7 +25,7 @@ impl NodeEntrypoint {
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
         emitter.write_op(ApicaBytecode::Entrypoint)?;
         emitter.write_u8(self.entrypoint as u8)?;
-        let size_patch = emitter.emit_jump_placeholder()?;
+        let size_patch = emitter.emit_length_placeholder()?;
 
         let start = emitter.current_offset();
         let prev_global = emitter.is_global_scope;

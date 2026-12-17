@@ -16,13 +16,16 @@ use crate::nodes::operations::binary_op::NodeBinaryOperation;
 use crate::utils::constants::lookup_builtin_method;
 use crate::utils::token::TokenKind;
 
-/// Most operations a call may run before it is given up: a loop that never ends must not
-/// stop the compiler.
+/// Most operations a call of a `const func` may run before it is given up: a loop that never
+/// ends must not stop the compiler.
 pub const MAX_STEPS: usize = 1_000_000;
+/// Most operations tried on a call of another function: it is only computed if it is quick.
+pub const MAX_IMPLICIT_STEPS: usize = 10_000;
 /// Most nested calls of a computation.
 pub const MAX_DEPTH: usize = 64;
 
-/// What the evaluator needs of an analyzed `const func`.
+/// What the evaluator needs of an analyzed function that it may compute: a `const func`, or a
+/// plain function, which it gives up on as soon as it does something else than computing.
 #[derive(Debug, Clone)]
 pub struct ConstFunction {
     pub params: Vec<String>,
@@ -103,8 +106,9 @@ pub fn call(
     functions: &HashMap<u16, ConstFunction>,
     func_index: u16,
     arguments: Vec<Value>,
+    max_steps: usize,
 ) -> Outcome<Value> {
-    let mut evaluator = Evaluator { functions, steps: 0, depth: 0, scopes: Vec::new() };
+    let mut evaluator = Evaluator { functions, steps: 0, max_steps, depth: 0, scopes: Vec::new() };
     evaluator.call(func_index, arguments)
 }
 
@@ -132,6 +136,7 @@ fn literal_of(node: &Node) -> Option<Value> {
 struct Evaluator<'a> {
     functions: &'a HashMap<u16, ConstFunction>,
     steps: usize,
+    max_steps: usize,
     depth: usize,
     scopes: Vec<HashMap<String, Value>>,
 }
@@ -139,7 +144,7 @@ struct Evaluator<'a> {
 impl Evaluator<'_> {
     fn step(&mut self) -> Outcome<()> {
         self.steps += 1;
-        if self.steps > MAX_STEPS { Err(Failure::TooLong) } else { Ok(()) }
+        if self.steps > self.max_steps { Err(Failure::TooLong) } else { Ok(()) }
     }
 
     fn call(&mut self, func_index: u16, arguments: Vec<Value>) -> Outcome<Value> {

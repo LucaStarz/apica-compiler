@@ -124,6 +124,13 @@ pub struct Emitter<'a> {
     referenced: HashSet<&'a str>,
     /// Internal names of the globals that never change once initialized.
     constant_globals: HashSet<String>,
+    /// Offset of the distance of each forward jump, and whether the jump is unconditional
+    /// (`Jump`): the jumps that land on a `Jump` are sent straight to its destination.
+    jump_sites: Vec<(u64, bool)>,
+    /// Offset and opcode of the last instruction written.
+    last_op: (u64, u8),
+    /// Number of jumps sent straight to their destination.
+    pub threaded_jumps: usize,
 }
 
 impl Default for Emitter<'_> {
@@ -156,6 +163,9 @@ impl<'a> Emitter<'a> {
             text_table: Vec::new(),
             referenced: HashSet::new(),
             constant_globals: HashSet::new(),
+            jump_sites: Vec::new(),
+            last_op: (u64::MAX, 0),
+            threaded_jumps: 0,
         }
     }
 
@@ -218,6 +228,7 @@ impl<'a> Emitter<'a> {
                 self.emit_statement(node)?;
             }
         }
+        self.thread_jumps();
         self.insert_text_table();
         Ok(())
     }
@@ -584,6 +595,13 @@ impl<'a> Emitter<'a> {
         {
             return self.at_position(node.position, |emitter| op.emit(emitter));
         }
+        let outer = self.hoist_common(node)?;
+        let result = self.emit_hoisted_statement(node);
+        self.end_hoisting(outer);
+        result
+    }
+
+    fn emit_hoisted_statement(&mut self, node: &Node) -> Result<(), InternalError> {
         if self.emit_variable_statement(node)? {
             return Ok(());
         }
@@ -629,21 +647,24 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Writes `EnterScope` and opens a lexical scope.
+    /// Opens a lexical scope. The VM gives each variable its slot for the whole function, so
+    /// `EnterScope`, which does nothing there, is not written.
     pub fn write_enter_scope(&mut self) -> Result<(), InternalError> {
         self.enter_scope();
-        self.write_op(ApicaBytecode::EnterScope)
+        Ok(())
     }
 
-    /// Writes `ExitScope` and closes the innermost lexical scope.
+    /// Closes the innermost lexical scope; `ExitScope`, which does nothing in the VM, is not
+    /// written.
     pub fn write_exit_scope(&mut self) -> Result<(), InternalError> {
         self.exit_scope();
-        self.write_op(ApicaBytecode::ExitScope)
+        Ok(())
     }
 
     #[inline(always)]
     pub fn write_op(&mut self, op: ApicaBytecode) -> Result<(), InternalError> {
         self.record_line();
+        self.last_op = (self.current_offset(), op as u8);
         self.write_u8(op as u8)
     }
 
@@ -762,11 +783,66 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Writes the distance of a forward jump, patched by [`Self::patch_jump`].
     #[inline]
     pub fn emit_jump_placeholder(&mut self) -> Result<u64, InternalError> {
         let offset = self.current_offset();
+        let is_unconditional = self.last_op == (offset.wrapping_sub(1), ApicaBytecode::Jump as u8);
+        self.jump_sites.push((offset, is_unconditional));
         self.write_u32(0xFFFF_FFFF)?;
         Ok(offset)
+    }
+
+    /// Writes a length or a distance that is not a jump (`TryBegin`, `Lambda`, an
+    /// entrypoint…), patched by [`Self::patch_jump`].
+    #[inline]
+    pub fn emit_length_placeholder(&mut self) -> Result<u64, InternalError> {
+        let offset = self.current_offset();
+        self.write_u32(0xFFFF_FFFF)?;
+        Ok(offset)
+    }
+
+    fn read_u32_at(&self, offset: u64) -> Option<u64> {
+        let offset = offset as usize;
+        let bytes = self.buffer.get(offset..offset + 4)?;
+        Some(u64::from(u32::from_le_bytes(bytes.try_into().ok()?)))
+    }
+
+    /// Sends the jumps that land on a `Jump` straight to where it goes, and turns a `Jump` that
+    /// lands on a `LoopBack` into that `LoopBack`. Called before anything moves the code.
+    fn thread_jumps(&mut self) {
+        const JUMP: u8 = ApicaBytecode::Jump as u8;
+        const LOOP_BACK: u8 = ApicaBytecode::LoopBack as u8;
+        for (site, is_unconditional) in std::mem::take(&mut self.jump_sites) {
+            let Some(distance) = self.read_u32_at(site) else { continue };
+            let mut target = site + 4 + distance;
+            // A chain of jumps is short; the bound guards against a loop of jumps.
+            for _ in 0..16 {
+                match self.buffer.get(target as usize) {
+                    Some(&JUMP) => match self.read_u32_at(target + 1) {
+                        Some(next) if target + 5 + next != target => target = target + 5 + next,
+                        _ => break,
+                    },
+                    Some(&LOOP_BACK) if is_unconditional => {
+                        let Some(back) = self.read_u32_at(target + 1) else { break };
+                        let destination = target + 5 - back;
+                        self.buffer[site as usize - 1] = LOOP_BACK;
+                        let distance = (site + 4 - destination) as u32;
+                        self.buffer[site as usize..site as usize + 4].copy_from_slice(&distance.to_le_bytes());
+                        target = u64::MAX;
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+            if target != site + 4 + distance {
+                self.threaded_jumps += 1;
+            }
+            if target != u64::MAX {
+                let distance = (target - (site + 4)) as u32;
+                self.buffer[site as usize..site as usize + 4].copy_from_slice(&distance.to_le_bytes());
+            }
+        }
     }
 
     #[inline]

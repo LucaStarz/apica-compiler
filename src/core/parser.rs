@@ -1063,6 +1063,7 @@ impl<'a> Parser<'a> {
                 value_type,
                 expression,
                 is_used: true,
+                local_key: None,
                 is_exported: false,
                 member: None,
             }),

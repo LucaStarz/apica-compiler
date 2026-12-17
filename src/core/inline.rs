@@ -42,7 +42,7 @@ pub fn inlined_expression(decl: &NodeFunctionDeclaration) -> Option<&Node> {
     .then_some(value)
 }
 
-fn count_nodes(node: &Node) -> usize {
+pub fn count_nodes(node: &Node) -> usize {
     let mut count = 1;
     live_children(node, &mut |child| count += count_nodes(child));
     count

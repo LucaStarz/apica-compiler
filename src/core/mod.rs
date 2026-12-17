@@ -6,6 +6,7 @@ pub mod docs;
 pub mod emitter;
 pub mod flow;
 pub mod const_eval;
+pub mod simplify;
 pub mod folding;
 pub mod fused;
 pub mod inline;

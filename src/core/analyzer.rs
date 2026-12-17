@@ -441,13 +441,22 @@ pub struct Analyzer<'a> {
     pub type_aliases: HashMap<String, TypeValue>,
     /// Declarations marked `#deprecated`, by internal name.
     pub deprecations: HashMap<String, crate::core::lints::deprecation::Deprecation>,
-    /// Analyzed `const func`s, by function index: their calls with constant arguments are
-    /// computed at compile time.
+    /// Analyzed functions that calls with constant arguments may be computed with, by function
+    /// index: every `const func`, and the plain functions, which are only computed when they
+    /// turn out to compute and nothing else.
     pub const_functions: HashMap<u16, crate::core::const_eval::ConstFunction>,
     /// Indexes of the `const func`s of the program, known before their bodies are analyzed.
     pub const_function_indices: HashSet<u16>,
     /// Set while the body of a `const func` is analyzed.
     pub in_const_function: bool,
+    /// Local `var`s given a constant that nothing changes, by module and declaration start:
+    /// their uses are replaced with the constant (see [`crate::core::simplify`]).
+    pub unchanged_locals: HashMap<(usize, u32), Value>,
+    /// Number of uses of each local `var`, by the same key.
+    pub local_uses: HashMap<(usize, u32), usize>,
+    /// Whether the program is built with `--release`: what would change its stack traces is
+    /// only done then.
+    pub release: bool,
     /// Globals of the current file, which a `const func` cannot use.
     pub module_globals: HashSet<String>,
 
@@ -506,6 +515,9 @@ impl<'a> Analyzer<'a> {
             const_function_indices: HashSet::new(),
             in_const_function: false,
             module_globals: HashSet::new(),
+            unchanged_locals: HashMap::new(),
+            release: false,
+            local_uses: HashMap::new(),
             type_aliases: HashMap::new(),
             require_program_structure: true,
             has_init_entry: false,
@@ -555,6 +567,31 @@ impl<'a> Analyzer<'a> {
             self.analyze_module_nodes(unit.root)?;
             self.module_states[k].scope_end = self.scopes.len();
             self.exit_module(unit);
+        }
+
+        // What is now known is computed (see `simplify`); the functions only the calls replaced
+        // used are then not emitted.
+        let mut simplifier = crate::core::simplify::Simplifier::new(
+            &self.const_functions,
+            &self.unchanged_locals,
+            &self.local_uses,
+        );
+        for unit in units.iter_mut() {
+            unit.root.nodes.iter_mut().for_each(|node| simplifier.simplify(node));
+        }
+        if self.release {
+            let mut roots: Vec<&mut NodeCompound> = units.iter_mut().map(|unit| &mut *unit.root).collect();
+            crate::core::simplify::inline_single_calls(&mut roots);
+        }
+        for unit in units.iter_mut() {
+            unit.root.nodes.iter_mut().for_each(crate::core::simplify::merge_all_branch_tails);
+            unit.root.nodes.iter_mut().for_each(|node| simplifier.count_accesses(node));
+        }
+        for unit in units.iter_mut() {
+            unit.root.nodes.iter_mut().for_each(|node| simplifier.remove_dead_stores(node));
+        }
+        for unit in units.iter_mut() {
+            unit.root.nodes.iter_mut().for_each(|node| simplifier.drop_declarations(node));
         }
 
         // 1. Propagate transitive function usage starting from root/entrypoint calls.
@@ -1193,8 +1230,9 @@ impl<'a> Analyzer<'a> {
     fn mark_unused_node(&self, node: &mut Node) {
         match &mut node.content {
             NodeContent::VarConstDecl(decl) => {
+                // A declaration may already be left out (see `simplify`).
                 if let Some(sym) = self.find_symbol_by_position(&decl.name, node.position) {
-                    decl.is_used = sym.used;
+                    decl.is_used &= sym.used;
                 }
             }
             NodeContent::FunctionDecl(decl) => {
@@ -1898,6 +1936,15 @@ impl<'a> Analyzer<'a> {
                 let kind = if is_const { "constant" } else { "variable" };
                 self.report_warning(pos, format!("Unused {kind} `{name}`"));
             }
+
+            let module = self.current_module;
+            let unchanged: Vec<_> = self.scopes[closing_idx]
+                .symbols
+                .values()
+                .filter(|s| !s.is_const && !s.is_global && !s.is_parameter && !s.mutated)
+                .filter_map(|s| Some(((module, s.position.start), s.const_value.clone()?)))
+                .collect();
+            self.unchanged_locals.extend(unchanged);
 
             let mut unmutated: Vec<(Position, String)> = self.scopes[closing_idx]
                 .symbols

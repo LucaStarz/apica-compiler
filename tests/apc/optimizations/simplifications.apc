@@ -1,0 +1,114 @@
+specs {
+    id: "test_simplifications",
+    title: "Test the simplifications of the compiler",
+    version: "1.0.0",
+    logger: true,
+}
+
+// Each simplification must give what the code as written gives: the values the compiler
+// cannot know come from `unknown`, changed at run time.
+
+var unknown: int! = 0
+var trace = ""
+
+func assertTrue(condition: bool!, message: string!) {
+    if (!condition) APICA::LognError("ASSERT FAILED: ", message)
+}
+
+func steps(limit: uint!): uint! {
+    var count: uint! = 0
+    var n = limit
+    while (n > 1) {
+        n = ?(n % 2 == 0) : n / 2 : 3 * n + 1
+        count++
+    }
+    return count
+}
+
+func label(score: int!): string! {
+    var text = "low"
+    if (score > 10) text = "high"
+    return text
+}
+
+func record(what: string!) {
+    trace += what
+}
+
+func fill(count: int!) {
+    var i = 0
+    while (i < count) {
+        trace += "."
+        i++
+    }
+}
+
+entry init {
+    unknown = APICA::RandomInt(5, 5)
+    const runtime: uint! = unknown as uint!
+
+    // A function that only computes, called with constants, is computed by the compiler.
+    assertTrue(steps(27) == 111 && steps(27) == steps(runtime * 5 + 2), "computed calls")
+    assertTrue(label(12) == "high" && label(unknown) == "low", "computed calls with branches")
+
+    // A local that nothing changes is its value; what nothing reads is not written.
+    #allow(unused)
+    var width: uint! = 4
+    var unused = APICA::RandomInt(1, 2)
+    unused = 3
+    assertTrue(width * 2 == runtime + 3, "a local that never changes")
+
+    // `x * 8`, `x / 8`, `x % 8` on a `uint!`.
+    assertTrue(runtime * 8 == 40 && 8 * runtime == 40 && runtime / 2 == 2 && runtime % 4 == 1, "powers of two")
+    const big: uint! = 18446744073709551615
+    const wrapped = big + runtime - 5
+    assertTrue(wrapped * 2 == 18446744073709551614, "uint products wrap around as shifts do")
+
+    // `!(a < b)` and De Morgan.
+    const below = !(unknown < 3)
+    const both = !(unknown == 5 && runtime > 6)
+    assertTrue(below && both, "negations")
+
+    // A cast that changes nothing.
+    #allow(style)
+    assertTrue((unknown as int!) + 1 == 6, "a needless cast")
+
+    // Short loops written once per turn.
+    var sum = 0
+    foreach (const i in 0..4) { sum += i * unknown }
+    repeat (3) sum++
+    foreach (const k in -2..1) sum += k
+    assertTrue(sum == 30, "short loops")
+
+    // The same tail in both branches.
+    if (unknown > 3) {
+        record("a")
+        record("!")
+    } else {
+        record("b")
+        record("!")
+    }
+    assertTrue(trace == "a!", "the same tail in both branches")
+
+    // A function called once.
+    fill(unknown)
+    assertTrue(trace == "a!.....", "a function called once")
+
+    // Expressions computed several times by a statement.
+    const name = "hello" + ((unknown - 4) as string!)
+    const size = name.length() * 2 + name.length() + APICA::Abs(name.length() as int!)
+    assertTrue(size == 24, "an expression computed once")
+
+    // Jumps that land on a jump.
+    var visits = 0
+    var n = 0
+    while (n < 10) {
+        if (n % 3 == 0) { visits++ } else if (n % 3 == 1) { visits += 2 } else { visits += 3 }
+        n++
+    }
+    assertTrue(visits == 19, "jumps to jumps")
+}
+
+entry update { APICA::QuitApp() }
+
+entry quit {}

@@ -275,18 +275,20 @@ impl NodeFunctionCall {
         Ok(())
     }
 
-    /// Replaces a call of a `const func` whose arguments are known with its result.
+    /// Replaces a call of a `const func` whose arguments are known with its result, computed
+    /// now. Its failure is a compile error. The calls of the other functions are computed
+    /// after the analysis (see [`crate::core::const_eval::compute_calls`]).
     fn compute_const_call(&self, pos: Position, info: &mut NodeInfo, analyzer: &mut Analyzer) {
         use crate::core::const_eval::{self, Failure, MAX_DEPTH, MAX_STEPS};
         let Some(index) = self.func_index else { return };
-        if analyzer.in_const_function || !analyzer.const_functions.contains_key(&index) {
+        if analyzer.in_const_function || self.is_method || !analyzer.is_const_function(index) {
             return;
         }
         let Some(arguments) = self.compiled_args.as_deref().and_then(const_eval::known_arguments) else {
             return;
         };
         let name = display_name(&self.name);
-        let message = match const_eval::call(&analyzer.const_functions, index, arguments) {
+        let message = match const_eval::call(&analyzer.const_functions, index, arguments, MAX_STEPS) {
             Ok(value) => {
                 if crate::core::folding::is_writable(&value) {
                     crate::core::folding::replace(info, value, pos);

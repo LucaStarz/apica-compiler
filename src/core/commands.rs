@@ -2278,4 +2278,70 @@ entry quit {}
         assert_diagnostics(&body("return APICA::Abs(x) + \"ab\".length() as int!"), &[]);
         assert_diagnostics("const func _f(xs<int!>): int! { return 0 }", &["E: cannot take a variadic parameter"]);
     }
+
+    /// Bytecode of a program, and the emitter that wrote it; `release` as with `--release`.
+    fn compile_with(code: &str, release: bool) -> (Vec<u8>, usize) {
+        let mut context = Context::init(code);
+        let mut root = Parser::init(&mut context).parse();
+        let mut analyzer = Analyzer::init(&mut context);
+        analyzer.release = release;
+        analyzer.analyze_root(&mut root).unwrap();
+        let mut emitter = Emitter::init();
+        emitter.emit_root(&root).unwrap();
+        (emitter.buffer, emitter.threaded_jumps)
+    }
+
+    #[test]
+    fn known_values_are_computed_after_the_analysis() {
+        let same = |functions: &str, optimized: &str, written: &str| {
+            assert_eq!(program(functions, optimized), program(functions, written), "{optimized}");
+        };
+        // O1: a local that nothing changes is its value.
+        same("", "var n: uint! = 3\nAPICA::LognInfo(n * 2)", "\nAPICA::LognInfo(6)");
+        same("", "var n: uint! = 3\nif (n > 5) APICA::LognInfo(n)\nAPICA::LognInfo(0)", "\n\nAPICA::LognInfo(0)");
+        // O3: what nothing reads is not written.
+        same("", "var x = 0\nx = 5\nAPICA::LognInfo(1)", "\n\nAPICA::LognInfo(1)");
+        let random = "func f(): int! { return APICA::RandomInt(1, 6) }";
+        same(random, "var x = 0\nx = f()\nAPICA::LognInfo(1)", "\nf()\nAPICA::LognInfo(1)");
+        // O18: a function that only computes is computed, and not compiled.
+        let double = "func double(x: int!): int! {\nvar y = x * 2\nreturn y\n}";
+        same(double, "APICA::LognInfo(double(-4))", "APICA::LognInfo(-8)");
+        // O10: a short loop is written once per turn.
+        same("", "foreach (const i in 0..3) APICA::LognInfo(i)", "APICA::LognInfo(0); APICA::LognInfo(1); APICA::LognInfo(2)");
+        same("", "var t = APICA::RandomInt(1, 2)\nrepeat (2) { t++ }\nAPICA::LognInfo(t)", "var t = APICA::RandomInt(1, 2)\nt++; t++\nAPICA::LognInfo(t)");
+        // O7: what both branches end with is written once, after them.
+        same(
+            random,
+            "if (f() > 3) { APICA::LognInfo(1); APICA::LognInfo(f()) } else { APICA::LognInfo(2); APICA::LognInfo(f()) }",
+            "if (f() > 3) { APICA::LognInfo(1) } else { APICA::LognInfo(2) }\nAPICA::LognInfo(f())",
+        );
+    }
+
+    #[test]
+    fn operations_are_written_cheaper() {
+        let same = |functions: &str, optimized: &str, written: &str| {
+            assert_eq!(program(functions, optimized), program(functions, written), "{optimized}");
+        };
+        let random = "func u(): uint! { return APICA::RandomInt(1, 6) as uint! }\nfunc i(): int! { return APICA::RandomInt(1, 6) }";
+        // O5
+        same(random, "const a = i()\nconst b = i()\nconst c = !(a < b)\nconst d = !(a == b && a > 2)\nAPICA::LognInfo(c, d)", "const a = i()\nconst b = i()\nconst c = a >= b\nconst d = a != b || a <= 2\nAPICA::LognInfo(c, d)");
+        // `!(a < b)` on floats is not `a >= b`: NaN.
+        let floats = "func g(): float! { return APICA::RandomFloat() }";
+        assert_ne!(program(floats, "const a = g()\nAPICA::LognInfo(!(a < 1.0))"), program(floats, "const a = g()\nAPICA::LognInfo(a >= 1.0)"));
+        // O17
+        same(random, "const a = i()\nAPICA::LognInfo(a as int!)", "const a = i()\nAPICA::LognInfo(a)");
+    }
+
+    #[test]
+    fn jumps_and_single_calls_are_shortened() {
+        let head = "specs { id: \"a\", title: \"a\", version: \"1\" }\nfunc f(): int! { return APICA::RandomInt(1, 6) }\n";
+        // O6: the jump over the `else` lands on the jump back to the loop test.
+        let code = format!("{head}entry init {{\nvar n = 0\nwhile (n < 10) {{ if (f() > 3) {{ n++ }} else {{ n += 2 }} }}\n}}\nentry update {{}}\nentry quit {{}}\n");
+        assert!(compile_with(&code, false).1 > 0);
+        // O11: with `--release`, the only call of a function is replaced with its body.
+        let code = format!("{head}func setup(count: int!) {{\nvar i = 0\nwhile (i < count) {{ APICA::LognInfo(i); i++ }}\n}}\nentry init {{ setup(f()) }}\nentry update {{}}\nentry quit {{}}\n");
+        let (debug, _) = compile_with(&code, false);
+        let (release, _) = compile_with(&code, true);
+        assert!(release.len() < debug.len(), "{} {}", release.len(), debug.len());
+    }
 }

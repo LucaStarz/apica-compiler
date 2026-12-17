@@ -130,7 +130,7 @@ impl NodeTryCatch {
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
         let finally_body = self.finally_body.as_ref().map(|body| Rc::new((**body).clone()));
         emitter.write_op(ApicaBytecode::TryBegin)?;
-        let catch_dispatch_patch = emitter.emit_jump_placeholder()?;
+        let catch_dispatch_patch = emitter.emit_length_placeholder()?;
 
         emitter.push_try(finally_body.clone());
         emitter.emit_statement(&self.try_body)?;
@@ -171,7 +171,7 @@ impl NodeTryCatch {
             // An error thrown by the clause also goes through `finally`.
             if finally_body.is_some() {
                 emitter.write_op(ApicaBytecode::TryBegin)?;
-                guard_patches.push(emitter.emit_jump_placeholder()?);
+                guard_patches.push(emitter.emit_length_placeholder()?);
                 emitter.push_try(finally_body.clone());
                 emitter.emit_statement(&clause.body)?;
                 emitter.pop_try();

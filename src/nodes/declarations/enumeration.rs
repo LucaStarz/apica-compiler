@@ -68,7 +68,7 @@ impl NodeEnumChecker {
 
     pub fn emit(&self, emitter: &mut Emitter) -> Result<(), InternalError> {
         emitter.write_op(ApicaBytecode::Jump)?;
-        let skip_patch = emitter.emit_jump_placeholder()?;
+        let skip_patch = emitter.emit_length_placeholder()?;
 
         // The argument is local slot 0 of the new frame.
         emitter.write_op(ApicaBytecode::DeclareVar)?;

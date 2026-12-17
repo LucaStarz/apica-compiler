@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.4]
+
+Requires `apica-common` 0.13.0. The bytecode does not change.
+
+### Changed
+
+- A variable that is never changed after its declaration is replaced with its value.
+- A calculation done several times in one statement is done once, when it is worth it.
+- A value written to a variable that is never read afterwards is no longer written, and a variable
+  that is no longer needed is no longer declared.
+- `!(a < b)` is written `a >= b` on integers and characters, and `!(a && b)` as `!a || !b` when
+  both sides can be negated.
+- A jump that lands on another jump goes straight to its end.
+- The statements that end every branch of an `if` are written once, after it.
+- A `foreach` over a small constant range is written turn by turn.
+- With `--release`, a function called only once is replaced with its body.
+- Operations on known values are computed by the compiler, calls to plain functions included.
+- `x as int!` on an `int!` gives `x`.
+- `EnterScope` and `ExitScope` are no longer written.
+
 ## [0.13.3]
 
 Requires `apica-common` 0.13.0. The bytecode does not change.

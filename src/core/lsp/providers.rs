@@ -303,7 +303,7 @@ fn symbol_label(sym: &Symbol) -> String {
         false => "",
     };
     let mut label = format!("{scope}{kw} {}: {}", display_name(&sym.name), sym.var_type);
-    if let Some(value) = &sym.const_value {
+    if let Some(value) = sym.const_value.as_ref().filter(|_| sym.is_const) {
         let repr = apica_common::operations::repr_value(value);
         match value {
             Value::String(_) => label.push_str(&format!(" = \"{repr}\"")),

@@ -16,6 +16,9 @@ pub struct NodeVarConstCall {
     /// Set by the analyzer when `name` is a user function used as a value: its
     /// analyzer index and its `function<…>` type.
     pub function: Option<(u16, TypeValue)>,
+    /// Set by the analyzer when `name` is a local `var`: the key of its symbol (see
+    /// [`crate::core::simplify`]).
+    pub local_key: Option<(usize, u32)>,
 }
 
 impl NodeVarConstCall {
@@ -24,6 +27,7 @@ impl NodeVarConstCall {
         Self {
             name,
             function: None,
+            local_key: None,
         }
     }
 
@@ -144,6 +148,11 @@ impl NodeVarConstCall {
         info.associated_type = sym.var_type.clone();
         if analyzer.is_known_non_null(&sym) {
             info.associated_type.is_nullable = false;
+        }
+        if !sym.is_const && !sym.is_global && !sym.is_parameter {
+            let key = (analyzer.current_module, sym.position.start);
+            self.local_key = Some(key);
+            *analyzer.local_uses.entry(key).or_default() += 1;
         }
         if sym.is_const
             && let Some(cv) = sym.const_value {

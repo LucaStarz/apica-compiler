@@ -1,7 +1,8 @@
 //! What each turn of a loop computes again although it never changes: the constant lists and
-//! dicts, and the expressions whose variables the loop does not modify.
+//! dicts, and the expressions whose variables the loop does not modify. Also what a statement
+//! computes several times, once is enough.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
 use apica_common::utils::InternalError;
 use crate::core::analyzer::Analyzer;
@@ -120,6 +121,62 @@ impl<'a> Emitter<'a> {
             self.hoisted.push(HoistedValue { key, entry });
         }
         Ok(outer)
+    }
+
+    /// Computes once, before `statement`, the expressions that it computes several times, when
+    /// that costs less: they cannot fail, the statement always computes them and changes nothing
+    /// they read. Returns what [`Self::end_hoisting`] needs.
+    pub fn hoist_common(&mut self, statement: &Node) -> Result<usize, InternalError> {
+        let outer = self.hoisted.len();
+        let target = statement.effective();
+        // The loops compute theirs before them; the globals are never given back.
+        if self.is_global_scope
+            || matches!(
+                target.content,
+                NodeContent::While(_)
+                    | NodeContent::For(_)
+                    | NodeContent::Foreach(_)
+                    | NodeContent::Compound(_)
+                    | NodeContent::FunctionDecl(_)
+                    | NodeContent::Entrypoint(_)
+                    | NodeContent::TryCatch(_)
+            )
+        {
+            return Ok(outer);
+        }
+        let writes = LoopWrites::of(&[target]);
+        let mut always = Vec::new();
+        self.collect_invariants(target, &writes, &mut always);
+        if always.is_empty() {
+            return Ok(outer);
+        }
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        self.count_operations(target, &mut counts);
+        for value in always {
+            let Some(key) = self.value_key(value).filter(|key| !self.hoisted.iter().any(|h| h.key == *key)) else {
+                continue;
+            };
+            let (uses, cost) = (counts.get(&key).copied().unwrap_or(0), operation_cost(value));
+            // Computed `uses` times, or once, stored, then loaded `uses` times.
+            if uses * cost <= cost + 1 + uses {
+                continue;
+            }
+            value.emit_value(self)?;
+            let entry = self.store_temporary()?;
+            self.hoisted.push(HoistedValue { key, entry });
+        }
+        Ok(outer)
+    }
+
+    /// Counts the operations of `node`, by what they compute.
+    fn count_operations(&self, node: &Node, counts: &mut HashMap<String, usize>) {
+        let target = node.effective();
+        if is_operation(target)
+            && let Some(key) = self.value_key(target)
+        {
+            *counts.entry(key).or_default() += 1;
+        }
+        live_children(target, &mut |child| self.count_operations(child, counts));
     }
 
     pub fn end_hoisting(&mut self, outer: usize) {
@@ -335,4 +392,25 @@ fn constant_key(node: &Node) -> Option<String> {
         }
         _ => return None,
     })
+}
+
+/// Rough number of instructions that computing `node` runs: the variables and the constants are
+/// read by the instructions that use them, a call costs more.
+fn operation_cost(node: &Node) -> usize {
+    let target = node.effective();
+    let own = match &target.content {
+        NodeContent::Literal(_) | NodeContent::VarConstCall(_) | NodeContent::Parameter(_) => 0,
+        NodeContent::PackageCall(_) => 4,
+        NodeContent::BinaryOp(op)
+            if op.field_index.is_none()
+                && op.operator == TokenKind::Dot
+                && matches!(op.right.as_deref().map(|right| &right.content), Some(NodeContent::FunctionCall(_))) =>
+        {
+            4
+        }
+        _ => 1,
+    };
+    let mut total = own;
+    live_children(target, &mut |child| total += operation_cost(child));
+    total
 }

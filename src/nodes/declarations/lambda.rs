@@ -163,7 +163,7 @@ impl NodeLambda {
         };
         emitter.write_op(ApicaBytecode::Lambda)?;
         emitter.write_type_value(signature)?;
-        let body_patch = emitter.emit_jump_placeholder()?;
+        let body_patch = emitter.emit_length_placeholder()?;
 
         let start = emitter.current_offset();
         let outer = emitter.enter_function_body();

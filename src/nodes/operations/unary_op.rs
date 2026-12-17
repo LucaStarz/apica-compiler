@@ -69,6 +69,13 @@ impl NodeUnaryOperation {
                 }
         }
 
+        // `!(a < b)` is `a >= b`, `!(a == b && c)` is `a != b || !c`.
+        if self.operator == TokenKind::Bang
+            && let Some(negation) = negation(&self.operand)
+        {
+            return negation.emit(emitter);
+        }
+
         // `!!ready`
         if self.operator == TokenKind::Bang
             && let NodeContent::UnaryOp(inner) = &self.operand.content
@@ -293,4 +300,70 @@ impl NodeUnaryOperation {
         };
         Ok(())
     }
+}
+/// The operator whose result is the opposite of `operator` on values of these types: `>=` for
+/// `<` on integers or characters (not on floats: a comparison with NaN is always false).
+fn opposite_comparison(operator: TokenKind, left: &TypeValue, right: &TypeValue) -> Option<TokenKind> {
+    use TypeBytecode as T;
+    let is_ordered = |ty: &TypeValue| !ty.is_nullable && matches!(ty.kind, T::Int | T::UnsignedInt | T::Char);
+    match operator {
+        TokenKind::EqualsEquals => return Some(TokenKind::BangEquals),
+        TokenKind::BangEquals => return Some(TokenKind::EqualsEquals),
+        _ => {}
+    }
+    if !is_ordered(left) || !is_ordered(right) || (left.kind == T::Char) != (right.kind == T::Char) {
+        return None;
+    }
+    Some(match operator {
+        TokenKind::Less => TokenKind::GreaterEquals,
+        TokenKind::LessEquals => TokenKind::Greater,
+        TokenKind::Greater => TokenKind::LessEquals,
+        TokenKind::GreaterEquals => TokenKind::Less,
+        _ => return None,
+    })
+}
+
+/// `!node` written without `!`, when it costs no more: a comparison turned over, the operand
+/// of a `!` on a `bool!`, or `&&` and `||` whose operands can both be turned over.
+pub(crate) fn negation(node: &Node) -> Option<Node> {
+    let target = node.effective();
+    if node.info.coerce_to.is_some() {
+        return None;
+    }
+    let content = match &target.content {
+        NodeContent::UnaryOp(inner) if inner.operator == TokenKind::Bang => {
+            let ty = &inner.operand.effective().info.associated_type;
+            return (ty.kind == TypeBytecode::Bool && !ty.is_nullable).then(|| (*inner.operand).clone());
+        }
+        NodeContent::BinaryOp(binary) => {
+            let right = binary.right.as_deref()?;
+            match binary.operator {
+                TokenKind::AmpersandAmpersand | TokenKind::PipePipe => {
+                    let operator = if binary.operator == TokenKind::AmpersandAmpersand {
+                        TokenKind::PipePipe
+                    } else {
+                        TokenKind::AmpersandAmpersand
+                    };
+                    NodeContent::BinaryOp(crate::nodes::operations::binary_op::NodeBinaryOperation {
+                        operator,
+                        left: Box::new(negation(&binary.left)?),
+                        right: Some(Box::new(negation(right)?)),
+                        ..binary.clone()
+                    })
+                }
+                operator => {
+                    let left_type = &binary.left.effective().info.associated_type;
+                    let right_type = &right.effective().info.associated_type;
+                    NodeContent::BinaryOp(crate::nodes::operations::binary_op::NodeBinaryOperation {
+                        operator: opposite_comparison(operator, left_type, right_type)?,
+                        ..binary.clone()
+                    })
+                }
+            }
+        }
+        _ => return None,
+    };
+    let mut negated = Node::create(content, target.position);
+    negated.info.associated_type = target.info.associated_type.clone();
+    Some(negated)
 }

@@ -262,6 +262,23 @@ impl NodeBinaryOperation {
         is_neutral.then_some((operand, false))
     }
 
+    /// Whether this is a cast to the type the value already has: `x as int!` on an `int!`.
+    pub(crate) fn is_needless_cast(&self) -> bool {
+        if self.operator != TokenKind::As || self.left.info.coerce_to.is_some() {
+            return false;
+        }
+        let Some(NodeContent::Literal(NodeLiteral { value: Value::Type(target) })) =
+            self.right.as_deref().map(|right| &right.effective().content)
+        else {
+            return false;
+        };
+        let source = &self.left.effective().info.associated_type;
+        target.enum_name.is_none()
+            && !matches!(source.kind, TypeBytecode::Any | TypeBytecode::Null)
+            && TypeValue { is_nullable: target.is_nullable, ..source.clone() } == **target
+            && (target.is_nullable || !source.is_nullable)
+    }
+
     /// Opcode of the operation of a compound assignment.
     fn compound_arithmetic_op(op: TokenKind) -> ApicaBytecode {
         operation_opcode(op).unwrap_or(ApicaBytecode::Add)
@@ -512,6 +529,10 @@ impl NodeBinaryOperation {
             }
         }
 
+        // `x as int!` on an `int!` gives `x`.
+        if self.is_needless_cast() {
+            return self.left.emit(emitter);
+        }
         if let Some(operator) = operation_opcode(self.operator) {
             return emitter.emit_operation(operator, &self.left, right);
         }

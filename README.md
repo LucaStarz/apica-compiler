@@ -325,6 +325,20 @@ None of this changes what a program does:
   `x += 2` are one instruction each;
 - `x * 1`, `x / 1`, `x + 0`, `x - 0`, `!!b`, `b == true` and `b == false` are replaced with `x`,
   `b` or `!b` when the type of the result stays the same.
+- a variable that is never changed after its declaration is replaced with its value, and the
+  operations on known values, calls to plain functions included, are computed by the compiler;
+- a value written to a variable that is never read afterwards is not written, and a variable that
+  is not needed any more is not declared;
+- a calculation done several times in one statement (`x * y + x * y`) is done once, when it is
+  worth it;
+- `!(a < b)` is written `a >= b` on integers and characters (not on floats, because of NaN), and
+  `!(a && b)` is written `!a || !b` when both sides can be negated;
+- a jump that lands on another jump goes straight to the end, and the statements that end every
+  branch of an `if` are written once, after it;
+- a `foreach` over a small constant range, with a short body and no `break` or `continue`, is
+  written turn by turn, without the loop;
+- with `--release`, a function called only once is replaced with its body;
+- `x as int!` on an `int!` is `x`, and the scopes of the blocks no longer cost an instruction.
 
 ### Leaving a `try`
 

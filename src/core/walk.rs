@@ -260,3 +260,101 @@ pub fn single_statement(body: &Node) -> Option<&Node> {
         _ => None,
     }
 }
+
+/// The node whose code is emitted for `node`: the one the analyzer replaced it with, if any.
+pub fn effective_mut(node: &mut Node) -> &mut Node {
+    match node.info.optimized_result {
+        Some(ref mut replacement) => replacement,
+        None => node,
+    }
+}
+
+/// Calls `visit` on the direct children of the code emitted for `node` (see [`effective_mut`]),
+/// the code that never runs included.
+pub fn children_mut(node: &mut Node, visit: &mut dyn FnMut(&mut Node)) {
+    match &mut effective_mut(node).content {
+        NodeContent::IfElse(n) => {
+            visit(&mut n.condition);
+            visit(&mut n.if_body);
+            n.else_body.iter_mut().for_each(|body| visit(body));
+        }
+        NodeContent::Switch(n) => {
+            visit(&mut n.value);
+            for case in &mut n.cases {
+                case.values.iter_mut().for_each(&mut *visit);
+                visit(&mut case.body);
+            }
+            n.default_body.iter_mut().for_each(|body| visit(body));
+        }
+        NodeContent::While(n) => {
+            visit(&mut n.condition);
+            visit(&mut n.body);
+        }
+        NodeContent::For(n) => {
+            n.init.iter_mut().for_each(|init| visit(init));
+            visit(&mut n.condition);
+            visit(&mut n.body);
+            n.end.iter_mut().for_each(|end| visit(end));
+        }
+        NodeContent::Foreach(n) => {
+            visit(&mut n.collection);
+            n.range_end.iter_mut().for_each(|end| visit(end));
+            visit(&mut n.body);
+        }
+        NodeContent::Compound(n) => n.nodes.iter_mut().for_each(visit),
+        NodeContent::TernaryOp(n) => {
+            visit(&mut n.condition);
+            visit(&mut n.true_expression);
+            visit(&mut n.false_expression);
+        }
+        NodeContent::PackageCall(n) => visit(&mut n.next),
+        NodeContent::FunctionCall(n) => {
+            n.callee.iter_mut().for_each(|callee| visit(callee));
+            match &mut n.compiled_args {
+                Some(args) => {
+                    for arg in args {
+                        match arg {
+                            CompiledArg::Single(value) | CompiledArg::Default(value) => visit(value),
+                            CompiledArg::Variadic { items, .. } => items.iter_mut().for_each(&mut *visit),
+                        }
+                    }
+                }
+                None => n.parameters.iter_mut().for_each(visit),
+            }
+        }
+        NodeContent::Return(n) => n.expression.iter_mut().for_each(|value| visit(value)),
+        NodeContent::Throw(n) => visit(&mut n.expression),
+        NodeContent::TryCatch(n) => {
+            visit(&mut n.try_body);
+            n.catches.iter_mut().for_each(|clause| visit(&mut clause.body));
+            n.finally_body.iter_mut().for_each(|body| visit(body));
+        }
+        NodeContent::UnaryOp(n) => visit(&mut n.operand),
+        NodeContent::BinaryOp(n) => {
+            visit(&mut n.left);
+            let is_member = matches!(n.operator, TokenKind::Dot | TokenKind::QuestionDot);
+            if let Some(right) = n.right.as_deref_mut()
+                && (!is_member || matches!(right.content, NodeContent::FunctionCall(_)))
+            {
+                visit(right);
+            }
+        }
+        NodeContent::Entrypoint(n) => visit(&mut n.body),
+        NodeContent::GlobalScope(n) => visit(&mut n.contained),
+        NodeContent::VarConstDecl(n) => n.expression.iter_mut().for_each(|value| visit(value)),
+        NodeContent::Parameter(n) => visit(&mut n.expression),
+        NodeContent::FunctionDecl(n) => {
+            if let Some(layout) = n.member.as_mut().and_then(|member| member.instance.as_mut()) {
+                layout.fields.iter_mut().filter_map(|(_, value)| value.as_mut()).for_each(&mut *visit);
+            }
+            visit(&mut n.body);
+        }
+        NodeContent::Lambda(n) => visit(&mut n.body),
+        NodeContent::ListLiteral(n) => n.items.iter_mut().for_each(visit),
+        NodeContent::DictLiteral(n) => n.entries.iter_mut().for_each(|(key, value)| {
+            visit(key);
+            visit(value);
+        }),
+        _ => {}
+    }
+}

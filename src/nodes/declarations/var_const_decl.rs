@@ -18,6 +18,9 @@ pub struct NodeVarConstDeclaration {
     pub value_type: Option<TypeSpec>,
     pub expression: Option<Box<Node>>,
     pub is_used: bool,
+    /// Set by the analyzer on a local `var`: the key of its symbol (see
+    /// [`crate::core::simplify`]).
+    pub local_key: Option<(usize, u32)>,
     /// `export var` / `export const`: visible from the files importing this one.
     pub is_exported: bool,
     /// Set for the `static` attributes of a structure.
@@ -152,6 +155,14 @@ impl NodeVarConstDeclaration {
                     if let NodeContent::Literal(lit) = &expr.effective().content {
                         folded_const = Some(lit.value.clone());
                     }
+                } else if analyzer.current_scope != analyzer.global_scope
+                    && self.member.is_none()
+                    && expr.info.coerce_to.is_none()
+                    && let NodeContent::Literal(lit) = &expr.effective().content
+                    && crate::core::folding::is_writable(&lit.value)
+                {
+                    // Kept for the uses of the variable, if nothing ever changes it.
+                    folded_const = Some(lit.value.clone());
                 }
             }
         }
@@ -180,6 +191,9 @@ impl NodeVarConstDeclaration {
         }
         if let Some(member) = &self.member {
             analyzer.set_static_type(&member.struct_name, &self.name, &inferred_type);
+        }
+        if !self.is_const && self.member.is_none() && analyzer.current_scope != analyzer.global_scope {
+            self.local_key = Some((analyzer.current_module, pos.start));
         }
         analyzer.declare_symbol(
             pos,

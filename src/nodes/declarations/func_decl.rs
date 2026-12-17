@@ -144,6 +144,10 @@ impl NodeFunctionDeclaration {
         self.body.analyze(analyzer)?;
         if self.is_const {
             crate::core::const_eval::check_body(&self.body, analyzer);
+        }
+        // A plain function may also be computed when its arguments are known (see
+        // `NodeFunctionCall::compute_const_call`).
+        if self.is_const || (self.member.is_none() && !self.params.iter().any(|param| param.is_variadic)) {
             analyzer.const_functions.insert(
                 self.func_index,
                 crate::core::const_eval::ConstFunction::of(self, func_sym.return_type.clone()),
@@ -213,7 +217,7 @@ impl NodeFunctionDeclaration {
         }
 
         emitter.write_op(ApicaBytecode::Jump)?;
-        let skip_patch = emitter.emit_jump_placeholder()?;
+        let skip_patch = emitter.emit_length_placeholder()?;
 
         let start_offset = emitter.current_offset();
         emitter.register_function(self.func_index, start_offset);
