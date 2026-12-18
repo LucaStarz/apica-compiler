@@ -1,7 +1,6 @@
 //! Branches that are the same, never chosen or empty, and errors that are hidden.
 
-use crate::core::analyzer::Analyzer;
-use crate::core::effects;
+use crate::core::analyzer::{Analyzer, effects};
 use crate::core::walk::{is_empty_block, is_repeatable, is_same, span};
 use crate::nodes::control_flow::if_else::NodeIfElse;
 use crate::nodes::control_flow::try_catch::CatchClause;

@@ -1119,16 +1119,18 @@ enum Door {
 
 ## Pipeline
 
-| Stage    | File                   | Role                                                                 |
-| -------- | ---------------------- | -------------------------------------------------------------------- |
-| Lexer    | `src/core/lexer.rs`    | Turns source text into tokens (UTF-8 aware)                          |
-| Parser   | `src/core/parser.rs`   | Builds the AST (`src/nodes/`) and reports syntax errors              |
-| Program  | `src/core/program.rs`  | Loads the imported files, dependencies first                         |
-| Analyzer | `src/core/analyzer.rs` | Scopes, types, mandatory blocks, unused symbols, constant folding    |
-| Lints    | `src/core/lints/`      | Suspicious code: comparisons, branches, loops, recursion, references |
-| Emitter  | `src/core/emitter.rs`  | Writes the `.apb` bytecode                                           |
-| Docs     | `src/core/docs/`       | Reads the documentation comments, writes the page of `apic doc`      |
-| LSP      | `src/core/lsp/`        | Diagnostics, hover, completion and semantic tokens over stdio        |
+| Stage     | Folder                    | Role                                                                 |
+| --------- | ------------------------- | -------------------------------------------------------------------- |
+| Lexer     | `src/core/syntax/lexer/`  | Turns source text into tokens (UTF-8 aware)                          |
+| Parser    | `src/core/syntax/parser/` | Builds the AST (`src/nodes/`) and reports syntax errors              |
+| Program   | `src/core/program/`       | Loads the imported files, dependencies first                         |
+| Analyzer  | `src/core/analyzer/`      | Scopes, types, mandatory blocks, unused symbols                      |
+| Lints     | `src/core/lints/`         | Suspicious code: comparisons, branches, loops, recursion, references |
+| Optimizer | `src/core/optimizer/`     | Constant folding, inlining, loop invariants, simplifications         |
+| Emitter   | `src/core/emitter/`       | Writes the `.apb` bytecode                                           |
+| Commands  | `src/core/commands/`      | The commands of `apic` and their tests                               |
+| Docs      | `src/core/docs/`          | Reads the documentation comments, writes the page of `apic doc`      |
+| LSP       | `src/core/lsp/`           | Diagnostics, hover, completion and semantic tokens over stdio        |
 
 ## Language server
 

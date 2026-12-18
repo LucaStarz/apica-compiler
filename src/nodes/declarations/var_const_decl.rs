@@ -3,7 +3,7 @@ use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
 use apica_common::utils::InternalError;
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
-use crate::core::structures::CurrentMember;
+use crate::core::analyzer::structures::CurrentMember;
 use crate::nodes::declarations::structure::StaticInfo;
 use crate::nodes::operations::certain_errors::KnownContent;
 use crate::nodes::node::{Node, NodeContent, NodeInfo};
@@ -19,7 +19,7 @@ pub struct NodeVarConstDeclaration {
     pub expression: Option<Box<Node>>,
     pub is_used: bool,
     /// Set by the analyzer on a local `var`: the key of its symbol (see
-    /// [`crate::core::simplify`]).
+    /// [`crate::core::optimizer::simplify`]).
     pub local_key: Option<(usize, u32)>,
     /// `export var` / `export const`: visible from the files importing this one.
     pub is_exported: bool,
@@ -156,7 +156,7 @@ impl NodeVarConstDeclaration {
                     && self.member.is_none()
                     && expr.info.coerce_to.is_none()
                     && let NodeContent::Literal(lit) = &expr.effective().content
-                    && crate::core::folding::is_writable(&lit.value)
+                    && crate::core::optimizer::folding::is_writable(&lit.value)
                 {
                     // Kept for the uses of the variable, if nothing ever changes it.
                     folded_const = Some(lit.value.clone());

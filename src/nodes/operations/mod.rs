@@ -1,5 +1,5 @@
-pub mod certain_errors;
 pub mod binary_op;
+pub mod certain_errors;
 pub mod ternary_op;
 pub mod unary_op;pub mod member_access;
 pub mod operand_types;

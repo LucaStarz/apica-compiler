@@ -2,15 +2,16 @@ use std::io::Write;
 use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
 use apica_common::utils::InternalError;
 use apica_common::values::TypeValue;
-use crate::core::analyzer::Analyzer;
+use crate::core::analyzer::{Analyzer, flow};
 use crate::core::emitter::Emitter;
-use crate::core::flow;
 use crate::core::lints::recursion;
+use crate::nodes::declarations::structure::{
+    INSTANCE_SLOT_NAME, InstanceLayout, MemberKind, THIS_NAME, display_name,
+};
 use crate::nodes::node::{Node, NodeInfo};
 use crate::utils::indent::calculate_indent;
 use crate::utils::position::Position;
 use crate::utils::type_spec::TypeSpec;
-use crate::nodes::declarations::structure::{display_name, InstanceLayout, MemberKind, INSTANCE_SLOT_NAME, THIS_NAME};
 
 #[derive(Debug, Clone)]
 pub struct FunctionParam {
@@ -143,14 +144,14 @@ impl NodeFunctionDeclaration {
 
         self.body.analyze(analyzer)?;
         if self.is_const {
-            crate::core::const_eval::check_body(&self.body, analyzer);
+            crate::core::optimizer::const_eval::check_body(&self.body, analyzer);
         }
         // A plain function may also be computed when its arguments are known (see
         // `NodeFunctionCall::compute_const_call`).
         if self.is_const || (self.member.is_none() && !self.params.iter().any(|param| param.is_variadic)) {
             analyzer.const_functions.insert(
                 self.func_index,
-                crate::core::const_eval::ConstFunction::of(self, func_sym.return_type.clone()),
+                crate::core::optimizer::const_eval::ConstFunction::of(self, func_sym.return_type.clone()),
             );
         }
         analyzer.in_const_function = prev_in_const;

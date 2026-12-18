@@ -1,8 +1,7 @@
 use std::io::Write;
 use apica_common::utils::InternalError;
-use crate::core::analyzer::Analyzer;
+use crate::core::analyzer::{Analyzer, flow};
 use crate::core::emitter::Emitter;
-use crate::core::flow;
 use crate::core::walk::span;
 use crate::nodes::node::{Node, NodeContent, NodeInfo};
 use crate::utils::indent::calculate_indent;

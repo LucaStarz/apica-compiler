@@ -20,7 +20,7 @@ dependencies = [
 [[package]]
 name = "apica-common"
 version = "0.14.0"
-source = "git+https://github.com/LucaStarz/apica-common.git?tag=v0.14.0#3c8ca10a040ffa745b6439650acf1407ef44acf6"
+source = "git+https://github.com/LucaStarz/apica-common.git?tag=v0.14.0#3d05a6cbd3685a8598e55fe4690add9c86f37b54"
 dependencies = [
  "miniz_oxide",
  "regex",

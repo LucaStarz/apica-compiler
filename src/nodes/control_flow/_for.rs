@@ -154,7 +154,7 @@ impl NodeFor {
         let variable = initial.as_ref().map(|(name, value)| (*name, value));
         let first = Self::first_value(&self.condition, variable);
         self.never_runs = first.is_some_and(|value| !boolean_state(&value));
-        let when_true = crate::core::narrowing::non_null_facts(&self.condition, true);
+        let when_true = crate::core::analyzer::narrowing::non_null_facts(&self.condition, true);
         let never_runs = self.never_runs;
         analyzer.with_non_null(&when_true, |analyzer| {
             analyzer.analyze_branch(never_runs, |analyzer| analyzer.analyze_statement(&mut self.body))

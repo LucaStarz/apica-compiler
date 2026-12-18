@@ -2,12 +2,12 @@
 //! (`text.split(",")`, `list.contains(x)`, `dict.keys()`…): typed against the receiver.
 
 use apica_common::bytecodes::{BuiltinMethodBytecode, TypeBytecode};
-use apica_common::operations::methods::receivers;
+use apica_common::operations::builtins::methods::receivers;
 use apica_common::operations::repr_type;
 use apica_common::utils::InternalError;
 use apica_common::values::TypeValue;
 use crate::core::analyzer::Analyzer;
-use crate::core::folding;
+use crate::core::optimizer::folding;
 use crate::nodes::node::{Node, NodeContent, NodeInfo};
 use crate::nodes::operations::binary_op::NodeBinaryOperation;
 use crate::nodes::operations::place_methods::{CallbackResult, Expected, check_method_arguments, is_sortable};

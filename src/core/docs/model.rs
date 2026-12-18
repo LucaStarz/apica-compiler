@@ -2,7 +2,7 @@
 //! that document them.
 
 use crate::core::docs::comment::{Comments, DocComment};
-use crate::core::lexer::Lexer;
+use crate::core::syntax::lexer::Lexer;
 use crate::core::program::{Module, Program, ProgramAnalysis};
 use crate::nodes::declarations::data::NodeDataContent;
 use crate::nodes::declarations::func_decl::{FunctionParam, NodeFunctionDeclaration};

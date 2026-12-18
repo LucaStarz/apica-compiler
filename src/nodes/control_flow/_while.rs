@@ -1,9 +1,8 @@
 use std::io::Write;
 use apica_common::bytecodes::TypeBytecode;
 use apica_common::utils::InternalError;
-use crate::core::analyzer::Analyzer;
+use crate::core::analyzer::{Analyzer, flow};
 use crate::core::emitter::Emitter;
-use crate::core::flow;
 use crate::core::lints::loops;
 use crate::core::walk::{contains, span};
 use crate::nodes::node::{Node, NodeContent, NodeInfo};
@@ -94,7 +93,7 @@ impl NodeWhile {
         }
         analyzer.analyze_condition(&mut self.condition)?;
         let never_runs = self.never_runs();
-        let when_true = crate::core::narrowing::non_null_facts(&self.condition, true);
+        let when_true = crate::core::analyzer::narrowing::non_null_facts(&self.condition, true);
         analyzer.with_non_null(&when_true, |analyzer| {
             analyzer.analyze_branch(never_runs, |analyzer| analyzer.analyze_statement(&mut self.body))
         })?;

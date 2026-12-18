@@ -2,13 +2,13 @@
 //! `dict.remove(key)`…): typed against the receiver, called on a place.
 
 use apica_common::bytecodes::{ApicaBytecode, BuiltinMethodBytecode, TypeBytecode};
-use apica_common::operations::methods::receivers;
+use apica_common::operations::builtins::methods::receivers;
 use apica_common::operations::repr_type;
 use apica_common::utils::InternalError;
 use apica_common::values::TypeValue;
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
-use crate::core::structures::PlaceRoot;
+use crate::core::analyzer::structures::PlaceRoot;
 use crate::nodes::declarations::structure::display_name;
 use crate::nodes::node::{Node, NodeContent, NodeInfo};
 use crate::nodes::operations::binary_op::NodeBinaryOperation;

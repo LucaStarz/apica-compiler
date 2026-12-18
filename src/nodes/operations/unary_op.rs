@@ -5,7 +5,7 @@ use apica_common::values::{TypeValue, Value};
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
 use crate::core::lints::constant_references::ConstantReference;
-use crate::core::structures::PlaceRoot;
+use crate::core::analyzer::structures::PlaceRoot;
 use crate::nodes::operations::binary_op::NodeBinaryOperation;
 use crate::nodes::literals::literal::NodeLiteral;
 use crate::nodes::node::{Node, NodeContent, NodeInfo};

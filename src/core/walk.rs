@@ -1,6 +1,6 @@
 //! Visits the nodes of an analyzed program.
 
-use crate::core::flow;
+use crate::core::analyzer::flow;
 use crate::nodes::calls::func_call::{CompiledArg, NodeFunctionCall};
 use crate::nodes::node::{Node, NodeContent};
 use crate::utils::position::Position;

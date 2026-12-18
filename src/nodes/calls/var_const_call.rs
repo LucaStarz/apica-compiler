@@ -17,7 +17,7 @@ pub struct NodeVarConstCall {
     /// analyzer index and its `function<…>` type.
     pub function: Option<(u16, TypeValue)>,
     /// Set by the analyzer when `name` is a local `var`: the key of its symbol (see
-    /// [`crate::core::simplify`]).
+    /// [`crate::core::optimizer::simplify`]).
     pub local_key: Option<(usize, u32)>,
 }
 

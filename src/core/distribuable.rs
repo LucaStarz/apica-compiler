@@ -2,13 +2,13 @@
 //! `<NAME>.apb`, and its asset directories. `NAME` is the name of the `.apd` file: the
 //! system installs the archive into `apps/<NAME>/`, as `apps/APICA_MENU/APICA_MENU.apb`.
 
-use apica_common::constants::files::{BYTECODE_EXTENSION, bytecode_file_name};
+use std::{fs, io};
 use std::collections::HashSet;
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::fs::File;
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
-use zip::CompressionMethod;
-use zip::ZipWriter;
+use apica_common::constants::system::files::{BYTECODE_EXTENSION, bytecode_file_name};
+use zip::{CompressionMethod, ZipWriter};
 use zip::write::SimpleFileOptions;
 
 /// What `pack` put in the archive.

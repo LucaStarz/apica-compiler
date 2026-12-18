@@ -1,21 +1,22 @@
 use std::io::Write;
 use apica_common::bytecodes::{ApicaBytecode, BuiltinFunctionBytecode, TypeBytecode};
-use apica_common::constants::files::BUILTIN_PACKAGE_NAME;
+use apica_common::constants::system::files::BUILTIN_PACKAGE_NAME;
 use apica_common::utils::InternalError;
+use apica_common::values::{TypeValue, Value};
 use crate::core::analyzer::Analyzer;
 use crate::core::emitter::Emitter;
-use crate::core::folding;
+use crate::core::optimizer::folding;
 use crate::core::walk::place_root;
-use crate::nodes::node::{Node, NodeContent, NodeInfo};
 use crate::nodes::literals::literal::NodeLiteral;
-use crate::utils::constants::builtin_functions::ReturnDetail;
+use crate::nodes::node::{Node, NodeContent, NodeInfo};
 use crate::utils::suggest;
-use crate::utils::constants::builtin_functions::{ALL_BUILTIN_NAMES, BUILTIN_CONSTANTS};
 use crate::utils::constants::{lookup_builtin_constant, lookup_builtin_function};
+use crate::utils::constants::builtin_functions::{
+    ALL_BUILTIN_NAMES, BUILTIN_CONSTANTS, ReturnDetail,
+};
+use crate::utils::indent::calculate_indent;
 use crate::utils::optimized::OptimizedResultModifier;
 use crate::utils::position::Position;
-use apica_common::values::{TypeValue, Value};
-use crate::utils::indent::calculate_indent;
 
 #[derive(Debug, Clone)]
 pub struct NodePackageCall {

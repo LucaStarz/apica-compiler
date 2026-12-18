@@ -5,9 +5,9 @@ use apica_common::operations::repr_type;
 use apica_common::utils::InternalError;
 use apica_common::values::{TypeValue, Value};
 use crate::core::analyzer::{Analyzer, Symbol};
-use crate::core::fused::{InlineOperand, operator_byte};
+use crate::core::emitter::fused::{InlineOperand, operator_byte};
 use crate::core::emitter::{Emitter, VariableEntry};
-use crate::core::structures::PlaceRoot;
+use crate::core::analyzer::structures::PlaceRoot;
 use crate::core::walk::span;
 use crate::nodes::literals::literal::NodeLiteral;
 use crate::nodes::node::{Node, NodeContent, NodeInfo};
@@ -326,7 +326,7 @@ impl NodeForeach {
 
         if self.is_known_empty() {
             analyzer.mark_unused_code(span(&self.body));
-            let is_repeat = self.variables.iter().any(|v| v.name.starts_with(crate::core::parser::loops::REPEAT_COUNTER));
+            let is_repeat = self.variables.iter().any(|v| v.name.starts_with(crate::core::syntax::parser::loops::REPEAT_COUNTER));
             let message = if is_repeat {
                 "This `repeat` runs 0 times: its body never runs and is not compiled".to_string()
             } else {

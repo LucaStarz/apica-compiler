@@ -43,8 +43,8 @@ impl NodeTernaryOperation {
     ) -> Result<(), InternalError> {
         analyzer.analyze_condition(&mut self.condition)?;
         let truth = self.condition.known_truth();
-        let when_true = crate::core::narrowing::non_null_facts(&self.condition, true);
-        let when_false = crate::core::narrowing::non_null_facts(&self.condition, false);
+        let when_true = crate::core::analyzer::narrowing::non_null_facts(&self.condition, true);
+        let when_false = crate::core::analyzer::narrowing::non_null_facts(&self.condition, false);
         analyzer.with_non_null(&when_true, |analyzer| {
             analyzer.analyze_branch(truth == Some(false), |analyzer| self.true_expression.analyze(analyzer))
         })?;
