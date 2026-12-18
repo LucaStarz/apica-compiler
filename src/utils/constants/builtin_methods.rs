@@ -1,5 +1,6 @@
 use apica_common::bytecodes::{BuiltinMethodBytecode, TypeBytecode};
 use apica_common::values::TypeValue;
+use crate::nodes::node::{Node, NodeContent};
 use crate::utils::suggest;
 
 #[derive(Debug, Clone, Copy)]
@@ -32,6 +33,31 @@ const fn method(
     params: &'static str,
 ) -> BuiltinMethodInfo {
     BuiltinMethodInfo { bytecode, return_type, is_nullable, params }
+}
+
+/// The builtin method `receiver.name(parameters)` calls: `count` and `sort` given a function
+/// are `CountWhere` and `SortWith`.
+pub fn lookup_method_call(name: &str, parameters: &[Node]) -> Option<BuiltinMethodInfo> {
+    use BuiltinMethodBytecode as M;
+    use TypeBytecode as T;
+    let info = lookup_builtin_method(name)?;
+    let is_function = |parameter: &Node| match &parameter.content {
+        NodeContent::Parameter(p) => {
+            let expression = p.expression.effective();
+            matches!(expression.content, NodeContent::Lambda(_)) || expression.info.associated_type.kind == T::Function
+        }
+        _ => false,
+    };
+    Some(match (info.bytecode, parameters) {
+        (M::Count, [parameter]) if is_function(parameter) => method(M::CountWhere, T::UnsignedInt, false, "condition"),
+        (M::Sort, [_, ..]) => method(M::SortWith, T::Null, true, "compare"),
+        _ => info,
+    })
+}
+
+/// Whether the result of `method` depends on the random generator of the system.
+pub const fn is_random_method(method: BuiltinMethodBytecode) -> bool {
+    matches!(method, BuiltinMethodBytecode::RandomChoice | BuiltinMethodBytecode::Shuffled)
 }
 
 #[inline]
@@ -110,6 +136,43 @@ pub fn lookup_builtin_method(name: &str) -> Option<BuiltinMethodInfo> {
         "reduce" => method(M::Reduce, T::Any, true, "initial, function"),
         "zip" => method(M::Zip, T::List, false, "other, function"),
         "groupBy" => method(M::GroupBy, T::Dict, false, "key"),
+        "findIndex" => method(M::FindIndex, T::UnsignedInt, true, "condition"),
+        "findLast" => method(M::FindLast, T::Any, true, "condition"),
+        "removeWhere" => method(M::RemoveWhere, T::UnsignedInt, false, "condition"),
+        "removeValue" => method(M::RemoveValue, T::Bool, false, "value"),
+        "swap" => method(M::Swap, T::Null, true, "first, second"),
+        "getOr" => method(M::GetOr, T::Any, true, "index, default"),
+        "removeRange" => method(M::RemoveRange, T::Null, true, "start, end"),
+        "insertAll" => method(M::InsertAll, T::Null, true, "index, values"),
+        "reversed" => method(M::Reversed, T::Any, false, ""),
+        "sorted" => method(M::Sorted, T::List, false, ""),
+        "shuffled" => method(M::Shuffled, T::List, false, ""),
+        "union" => method(M::Union, T::List, false, "other"),
+        "intersect" => method(M::Intersect, T::List, false, "other"),
+        "except" => method(M::Except, T::List, false, "other"),
+        "resize" => method(M::Resize, T::Null, true, "length, value"),
+        "capitalize" => method(M::Capitalize, T::String, false, ""),
+        "toTitleCase" => method(M::ToTitleCase, T::String, false, ""),
+        "lines" => method(M::Lines, T::List, false, ""),
+        "words" => method(M::Words, T::List, false, ""),
+        "removePrefix" => method(M::RemovePrefix, T::String, false, "prefix"),
+        "removeSuffix" => method(M::RemoveSuffix, T::String, false, "suffix"),
+        "replaceFirst" => method(M::ReplaceFirst, T::String, false, "from, to"),
+        "isAlphanumeric" => method(M::IsAlphanumeric, T::Bool, false, ""),
+        "isUpper" => method(M::IsUpper, T::Bool, false, ""),
+        "isLower" => method(M::IsLower, T::Bool, false, ""),
+        "equalsIgnoreCase" => method(M::EqualsIgnoreCase, T::Bool, false, "text"),
+        "compare" => method(M::Compare, T::Int, false, "text"),
+        "codePoint" => method(M::CodePoint, T::UnsignedInt, false, ""),
+        "truncate" => method(M::Truncate, T::String, false, "length"),
+        "center" => method(M::Center, T::String, false, "width, fill"),
+        "matches" => method(M::Matches, T::Bool, false, "pattern"),
+        "findAll" => method(M::FindAll, T::List, false, "pattern"),
+        "next" => method(M::Next, T::UnsignedInt, false, ""),
+        "previous" => method(M::Previous, T::UnsignedInt, false, ""),
+        // Sets.
+        "add" => method(M::Add, T::Bool, false, "value"),
+        "isSubsetOf" => method(M::IsSubsetOf, T::Bool, false, "other"),
         _ => return None,
     };
     Some(info)
@@ -201,4 +264,40 @@ pub const ALL_BUILTIN_METHOD_NAMES: &[&str] = &[
     "reduce",
     "zip",
     "groupBy",
+    "findIndex",
+    "findLast",
+    "removeWhere",
+    "removeValue",
+    "swap",
+    "getOr",
+    "removeRange",
+    "insertAll",
+    "reversed",
+    "sorted",
+    "shuffled",
+    "union",
+    "intersect",
+    "except",
+    "resize",
+    "capitalize",
+    "toTitleCase",
+    "lines",
+    "words",
+    "removePrefix",
+    "removeSuffix",
+    "replaceFirst",
+    "isAlphanumeric",
+    "isUpper",
+    "isLower",
+    "equalsIgnoreCase",
+    "compare",
+    "codePoint",
+    "truncate",
+    "center",
+    "matches",
+    "findAll",
+    "next",
+    "previous",
+    "add",
+    "isSubsetOf",
 ];

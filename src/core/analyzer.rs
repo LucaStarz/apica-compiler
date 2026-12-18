@@ -104,6 +104,17 @@ pub const BUILTIN_ENUM_NAMES: &[&str] = &[
     TEXT_ALIGN_ENUM_NAME,
     BLEND_MODE_ENUM_NAME,
     EASING_ENUM_NAME,
+    "APICA::ScalingMode",
+    "APICA::CursorShape",
+    "APICA::InputDevice",
+    "APICA::MessageBoxKind",
+    "APICA::SoundGroup",
+    "APICA::Wave",
+    "APICA::AudioEffect",
+    "APICA::Direction",
+    "APICA::Weekday",
+    "APICA::Month",
+    "APICA::Color",
 ];
 
 #[derive(Debug, Clone)]
@@ -251,7 +262,7 @@ impl EnumSymbol {
         }
     }
 
-    /// `APICA::BlendMode`: `Alpha`, `Additive` and `Subtract`.
+    /// `APICA::BlendMode`: `Alpha`, `Additive`, `Subtract` and `Multiply`.
     pub fn builtin_blend_modes() -> Self {
         Self {
             name: BLEND_MODE_ENUM_NAME.to_string(),
@@ -291,6 +302,15 @@ impl EnumSymbol {
             Self::builtin_easings(),
         ]
             .into_iter()
+            .chain(apica_common::constants::enums::BUILTIN_ENUMS.iter().map(|builtin| Self {
+                name: builtin.name.to_string(),
+                position: None,
+                is_flag: false,
+                members: (builtin.members)()
+                    .into_iter()
+                    .map(|(name, value)| EnumMemberSymbol { name: name.to_string(), value, position: None })
+                    .collect(),
+            }))
             .map(|e| (e.name.clone(), e))
             .collect()
     }
@@ -1777,11 +1797,48 @@ impl<'a> Analyzer<'a> {
         }
     }
 
+    /// `[1, 2]` where a `set` is expected: converted into the set, its repeated elements
+    /// dropped. Whether `node` is such a list literal, now typed as the set.
+    pub fn list_literal_as_set(node: &mut Node, target: &TypeValue) -> bool {
+        if target.kind != TypeBytecode::Set || !matches!(node.effective().content, NodeContent::ListLiteral(_)) {
+            return false;
+        }
+        let source = node.effective().info.associated_type.clone();
+        if !crate::nodes::operations::binary_op::NodeBinaryOperation::cast_can_succeed(&source, target) {
+            return false;
+        }
+        let mut set = target.clone();
+        set.is_nullable = false;
+        node.info.coerce_to = Some(set.clone());
+        node.info.associated_type = set;
+        true
+    }
+
     /// Makes a value stored into a `target`-typed slot (declaration, argument, return)
     /// actually hold that numeric type: integer literals are `uint`, so without this
     /// `const x: int! = 0` would store a `uint` and `~x` would not be `-1`.
     /// Literals are converted at compile time; other values get a `Cast` when emitted.
+    /// A literal collection takes the types of its elements from the target: `[1, 2]` given to a
+    /// `list<int!>` holds `int`.
     pub fn coerce(node: &mut Node, target: &TypeValue) {
+        match &mut node.content {
+            NodeContent::ListLiteral(list) if target.kind == TypeBytecode::List => {
+                if let Some(element_type) = target.contained.first() {
+                    list.element_type = element_type.clone();
+                }
+                node.info.associated_type = target.clone();
+                return;
+            }
+            NodeContent::DictLiteral(dict) if target.kind == TypeBytecode::Dict => {
+                if let [key_type, value_type] = &target.contained[..] {
+                    dict.key_type = key_type.clone();
+                    dict.value_type = value_type.clone();
+                }
+                node.info.associated_type = target.clone();
+                return;
+            }
+            _ => {}
+        }
         // A value of unknown type (an element of a `list<any>`…) is checked when it is
         // stored: the conversion throws when it does not fit.
         if Self::needs_runtime_check(target, &node.effective().info.associated_type) {
@@ -2203,6 +2260,7 @@ impl<'a> Analyzer<'a> {
                 signature
             }
             Value::Struct(v) => TypeValue::structure(v.name.clone(), v.fields.is_none()),
+            Value::Set(v) => TypeValue::with_contained(TypeBytecode::Set, v.items.is_none(), vec![v.r#type.clone()]),
         }
     }
 

@@ -1,0 +1,92 @@
+specs {
+    id: "test_switch_tables",
+    title: "Test Switch Tables",
+    version: "1.0.0",
+    logger: true,
+}
+
+// Switches on four literals or more are emitted as one table lookup.
+
+func assertTrue(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+// Dense keys.
+func dense(value: int!): string! {
+    switch (value) {
+        case -2: return "minus two"
+        case 0, 1: return "small"
+        case 2: return "two"
+        case 3: return "three"
+        default: return "other"
+    }
+}
+
+// Keys too far apart for a dense table.
+func sparse(value: uint!): int! {
+    var result: int! = 0
+    switch (value) {
+        case 1: result = 1
+        case 1000: result = 2
+        case 1000000: result = 3
+        case 18446744073709551615: result = 4
+    }
+    return result
+}
+
+func word(value: string): int! {
+    switch (value) {
+        case "alpha": return 1
+        case "beta": return 2
+        case "gamma": return 3
+        case "": return 4
+        case null: return 5
+        default: return 0
+    }
+}
+
+func letter(value: char!): int! {
+    switch (value) {
+        case 'a': return 1
+        case 'b': return 2
+        case 'é': return 3
+        case '\n': return 4
+    }
+    return 0
+}
+
+entry init {
+    assertTrue(dense(-2) == "minus two", "negative key")
+    assertTrue(dense(0) == "small" && dense(1) == "small", "shared case")
+    assertTrue(dense(2) == "two", "middle key")
+    assertTrue(dense(3) == "three", "last key")
+    assertTrue(dense(-1) == "other" && dense(4) == "other" && dense(-100) == "other", "default")
+    assertTrue(sparse(1) == 1 && sparse(1000) == 2 && sparse(1000000) == 3, "sparse keys")
+    assertTrue(sparse(18446744073709551615) == 4, "largest key")
+    assertTrue(sparse(2) == 0, "sparse miss")
+    assertTrue(word("alpha") == 1 && word("beta") == 2 && word("gamma") == 3, "strings")
+    assertTrue(word("") == 4, "empty string")
+    assertTrue(word(null) == 5, "null")
+    assertTrue(word("delta") == 0 && word("Alpha") == 0, "string default")
+    var built = "gam"
+    built += "ma"
+    assertTrue(word(built) == 3, "built string")
+    assertTrue(letter('a') == 1 && letter('b') == 2 && letter('é') == 3 && letter('\n') == 4, "chars")
+    assertTrue(letter('c') == 0, "char miss")
+    // In a loop, every case and the fall to the default.
+    var total: int! = 0
+    for (var i = -3; i < 6; i++) {
+        switch (i) {
+            case 0: total += 1
+            case 1: total += 10
+            case 2: total += 100
+            case 3: total += 1000
+        }
+    }
+    assertTrue(total == 1111, "loop: " + total as string)
+    APICA::LognInfo("Switch table tests finished")
+    APICA::QuitApp()
+}
+
+entry update {}
+entry quit {}

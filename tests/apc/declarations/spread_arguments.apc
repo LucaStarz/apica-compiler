@@ -1,0 +1,55 @@
+specs {
+    id: "test_spread_arguments",
+    title: "Test Spread Arguments",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assertTrue(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func add3(a: int!, b: int!, c: int!): int! { return a * 100 + b * 10 + c }
+
+func total(first: int!, rest<int!>): int! {
+    var sum = first
+    foreach (const n in rest) sum += n
+    return sum
+}
+
+func scaled(factor: float!, x: float!, y: float!): float! { return factor * (x + y) }
+
+entry init {
+    const digits: list<int!>! = [1, 2, 3]
+    assertTrue(add3(...digits) == 123, "all the arguments")
+    const tail: list<int!>! = [5, 6]
+    assertTrue(add3(4, ...tail) == 456, "the last arguments")
+    assertTrue(total(1, ...digits) == 7, "variadic")
+    assertTrue(total(1, 2, ...digits, ...tail) == 20, "variadic, several spreads")
+    assertTrue(total(...[10]) == 10, "a literal list")
+    // Converted to the types of the parameters.
+    const numbers: list<int!>! = [2, 3]
+    assertTrue(scaled(2.0, ...numbers) == 10.0, "converted elements")
+    const pick: function<int!, int!, int!>! = lambda(a: int!, b: int!): int! { return a - b }
+    assertTrue(pick(...[9, 4]) == 5, "function values")
+    // Builtin functions.
+    const parts: list<string!>! = ["a", "b", "c"]
+    assertTrue(APICA::JoinPath(...parts) == "a/b/c", "variadic builtin: " + APICA::JoinPath(...parts))
+    assertTrue(APICA::JoinPath("root", ...parts) == "root/a/b/c", "variadic builtin after an argument")
+    const rect: list<float!>! = [0.0, 0.0, 10.0, 10.0]
+    assertTrue(APICA::DistanceToRect(13.0, 14.0, ...rect) == 5.0, "builtin")
+    APICA::LognInfo(...parts)
+    // Wrong lengths are found when the program runs.
+    var refused = 0
+    const short: list<int!>! = [1]
+    try { refused += add3(...short) } catch (e: ArgumentError) { refused++ }
+    const many: list<int!>! = [1, 2, 3, 4]
+    try { refused += add3(...many) } catch (e: ArgumentError) { refused++ }
+    const short_rect: list<float!>! = [1.0]
+    try { refused += APICA::DistanceToRect(1.0, 1.0, ...short_rect) as int! } catch (e: ArgumentError) { refused++ }
+    assertTrue(refused == 3, "wrong lengths: " + refused as string)
+    APICA::QuitApp()
+}
+
+entry update {}
+entry quit {}

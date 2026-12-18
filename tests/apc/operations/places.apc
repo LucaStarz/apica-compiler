@@ -1,0 +1,158 @@
+specs { id: "test_places", title: "Test Places", version: "1.0.0", logger: true }
+
+// Attributes and elements read and written where they are, and the operations on numbers of
+// known types.
+
+struct Point {
+    public var x: int! = 0
+    public var y: float! = 0.0
+    constructor(x: int!) { this.x = x }
+
+    public func move(dx: int!) {
+        this.x += dx
+        this.y = this.y + 0.5
+        this.x++
+    }
+}
+
+struct Body {
+    public var position: struct<Point>!
+    public var trail: list<int!>!
+    public var names: dict<string!, int!>!
+    public var parent: reference<struct<Point>!>
+    public var note: string
+    constructor() {
+        this.position = Point(1)
+        this.trail = [1, 2, 3]
+        this.names = ["a": 1]
+        this.parent = null
+        this.note = null
+    }
+
+    public func grow(by: int!) {
+        for (var i = 0; i < this.trail.length(); i++) this.trail[i] *= by
+        this.position.x = this.trail[0] + this.trail[-1]
+    }
+}
+
+var bodies: list<struct<Body>!>! = []
+var shared: list<int!>! = [1, 2, 3]
+global var calls: int! = 0
+
+func assertTrue(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func next(): int! {
+    calls++
+    return calls
+}
+
+// Changes the list whose element is being assigned.
+func extend(): int! {
+    shared.push(10)
+    return 7
+}
+
+func errorName(action: function<null>!): string! {
+    try {
+        action()
+    } catch (e) {
+        return e.name()
+    }
+    return "none"
+}
+
+entry init {
+    bodies.push(Body())
+    bodies.push(Body())
+    var i = 1
+
+    // Attributes of elements, elements of attributes.
+    bodies[i].position.x += 4
+    bodies[i].position.move(3)
+    assertTrue(bodies[1].position.x == 9 && bodies[0].position.x == 1, "attributes: " + bodies[1].position.x as string)
+    assertTrue(bodies[1].position.y == 0.5, "float attribute")
+    bodies[0].trail[2] = 30
+    bodies[0].trail[-3]--
+    assertTrue(bodies[0].trail == [0, 2, 30] as list<int!>! && bodies[1].trail[2] == 3, "elements of an attribute")
+    bodies[0].grow(2)
+    assertTrue(bodies[0].position.x == 60 && bodies[0].trail[1] == 4, "elements of this")
+    bodies[i - 1].note = "kept"
+    assertTrue(bodies[0].note == "kept" && bodies[1].note == null, "null attribute")
+
+    // Dicts: a new key, an existing one.
+    bodies[0].names["b"] = 5
+    bodies[0].names["a"] += 10
+    assertTrue(bodies[0].names["a"] == 11 && bodies[0].names["b"] == 5, "dict")
+    var counts: dict<int!, list<int!>!>! = [1: [1]]
+    counts[1][0] = 8
+    counts[2] = [4]
+    assertTrue(counts[1][0] + counts[2][0] == 12, "list in a dict")
+
+    // References on the way.
+    var origin = Point(5)
+    bodies[0].parent = &origin
+    bodies[0].parent.x += 2
+    assertTrue(origin.x == 7 && bodies[0].parent.x == 7, "through a reference")
+    const position = &bodies[1].position
+    position.x = 3
+    (*position).x *= 2
+    assertTrue(bodies[1].position.x == 6, "reference to an attribute")
+    const trail = &bodies[1].trail
+    (*trail)[0] = 9
+    (*trail)[1] += 1
+    assertTrue(bodies[1].trail[0] == 9 && (*trail)[1] == 3, "reference to a list")
+
+    // An index is evaluated once, before the value.
+    var grid: list<list<int!>!>! = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+    grid[next()][next()] = next()
+    assertTrue(calls == 3 && grid[1][2] == 3, "order of the indexes")
+    grid[next() - 4][1] += 6
+    assertTrue(calls == 4 && grid[0][1] == 6, "index evaluated once")
+    i = 0
+    grid[2][i] = ++i
+    assertTrue(grid[2][0] == 1, "index read before the value changes it")
+    shared[0] = extend()
+    assertTrue(shared.length() == 4 && shared[0] == 7, "the value changes the list: " + shared.length() as string)
+
+    // Copies stay apart.
+    var copy = bodies[1]
+    copy.position.x = 100
+    copy.trail[0] = 100
+    assertTrue(bodies[1].position.x == 6 && bodies[1].trail[0] == 9, "copy")
+
+    // Errors, which change nothing.
+    assertTrue(errorName(lambda() { shared[99] = 1 }) == "IndexOutOfBoundsError", "index too large")
+    assertTrue(errorName(lambda() { shared[99] += 1 }) == "IndexOutOfBoundsError", "update out of the list")
+    assertTrue(errorName(lambda() { bodies[0].names["z"] += 1 }) == "KeyError", "missing key")
+    assertTrue(errorName(lambda() { bodies[1].parent.x = 1 }) == "NullOperationError", "null reference")
+    assertTrue(errorName(lambda() { shared[0] %= shared[0] - shared[0] }) == "ZeroDivisionError", "division by zero")
+    assertTrue(shared[0] == 7, "unchanged after an error")
+
+    // Numbers of known types.
+    var small: uint! = 3
+    small += 0
+    const difference = small - 5
+    assertTrue(difference > 1000, "uint wraps")
+    var total: int! = 0
+    for (var k: int! = 10; k > 0; k -= 3) total = total * 2 + k
+    assertTrue(total == 147 || total == ((10 * 2 + 7) * 2 + 4) * 2 + 1, "step down: " + total as string)
+    var half = 1.0
+    while (half > 0.1) half = half / 2
+    assertTrue(half == 0.0625, "float loop")
+    var limit: int! = 3
+    var turns = 0
+    for (var k: int! = 0; k < limit; k++) {
+        if (k == 1) limit = 6
+        turns++
+    }
+    assertTrue(turns == 6, "the limit changes")
+    var signed: int! = 0
+    foreach (const k in 0..limit) signed += k - 3
+    assertTrue(signed == -3, "range: " + signed as string)
+    APICA::QuitApp()
+}
+
+entry update {}
+entry quit {}

@@ -148,13 +148,20 @@ impl ReferenceCheck<'_> {
 /// receive them.
 fn arguments(call: &NodeFunctionCall) -> impl Iterator<Item = (u16, usize, &Node)> {
     let function = call.func_index.unwrap_or_default();
-    call.compiled_args.iter().flatten().enumerate().flat_map(move |(index, arg)| {
-        let values: Vec<&Node> = match arg {
-            CompiledArg::Single(value) => vec![&**value],
+    // The parameter of each argument: a spread one gives several.
+    let firsts = call.compiled_args.iter().flatten().scan(0, |next, arg| {
+        let first = *next;
+        *next += arg.count();
+        Some(first)
+    });
+    call.compiled_args.iter().flatten().zip(firsts).flat_map(move |(arg, first)| {
+        let values: Vec<(usize, &Node)> = match arg {
+            CompiledArg::Single(value) => vec![(first, &**value)],
             CompiledArg::Default(_) => Vec::new(),
-            CompiledArg::Variadic { items, .. } => items.iter().collect(),
+            CompiledArg::Variadic { items, .. } => items.iter().map(|item| (first, item)).collect(),
+            CompiledArg::Spread { list, types } => (first..first + types.len()).map(|index| (index, &**list)).collect(),
         };
-        values.into_iter().map(move |value| (function, index, value))
+        values.into_iter().map(move |(index, value)| (function, index, value))
     })
 }
 
@@ -249,7 +256,7 @@ impl ParameterScan<'_> {
             NodeContent::FunctionCall(call) => {
                 // A function value.
                 for arg in call.compiled_args.iter().flatten() {
-                    if let CompiledArg::Single(value) = arg {
+                    if let CompiledArg::Single(value) | CompiledArg::Spread { list: value, .. } = arg {
                         self.modify(self.given(value));
                     }
                 }

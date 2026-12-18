@@ -9,6 +9,7 @@ pub mod const_eval;
 pub mod simplify;
 pub mod folding;
 pub mod fused;
+pub mod places;
 pub mod inline;
 pub mod invariants;
 pub mod lexer;

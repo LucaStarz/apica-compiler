@@ -86,7 +86,7 @@ entry init {
     assertTrue(scores.values() as string == "[1, 2, 3]", "values")
     assertTrue(scores.hasKey("bob") && !scores.hasKey("zoe"), "hasKey")
     assertTrue(scores.get("bob", 0) == 2 && scores.get("zoe", -1) == -1, "get")
-    assertTrue(APICA::RED == APICA::HexColor(0xFFFF0000) && APICA::WHITE == APICA::RGBColor(255, 255, 255), "colour constants")
+    assertTrue(APICA::Color.RED == APICA::HexColor(0xFFFF0000) && APICA::Color.WHITE == APICA::RGBColor(255, 255, 255), "colour constants")
 
     // Serialization: any value to text and back, with its exact type.
     const save = Save("Ada", [1.5, -2.0])

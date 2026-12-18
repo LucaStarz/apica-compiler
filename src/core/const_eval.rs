@@ -13,7 +13,7 @@ use crate::nodes::control_flow::switch::case_range;
 use crate::nodes::declarations::func_decl::NodeFunctionDeclaration;
 use crate::nodes::node::{Node, NodeContent};
 use crate::nodes::operations::binary_op::NodeBinaryOperation;
-use crate::utils::constants::lookup_builtin_method;
+use crate::utils::constants::{is_random_method, lookup_method_call};
 use crate::utils::token::TokenKind;
 
 /// Most operations a call of a `const func` may run before it is given up: a loop that never
@@ -96,8 +96,8 @@ fn builtin_method(binary: &NodeBinaryOperation) -> Option<(BuiltinMethodBytecode
         NodeContent::VarConstCall(var) => (&var.name, &[]),
         _ => return None,
     };
-    let method = lookup_builtin_method(name)?.bytecode;
-    let reads_only = !method.takes_function() && !method.modifies_receiver() && method != BuiltinMethodBytecode::RandomChoice;
+    let method = lookup_method_call(name, parameters)?.bytecode;
+    let reads_only = !method.takes_function() && !method.modifies_receiver() && !is_random_method(method);
     reads_only.then_some((method, parameters))
 }
 
@@ -117,7 +117,7 @@ pub fn known_arguments(args: &[CompiledArg]) -> Option<Vec<Value>> {
     args.iter()
         .map(|arg| match arg {
             CompiledArg::Single(node) | CompiledArg::Default(node) => literal_of(node),
-            CompiledArg::Variadic { .. } => None,
+            CompiledArg::Variadic { .. } | CompiledArg::Spread { .. } => None,
         })
         .collect()
 }
@@ -345,7 +345,7 @@ impl Evaluator<'_> {
         self.step()?;
         match &node.content {
             NodeContent::Literal(literal) => Ok(literal.value.clone()),
-            NodeContent::Parameter(parameter) => self.evaluate(&parameter.expression),
+            NodeContent::Parameter(parameter) if !parameter.spread => self.evaluate(&parameter.expression),
             NodeContent::VarConstCall(var) if var.function.is_none() => {
                 self.lookup(&var.name).cloned().ok_or(Failure::Unsupported)
             }
@@ -446,7 +446,7 @@ impl Evaluator<'_> {
                 for arg in args {
                     match arg {
                         CompiledArg::Single(node) | CompiledArg::Default(node) => values.push(self.evaluate(node)?),
-                        CompiledArg::Variadic { .. } => return Err(Failure::Unsupported),
+                        CompiledArg::Variadic { .. } | CompiledArg::Spread { .. } => return Err(Failure::Unsupported),
                     }
                 }
                 self.call(func_index, values)

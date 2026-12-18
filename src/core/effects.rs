@@ -8,7 +8,7 @@ use crate::core::walk::is_empty_block;
 use crate::nodes::declarations::structure::THIS_NAME;
 use crate::nodes::node::{Node, NodeContent};
 use crate::nodes::operations::binary_op::NodeBinaryOperation;
-use crate::utils::constants::lookup_builtin_method;
+use crate::utils::constants::{lookup_builtin_method, lookup_method_call};
 use crate::utils::token::TokenKind;
 
 /// Whether `node`, written as a statement, does something: anything but an expression whose
@@ -158,7 +158,7 @@ fn runs_a_function(op: &NodeBinaryOperation) -> bool {
         return false;
     };
     // An unknown method is already reported.
-    lookup_builtin_method(&call.name)
+    lookup_method_call(&call.name, &call.parameters)
         .is_none_or(|method| method.bytecode.takes_function())
 }
 

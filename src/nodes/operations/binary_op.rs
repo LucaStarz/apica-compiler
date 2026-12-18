@@ -11,7 +11,7 @@ use crate::nodes::literals::literal::NodeLiteral;
 use crate::nodes::declarations::structure::display_name;
 use crate::nodes::node::{Node, NodeContent, NodeInfo};
 use crate::nodes::operations::certain_errors;
-use crate::utils::constants::{lookup_builtin_method, renamed_method_hint};
+use crate::utils::constants::{lookup_builtin_method, lookup_method_call, renamed_method_hint};
 use crate::utils::indent::calculate_indent;
 use crate::utils::optimized::OptimizedResultModifier;
 use crate::utils::position::Position;
@@ -370,13 +370,13 @@ impl NodeBinaryOperation {
                 _ => return self.left.emit(emitter),
             };
             if self.operator == TokenKind::Dot
-                && let Some(method) = lookup_builtin_method(name)
+                && let Some(method) = lookup_method_call(name, parameters)
                 && emitter.emit_method_through(&self.left, method.bytecode, parameters)?
             {
                 return Ok(());
             }
             self.left.emit(emitter)?;
-            if let Some(m_info) = lookup_builtin_method(name) {
+            if let Some(m_info) = lookup_method_call(name, parameters) {
                 // `?.` on null: null, without evaluating the arguments.
                 let mut end_patch = None;
                 if self.operator == TokenKind::QuestionDot {
@@ -407,7 +407,7 @@ impl NodeBinaryOperation {
         }
 
         if self.operator == TokenKind::LeftBracket {
-            return emitter.emit_element(&self.left, right);
+            return emitter.emit_element(self);
         }
 
         // `true && x` and `false || x` are `x`; the opposites are folded by the analyzer.
@@ -567,8 +567,9 @@ impl NodeBinaryOperation {
         match source.kind {
             kind if SCALARS.contains(&kind) => SCALARS.contains(&target.kind),
             T::Error => target.kind == T::Error,
-            T::List => match (source.contained.first(), target.contained.first()) {
-                (Some(from), Some(to)) if target.kind == T::List => Self::cast_can_succeed(from, to),
+            // A list and a set give each other their elements.
+            T::List | T::Set => match (source.contained.first(), target.contained.first()) {
+                (Some(from), Some(to)) if matches!(target.kind, T::List | T::Set) => Self::cast_can_succeed(from, to),
                 _ => false,
             },
             T::Dict => {
@@ -613,6 +614,24 @@ impl NodeBinaryOperation {
         let Some(right) = &self.right else {
             return Ok(());
         };
+        if let NodeContent::FunctionCall(call) = &right.content
+            && call.name == "values"
+            && call.callee.is_none()
+        {
+            if !call.parameters.is_empty() {
+                analyzer.report_error(right.position, "Method `values` takes 0 arguments");
+            }
+            // Every member, in the order of the declaration: a list known at compile time.
+            for member in &enumeration.members {
+                analyzer.used_enum_members.insert(format!("{enum_name}.{}", member.name));
+            }
+            let list_type = TypeValue::with_contained(TypeBytecode::List, false, vec![member_type(enum_name)]);
+            let mut list = Node::create(NodeContent::Literal(NodeLiteral { value: enum_members_list(&enumeration) }), pos);
+            list.info.associated_type = list_type.clone();
+            info.associated_type = list_type;
+            info.optimized_result = Some(Box::new(list));
+            return Ok(());
+        }
         let NodeContent::VarConstCall(member_call) = &right.content else {
             analyzer.report_error(
                 right.position,
@@ -636,7 +655,7 @@ impl NodeBinaryOperation {
         }
         analyzer.used_enum_members.insert(format!("{enum_name}.{}", member.name));
 
-        let enum_type = TypeValue::enumeration(enum_name, false);
+        let enum_type = member_type(enum_name);
         let mut lit_node = Node::create(
             NodeContent::Literal(NodeLiteral {
                 value: Value::UnsignedInteger(Some(member.value)),
@@ -938,9 +957,7 @@ impl NodeBinaryOperation {
         if matches!(self.operator, TokenKind::Dot | TokenKind::QuestionDot) {
             match &right_node.content {
                 NodeContent::FunctionCall(fn_call) => {
-                    if let Some(m_info) =
-                        lookup_builtin_method(&fn_call.name)
-                    {
+                    if let Some(m_info) = lookup_method_call(&fn_call.name, &fn_call.parameters) {
                         if super::value_methods::is_value_method(m_info.bytecode) {
                             return self.analyze_value_method(m_info.bytecode, pos, info, analyzer);
                         }
@@ -1007,7 +1024,10 @@ impl NodeBinaryOperation {
         analyzer.with_non_null(&guard, |analyzer| {
             analyzer.analyze_branch(is_skipped, |analyzer| right_node.analyze(analyzer))
         })?;
-        let eff_right = right_node.effective().clone();
+        let mut eff_right = right_node.effective().clone();
+        if self.operator == TokenKind::Equals && Analyzer::list_literal_as_set(right_node, &eff_left.info.associated_type) {
+            eff_right.info.associated_type = right_node.info.associated_type.clone();
+        }
         certain_errors::check_operation(self.operator, &eff_left, &eff_right, pos, analyzer);
         // Two literals are folded, which reports the operations that fail.
         let both_literals = matches!(
@@ -1022,6 +1042,17 @@ impl NodeBinaryOperation {
             pos,
             analyzer,
         );
+
+        // `numbers == [1, 2]`: the elements of the literal are of the type of the others.
+        if matches!(self.operator, TokenKind::EqualsEquals | TokenKind::BangEquals) {
+            let (left_type, right_type) = (&eff_left.info.associated_type, &eff_right.info.associated_type);
+            let is_literal = |node: &Node| matches!(node.content, NodeContent::ListLiteral(_) | NodeContent::DictLiteral(_));
+            if is_literal(right_node) && Analyzer::is_type_compatible(left_type, right_type) {
+                Analyzer::coerce(right_node, left_type);
+            } else if is_literal(&self.left) && Analyzer::is_type_compatible(right_type, left_type) {
+                Analyzer::coerce(&mut self.left, right_type);
+            }
+        }
 
         if self.operator == TokenKind::LeftBracket {
             certain_errors::check_index(&self.left, right_node, analyzer);
@@ -1254,6 +1285,8 @@ impl NodeBinaryOperation {
                                 apica_common::operations::repr_type(&eff_right.info.associated_type), apica_common::operations::repr_type(&eff_left.info.associated_type)
                             ),
                         );
+                    } else if self.operator == TokenKind::Equals {
+                        Analyzer::coerce(right_node, &eff_left.info.associated_type);
                     }
                     info.associated_type = eff_left.info.associated_type;
                     return Ok(());
@@ -1287,7 +1320,14 @@ impl NodeBinaryOperation {
                             ),
                         );
                     } else if self.operator == TokenKind::Equals
-                        && Analyzer::needs_runtime_check(&sym.var_type, &eff_right.info.associated_type)
+                        // A variable that holds a number converts the next one itself; a null one
+                        // takes the value as it is.
+                        && (sym.var_type.is_nullable
+                            || matches!(
+                                right_node.effective().content,
+                                NodeContent::Literal(_) | NodeContent::ListLiteral(_) | NodeContent::DictLiteral(_)
+                            )
+                            || Analyzer::needs_runtime_check(&sym.var_type, &eff_right.info.associated_type))
                     {
                         Analyzer::coerce(right_node, &sym.var_type);
                     }
@@ -1303,6 +1343,8 @@ impl NodeBinaryOperation {
                         apica_common::operations::repr_type(&eff_right.info.associated_type), apica_common::operations::repr_type(&eff_left.info.associated_type)
                     ),
                 );
+            } else if self.operator == TokenKind::Equals {
+                Analyzer::coerce(right_node, &eff_left.info.associated_type);
             }
             info.associated_type = eff_left.info.associated_type;
             return Ok(());
@@ -1410,4 +1452,22 @@ impl NodeBinaryOperation {
         }
         Some(TypeValue::enumeration(name.clone(), left.is_nullable || right.is_nullable))
     }
+}
+
+/// The members of `enumeration` as a constant `list<uint!>!`, in the order of the declaration.
+pub(crate) fn enum_members_list(enumeration: &crate::core::analyzer::EnumSymbol) -> Value {
+    let items = enumeration.members.iter().map(|member| Value::UnsignedInteger(Some(member.value))).collect();
+    Value::List(Box::new(apica_common::values::ListValue {
+        items: Some(items),
+        r#type: TypeValue::new(TypeBytecode::UnsignedInt, false),
+    }))
+}
+
+/// Type of the members of the enumeration `enum_name`: `enum<Name>!`, but `builtin<color>!` for the
+/// colours of `APICA::Color`.
+fn member_type(enum_name: &str) -> TypeValue {
+    if enum_name == apica_common::constants::enums::COLOR_ENUM_NAME {
+        return TypeValue::handle(apica_common::values::HandleType::Color, false);
+    }
+    TypeValue::enumeration(enum_name, false)
 }

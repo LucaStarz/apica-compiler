@@ -1,0 +1,206 @@
+specs {
+    id: "test_added_functions",
+    title: "Test Added Functions",
+    version: "1.0.0",
+    renderer_width: 320,
+    renderer_height: 180,
+    logger: true,
+}
+
+func assertTrue(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func near(a: float!, b: float!): bool! { return APICA::Abs(a - b) < 0.001 }
+
+func tick() {}
+
+entry init {
+    global var frames: uint! = 0
+    global var name: string! = "Ada"
+
+    // Window and screen: headless, nothing is shown.
+    assertTrue(APICA::GetMonitorCount() == 0 && APICA::GetMonitorWidth(3) == 0, "monitors")
+    APICA::SetWindowPosition(10, 20)
+    APICA::CenterWindow()
+    APICA::SetTargetFPS(30)
+    APICA::SetVSync(false)
+    APICA::MaximizeWindow()
+    APICA::RestoreWindow()
+    APICA::RequestWindowAttention()
+    APICA::SetScalingMode(APICA::ScalingMode.Integer)
+    APICA::SetKeepScreenOn(true)
+    assertTrue(!APICA::IsWindowMinimized() && APICA::GetDPIScale() == 1.0, "window state")
+    APICA::FlashScreen(APICA::Color.WHITE, 0.2)
+    APICA::FadeScreen(APICA::Color.TRANSPARENT, 0)
+    var refused = 0
+    try { APICA::SetTargetFPS(5000) } catch (e: ArgumentError) { refused++ }
+    try { APICA::FlashScreen(APICA::Color.WHITE, -1) } catch (e: ArgumentError) { refused++ }
+    assertTrue(refused == 2, "window errors")
+
+    // Inputs.
+    assertTrue(APICA::GetTypedText() == "" && APICA::GetPressedKeys().length() == 0, "typed text and keys")
+    assertTrue(!APICA::IsAnyKeyPressed() && APICA::GetKeyHoldTime(APICA::Key.A) == 0, "keys held")
+    assertTrue(!APICA::IsDoubleClicked(APICA::MouseButton.Left) && !APICA::IsMouseDragging(APICA::MouseButton.Left), "mouse")
+    APICA::SetCursor(APICA::CursorShape.Pointer)
+    APICA::SetMouseLocked(false)
+    APICA::SetGamepadDeadzone(0.2)
+    assertTrue(APICA::GetGamepadName(0) == null && APICA::GetGamepadCount() == 0, "gamepads")
+    assertTrue(APICA::GetLastGamepadButton(0) == null, "last gamepad button")
+
+    // Images.
+    const image = APICA::CreateImage(4, 2)
+    assertTrue(APICA::GetPixelColor(image, 0, 0) == 0, "new images are transparent")
+    APICA::SetImagePixel(image, 3, 1, APICA::Color.RED)
+    APICA::UpdateImage(image)
+    assertTrue(APICA::GetPixelColor(image, 3, 1) == APICA::Color.RED, "SetImagePixel")
+    assertTrue(APICA::GetPixelColor(image, 4, 0) == null, "pixel outside the image")
+    refused = 0
+    try { APICA::SetImagePixel(image, 9, 9, APICA::Color.RED) } catch (e: IndexOutOfBoundsError) { refused++ }
+    try { APICA::CreateImage(0, 4) } catch (e: ArgumentError) { refused++ }
+    assertTrue(refused == 2, "image errors")
+    const other = APICA::CreateImage(2, 2)
+    APICA::SetImagePixel(other, 0, 0, APICA::Color.BLUE)
+    assertTrue(APICA::DoSpritesCollide(image, 0, 0, 0, other, 0, 3, 1), "pixels collide")
+    assertTrue(!APICA::DoSpritesCollide(image, 0, 0, 0, other, 0, 0, 0), "transparent pixels do not collide")
+
+    // Drawing.
+    APICA::DrawPolylineAt([0, 0, 10, 0, 10, 10], 1, APICA::Color.WHITE, true)
+    APICA::DrawDashedLineAt(0, 0, 100, 0, 1, 4, 2, APICA::Color.WHITE)
+    APICA::DrawBezierAt(0, 0, 50, 50, 100, 0, 2, APICA::Color.WHITE)
+    APICA::DrawSplineAt([0, 0, 10, 10, 20, 0, 30, 10], 1, APICA::Color.WHITE)
+    APICA::DrawRingAt(50, 50, 10, 20, 0, 180, APICA::Color.WHITE)
+    APICA::DrawArrowAt(0, 0, 40, 40, 2, 8, APICA::Color.WHITE)
+    APICA::DrawGrid(16, APICA::Color.GRAY)
+    APICA::DrawGradientCircleAt(50, 50, 20, APICA::Color.WHITE, APICA::Color.TRANSPARENT)
+    APICA::DrawNineSliceAt(image, 0, 10, 10, 64, 32, 1)
+    APICA::DrawTexturedPolygonAt(image, 0, [0, 0, 20, 0, 20, 20, 0, 20], APICA::Color.WHITE)
+    APICA::DrawSpriteBatch(image, [0, 10, 10, 0, 20, 20])
+    APICA::DrawTiledBackground(other, 0, 0, 0)
+    APICA::SetTextureFilter(image, true)
+    APICA::SetGlobalTint(APICA::Color.WHITE)
+    APICA::SetAmbientLight(APICA::Color.BLACK)
+    APICA::DrawLight(50, 50, 30, APICA::Color.YELLOW)
+    APICA::SetAmbientLight(APICA::Color.WHITE)
+    refused = 0
+    try { APICA::DrawPolylineAt([0, 0, 10], 1, APICA::Color.WHITE, false) } catch (e: ArgumentError) { refused++ }
+    try { APICA::DrawGrid(0, APICA::Color.WHITE) } catch (e: ArgumentError) { refused++ }
+    try { APICA::DrawSpriteBatch(image, [0.5, 1, 1]) } catch (e: ArgumentError) { refused++ }
+    assertTrue(refused == 3, "drawing errors")
+
+    // Particles.
+    var sparks = APICA::ParticleConfig()
+    sparks.spin_max = 3
+    const emitter = APICA::CreateEmitter(sparks, 10, 10, 20)
+    APICA::MoveEmitter(emitter, 20, 20)
+
+    // Text and interface.
+    const size: struct<APICA::Size>! = APICA::MeasureText(APICA::DEFAULT_FONT, "Hello", 14)
+    assertTrue(size.width > 0 && size.height > 0, "MeasureText")
+    assertTrue(APICA::TruncateText("Hello world", APICA::DEFAULT_FONT, 14, 1000) == "Hello world", "TruncateText without a cut")
+    const cut = APICA::TruncateText("Hello world", APICA::DEFAULT_FONT, 14, size.width)
+    assertTrue(cut.endsWith("...") && cut.length() < 11, "TruncateText: " + cut)
+    APICA::DisplayOutlinedTextAt(APICA::DEFAULT_FONT, "Hi", 10, 10, 14, APICA::Color.WHITE, APICA::Color.BLACK, 1)
+    APICA::DisplayTextExAt(APICA::DEFAULT_FONT, "Hi", 10, 10, 14, 45, 2, APICA::Color.WHITE)
+    assertTrue(!APICA::Button(0, 0, 80, 20, "OK"), "Button")
+    assertTrue(APICA::Checkbox(0, 30, "Sound", true), "Checkbox")
+    assertTrue(APICA::Slider(0, 60, 100, 5, 0, 10) == 5, "Slider")
+    APICA::ProgressBar(0, 90, 100, 10, 0.5)
+    assertTrue(!APICA::TextInput("name", 0, 110, 100, &name) && name == "Ada", "TextInput")
+    assertTrue(APICA::Dropdown("level", 0, 140, 100, ["Easy", "Hard"], 1) == 1, "Dropdown")
+    assertTrue(APICA::TabBar(0, 0, 200, ["One", "Two"], 0) == 0, "TabBar")
+    assertTrue(APICA::BeginScrollArea("list", 0, 0, 100, 50, 200) == 0, "BeginScrollArea")
+    APICA::EndScrollArea()
+    APICA::Tooltip(0, 0, 10, 10, "Help")
+    assertTrue(APICA::MessageBox(APICA::MessageBoxKind.Confirmation, "Quit", "Sure?"), "MessageBox")
+    APICA::ShowNotification("Apica", "Hello")
+    refused = 0
+    try { APICA::EndScrollArea() } catch (e: ArgumentError) { refused++ }
+    try { APICA::Slider(0, 0, 10, 1, 5, 2) } catch (e: ArgumentError) { refused++ }
+    assertTrue(refused == 2, "interface errors")
+
+    // Sound.
+    assertTrue(APICA::GetMusicVolume() == 1, "music volume")
+    APICA::SetGroupVolume(APICA::SoundGroup.Music, 0.5)
+    assertTrue(APICA::GetGroupVolume(APICA::SoundGroup.Music) == 0.5, "group volume")
+    APICA::PlayTone(440, 0.1, APICA::Wave.Square, 0.2)
+    APICA::SetAudioEffect(APICA::AudioEffect.Echo, 0.5)
+    APICA::SetMusicLoop(1, 0)
+    const spectrum: list<float!>! = APICA::GetMusicSpectrum(8)
+    assertTrue(spectrum.length() == 8 && spectrum[0] == 0, "spectrum")
+    refused = 0
+    try { APICA::GetSoundVolume(999 as builtin<sound>!) } catch (e: ArgumentError) { refused++ }
+    try { APICA::PlayTone(-1, 1, APICA::Wave.Sine, 1) } catch (e: ArgumentError) { refused++ }
+    try { APICA::SetMusicLoop(2, 1) } catch (e: ArgumentError) { refused++ }
+    try { APICA::GetMusicSpectrum(0) } catch (e: ArgumentError) { refused++ }
+    assertTrue(refused == 4, "sound errors")
+
+    // Grids and moves.
+    const grid = APICA::CreateSpatialGrid(32)
+    APICA::GridInsert(grid, 1, 0, 0, 10, 10)
+    APICA::GridInsert(grid, 2, 100, 100, 10, 10)
+    APICA::GridInsert(grid, 3, 5, 5, 50, 50)
+    const found: list<uint!>! = APICA::QueryGrid(grid, 0, 0, 20, 20)
+    assertTrue(found as string == "[1, 3]", "QueryGrid: " + found as string)
+    APICA::GridRemove(grid, 1)
+    assertTrue(APICA::QueryGrid(grid, 0, 0, 2, 2).length() == 0, "GridRemove")
+    APICA::GridClear(grid)
+    assertTrue(APICA::QueryGrid(grid, 0, 0, 200, 200).length() == 0, "GridClear")
+    const moved: struct<APICA::MoveResult>! = APICA::MoveCircle(0, 0, 5, 100, 0, [20, -10, 10, 20])
+    assertTrue(moved.hit_right && near(moved.x, 15), "MoveCircle: " + moved.x as string)
+
+    // Saved data.
+    APICA::SaveData("best", 120)
+    APICA::SaveData("names", ["a", "b"])
+    assertTrue(APICA::HasData("best") && !APICA::HasData("worst"), "HasData")
+    assertTrue(APICA::LoadData("best", 0) as int! == 120, "LoadData")
+    assertTrue(APICA::LoadData("best", "text") == "text", "LoadData of another type")
+    assertTrue(APICA::LoadData("worst", 7) as int! == 7, "LoadData without data")
+    assertTrue(APICA::LoadData("names", [""]).join(",") == "a,b", "LoadData of a list")
+    assertTrue(APICA::ListData().length() == 2, "ListData")
+    APICA::DeleteData("best")
+    APICA::DeleteData("names")
+    assertTrue(APICA::ListData().length() == 0, "DeleteData")
+
+    // Files.
+    APICA::WriteAllText("added_test/notes.txt", "one\ntwo")
+    APICA::AppendText("added_test/notes.txt", "\nthree")
+    assertTrue(APICA::ReadAllText("added_test/notes.txt") == "one\ntwo\nthree", "ReadAllText")
+    assertTrue(APICA::ReadLines("added_test/notes.txt").length() == 3, "ReadLines")
+    APICA::WriteBytes("added_test/data.bin", [0, 255, 7])
+    assertTrue(APICA::ReadBytes("added_test/data.bin") as string == "[0, 255, 7]", "ReadBytes")
+    assertTrue(APICA::GetFileModifiedTime("added_test/data.bin") > 0, "GetFileModifiedTime")
+    refused = 0
+    try { APICA::WriteBytes("added_test/bad.bin", [256]) } catch (e: ArgumentError) { refused++ }
+    try { APICA::DeleteDirectory("added_test", false) } catch (e: FileError) { refused++ }
+    try { APICA::ReadAllText("../outside.txt") } catch (e: FileError) { refused++ }
+    assertTrue(refused == 3, "file errors")
+    APICA::DeleteDirectory("added_test", true)
+    assertTrue(!APICA::DirectoryExists("added_test"), "DeleteDirectory")
+
+    // Numbers.
+    assertTrue(APICA::FormatNumber(1234567.891, 2) == "1 234 567,89", "FormatNumber: " + APICA::FormatNumber(1234567.891, 2))
+
+    // Time.
+    APICA::SetTimeScale(2)
+    global const TIMER = APICA::After(1, tick)
+    APICA::PauseTimer(TIMER)
+}
+
+entry update {
+    frames++
+    if (frames == 10) {
+        assertTrue(APICA::GetTimerRemaining(TIMER) == 1, "paused timer")
+        APICA::ResumeTimer(TIMER)
+    }
+    if (frames == 13) {
+        // Three frames of a sixtieth of a second, twice as fast.
+        const left = APICA::GetTimerRemaining(TIMER) ?? 0
+        assertTrue(near(left, 0.9), "time scale: " + left as string)
+        APICA::CancelTimer(TIMER)
+        assertTrue(APICA::GetTimerRemaining(TIMER) == null, "cancelled timer")
+        APICA::QuitApp()
+    }
+}
+
+entry quit {}

@@ -2016,6 +2016,8 @@ impl<'a> Parser<'a> {
                 package_name: pkg_name,
                 next: Box::new(next),
                 builtin_id: None,
+                spread: false,
+                spread_types: Vec::new(),
             }),
             pkg_pos,
         )
@@ -2111,7 +2113,12 @@ impl<'a> Parser<'a> {
 
     fn parse_parameter(&mut self) -> Node {
         let first_pos = self.get().position;
-        let name = if self.get_at(1).kind == TokenKind::Colon {
+        // `...values`: a list spread into arguments.
+        let spread = self.get().kind == TokenKind::Ellipsis;
+        if spread {
+            self.advance();
+        }
+        let name = if !spread && self.get_at(1).kind == TokenKind::Colon {
             self.advance();
             self.advance();
             Some(
@@ -2134,6 +2141,7 @@ impl<'a> Parser<'a> {
             NodeContent::Parameter(NodeParameter {
                 expression: Box::new(expression),
                 name,
+                spread,
             }),
             pos,
         )

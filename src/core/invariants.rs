@@ -11,7 +11,7 @@ use crate::core::emitter::{Emitter, HoistedValue};
 use crate::core::walk::{live_children, modified_place, place_root};
 use crate::nodes::declarations::structure::THIS_NAME;
 use crate::nodes::node::{Node, NodeContent};
-use crate::utils::constants::lookup_builtin_method;
+use crate::utils::constants::lookup_method_call;
 use crate::utils::token::TokenKind;
 
 /// What the code of a loop can change.
@@ -62,7 +62,7 @@ impl<'n> LoopWrites<'n> {
                 if let Some(NodeContent::FunctionCall(call)) = op.right.as_deref().map(|right| &right.content)
                     && call.callee.is_none()
                     && !call.is_method
-                    && let Some(method) = lookup_builtin_method(&call.name)
+                    && let Some(method) = lookup_method_call(&call.name, &call.parameters)
                 {
                     self.calls |= method.bytecode.takes_function();
                     self.add(&op.left);
@@ -116,8 +116,7 @@ impl<'a> Emitter<'a> {
             let Some(key) = self.value_key(value).filter(|key| !self.hoisted.iter().any(|h| h.key == *key)) else {
                 continue;
             };
-            value.emit_value(self)?;
-            let entry = self.store_temporary()?;
+            let entry = self.store_value(value)?;
             self.hoisted.push(HoistedValue { key, entry });
         }
         Ok(outer)
@@ -161,8 +160,7 @@ impl<'a> Emitter<'a> {
             if uses * cost <= cost + 1 + uses {
                 continue;
             }
-            value.emit_value(self)?;
-            let entry = self.store_temporary()?;
+            let entry = self.store_value(value)?;
             self.hoisted.push(HoistedValue { key, entry });
         }
         Ok(outer)
@@ -245,7 +243,7 @@ impl<'a> Emitter<'a> {
                 let arguments: Option<Vec<_>> = function.parameters.iter().map(converted).collect();
                 format!("{:?}{:?}", call.builtin_id?, arguments?)
             }
-            NodeContent::Parameter(parameter) => format!("{:?}", converted(&parameter.expression)?),
+            NodeContent::Parameter(parameter) if !parameter.spread => format!("{:?}", converted(&parameter.expression)?),
             _ => return None,
         })
     }

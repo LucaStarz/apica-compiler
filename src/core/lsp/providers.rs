@@ -844,7 +844,7 @@ fn type_items(items: &mut Vec<Completion>, doc: Option<&DocumentState>) {
         let name = ty.repr();
         let item = Completion::new(name, CK_TYPE, "type");
         items.push(match ty {
-            TypeBytecode::List | TypeBytecode::Reference => {
+            TypeBytecode::List | TypeBytecode::Reference | TypeBytecode::Set => {
                 item.snippet(format!("{name}<${{1}}>"))
             }
             TypeBytecode::Dict => item.snippet(format!("{name}<${{1}}, ${{2}}>")),

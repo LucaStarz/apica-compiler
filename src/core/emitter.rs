@@ -1,5 +1,5 @@
 use apica_common::bytecodes::debug::{DebugFunction, DebugInfo, DebugLine};
-use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
+use apica_common::bytecodes::{ApicaBytecode, OperandKind, TypeBytecode};
 use apica_common::utils::InternalError;
 use apica_common::values::{Text, TypeValue, Value};
 use std::collections::{HashMap, HashSet};
@@ -129,8 +129,27 @@ pub struct Emitter<'a> {
     jump_sites: Vec<(u64, bool)>,
     /// Offset and opcode of the last instruction written.
     last_op: (u64, u8),
+    /// Where the last forward jump patched lands.
+    last_landing: u64,
     /// Number of jumps sent straight to their destination.
     pub threaded_jumps: usize,
+    /// `SwitchTable` instructions emitted so far.
+    switch_tables: u16,
+}
+
+/// The type and the bits of a number that `LoadSmall` can load.
+fn small_number(value: &Value) -> Option<(TypeBytecode, i16)> {
+    match *value {
+        Value::Integer(Some(v)) => Some((TypeBytecode::Int, i16::try_from(v).ok()?)),
+        Value::UnsignedInteger(Some(v)) => Some((TypeBytecode::UnsignedInt, i16::try_from(v).ok()?)),
+        Value::Character(Some(v)) => Some((TypeBytecode::Char, i16::try_from(v).ok()?)),
+        // The same bits, so not `-0.0`.
+        Value::Float(Some(v)) => {
+            let small = v as i16;
+            (f64::from(small).to_bits() == v.to_bits()).then_some((TypeBytecode::Float, small))
+        }
+        _ => None,
+    }
 }
 
 impl Default for Emitter<'_> {
@@ -165,13 +184,31 @@ impl<'a> Emitter<'a> {
             constant_globals: HashSet::new(),
             jump_sites: Vec::new(),
             last_op: (u64::MAX, 0),
+            last_landing: u64::MAX,
             threaded_jumps: 0,
+            switch_tables: 0,
         }
     }
 
     #[inline(always)]
     pub fn current_offset(&self) -> u64 {
         self.buffer.len() as u64
+    }
+
+    /// The number of a new `SwitchTable`, `None` when there are too many.
+    pub fn next_switch_table(&mut self) -> Option<u16> {
+        let table = self.switch_tables;
+        self.switch_tables = self.switch_tables.checked_add(1)?;
+        Some(table)
+    }
+
+    /// Writes, at `site`, the distance from `base` to the current offset: an entry of a
+    /// `SwitchTable`.
+    pub fn patch_table_entry(&mut self, site: u64, base: u64) {
+        let distance = (self.current_offset() - base) as u32;
+        let site = site as usize;
+        self.buffer[site..site + 4].copy_from_slice(&distance.to_le_bytes());
+        self.last_landing = self.current_offset();
     }
 
     #[cfg(test)]
@@ -534,6 +571,26 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
 
+    /// Puts the value of `node`, before its own conversion, in a new hidden variable of the current
+    /// scope.
+    pub fn store_value(&mut self, node: &Node) -> Result<VariableEntry, InternalError> {
+        let mut entry = None;
+        if node.info.coerce_to.is_none() && !self.is_global_scope {
+            self.emit_computed(&node.effective().info.associated_type, node, |emitter| {
+                emitter.temporaries += 1;
+                let declared = emitter.declare_variable(&format!("@temporary{}", emitter.temporaries));
+                *entry.insert(declared)
+            })?;
+        }
+        match entry {
+            Some(entry) => Ok(entry),
+            None => {
+                node.emit_value(self)?;
+                self.store_temporary()
+            }
+        }
+    }
+
     /// Pops the value on the stack into a new hidden variable of the current scope.
     pub fn store_temporary(&mut self) -> Result<VariableEntry, InternalError> {
         Ok(self.store_named_temporary()?.0)
@@ -590,11 +647,6 @@ impl<'a> Emitter<'a> {
         if effects::is_useless_statement(node) {
             return Ok(());
         }
-        if let NodeContent::BinaryOp(op) = &node.effective().content
-            && op.consumes_its_value()
-        {
-            return self.at_position(node.position, |emitter| op.emit(emitter));
-        }
         let outer = self.hoist_common(node)?;
         let result = self.emit_hoisted_statement(node);
         self.end_hoisting(outer);
@@ -602,8 +654,13 @@ impl<'a> Emitter<'a> {
     }
 
     fn emit_hoisted_statement(&mut self, node: &Node) -> Result<(), InternalError> {
-        if self.emit_variable_statement(node)? {
+        if self.emit_variable_statement(node)? || self.emit_place_statement(node)? {
             return Ok(());
+        }
+        if let NodeContent::BinaryOp(op) = &node.effective().content
+            && op.consumes_its_value()
+        {
+            return self.at_position(node.position, |emitter| op.emit(emitter));
         }
         node.emit(self)?;
         if node.leaves_value_as_statement() {
@@ -736,6 +793,11 @@ impl<'a> Emitter<'a> {
     }
 
     pub fn write_value(&mut self, val: &Value) -> Result<(), InternalError> {
+        if let Some((ty, small)) = small_number(val) {
+            self.write_op(ApicaBytecode::LoadSmall)?;
+            self.write_u8(ty as u8)?;
+            return self.write_u16(small as u16);
+        }
         match val {
             Value::Null => self.write_op(ApicaBytecode::LoadNull),
             Value::Boolean(Some(b)) => self.write_op(if *b {
@@ -779,6 +841,15 @@ impl<'a> Emitter<'a> {
             }
             Value::String(None) => self.write_op(ApicaBytecode::LoadNull),
             Value::Type(tv) => self.write_type_value(tv),
+            // A list of constants (`Enum.values()`).
+            Value::List(list) if let Some(items) = &list.items => {
+                for item in items {
+                    self.write_value(item)?;
+                }
+                self.write_op(ApicaBytecode::BuildList)?;
+                self.write_u32(items.len() as u32)?;
+                self.write_type_value(&list.r#type)
+            }
             _ => self.write_op(ApicaBytecode::LoadNull),
         }
     }
@@ -851,11 +922,56 @@ impl<'a> Emitter<'a> {
         let jump_distance = (end_offset - (patch_offset + 4)) as u32;
         let idx = patch_offset as usize;
         self.buffer[idx..idx + 4].copy_from_slice(&jump_distance.to_le_bytes());
+        self.last_landing = end_offset;
         Ok(())
+    }
+
+    /// When the last instruction changes the local variable that the loop starting at `target`
+    /// first tests (`i++`, then `i < n`): the offset of that instruction, the one of the code
+    /// after the test and the operands of the `StepLoop` that does both.
+    fn fused_step(&self, target: u64) -> Option<(u64, u64, Vec<u8>)> {
+        const IS_LOCAL: u8 = 0;
+        let (start, opcode) = self.last_op;
+        // A jump that lands after the update would skip the test.
+        if opcode != ApicaBytecode::UpdateVariable as u8 || self.last_landing == self.current_offset() || start <= target {
+            return None;
+        }
+        let &[_, step_operator, IS_LOCAL, slot_low, slot_high, step_kind, ref step @ ..] = self.buffer.get(start as usize..)?
+        else {
+            return None;
+        };
+        let &[op, comparison, 0, kinds, left_low, left_high, ref rest @ ..] = self.buffer.get(target as usize..)? else {
+            return None;
+        };
+        let is_tested = op == ApicaBytecode::JumpOnOperation as u8
+            && kinds & 0x0F == OperandKind::Local as u8
+            && [left_low, left_high] == [slot_low, slot_high];
+        let limit_kind = OperandKind::from_u8(kinds >> 4)?;
+        if !is_tested || limit_kind == OperandKind::Stack || step_kind == OperandKind::Stack as u8 {
+            return None;
+        }
+        let limit_size = match limit_kind {
+            OperandKind::Place => 1 + usize::from(*rest.first()?),
+            kind => kind.size(),
+        };
+        let mut operands = vec![step_operator, slot_low, slot_high, comparison, step_kind | kinds & 0xF0];
+        operands.extend_from_slice(step);
+        operands.extend_from_slice(rest.get(..limit_size)?);
+        // The test ends with its distance.
+        Some((start, target + 6 + limit_size as u64 + 4, operands))
     }
 
     #[inline]
     pub fn emit_loop_back(&mut self, target_offset: u64) -> Result<(), InternalError> {
+        if let Some(step_loop) = self.fused_step(target_offset) {
+            // The update of the variable is part of the new instruction.
+            let (start, body, operands) = step_loop;
+            self.buffer.truncate(start as usize);
+            self.write_op(ApicaBytecode::StepLoop)?;
+            operands.iter().try_for_each(|&byte| self.write_u8(byte))?;
+            let distance = (self.current_offset() + 4 - body) as u32;
+            return self.write_u32(distance);
+        }
         self.write_op(ApicaBytecode::LoopBack)?;
         let distance = (self.current_offset() + 4 - target_offset) as u32;
         self.write_u32(distance)

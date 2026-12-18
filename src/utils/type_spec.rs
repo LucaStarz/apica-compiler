@@ -95,7 +95,7 @@ impl TypeSpec {
 
         let kind = TypeBytecode::from_name(&self.name)?;
         match kind {
-            TypeBytecode::List | TypeBytecode::Reference => {
+            TypeBytecode::List | TypeBytecode::Reference | TypeBytecode::Set => {
                 if self.contained.len() != 1 {
                     return None;
                 }
@@ -122,6 +122,19 @@ impl TypeSpec {
             children.push(
                 child_spec.resolve_inner(kind == TypeBytecode::Function && i == 0, names)?,
             );
+        }
+
+        // A set holds values a dictionary takes as keys.
+        if kind == TypeBytecode::Set
+            && !children.iter().all(|child| {
+                matches!(
+                    child.kind,
+                    TypeBytecode::Int | TypeBytecode::UnsignedInt | TypeBytecode::Bool | TypeBytecode::Char
+                        | TypeBytecode::String | TypeBytecode::Any
+                )
+            })
+        {
+            return None;
         }
 
         Some(TypeValue::with_contained(kind, self.is_nullable, children))

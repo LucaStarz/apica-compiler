@@ -1,11 +1,11 @@
 //! Loops whose condition cannot change.
 
-use apica_common::bytecodes::{BuiltinMethodBytecode, TypeBytecode};
+use apica_common::bytecodes::TypeBytecode;
 use crate::core::analyzer::Analyzer;
 use crate::core::walk::{contains, modified_place, place_root};
 use crate::nodes::declarations::structure::display_name;
 use crate::nodes::node::{Node, NodeContent};
-use crate::utils::constants::lookup_builtin_method;
+use crate::utils::constants::{is_random_method, lookup_method_call};
 use crate::utils::token::TokenKind;
 
 /// Warns when nothing in the `parts` of a loop (its body and its step) changes what its
@@ -88,8 +88,8 @@ fn collect_names<'n>(node: &'n Node, names: &mut Vec<&'n str>) -> bool {
                 NodeContent::FunctionCall(call) => {
                     !call.is_method
                         && op.place_method().is_none()
-                        && lookup_builtin_method(&call.name).is_some_and(|method| {
-                            !method.bytecode.takes_function() && method.bytecode != BuiltinMethodBytecode::RandomChoice
+                        && lookup_method_call(&call.name, &call.parameters).is_some_and(|method| {
+                            !method.bytecode.takes_function() && !is_random_method(method.bytecode)
                         })
                         && call.parameters.iter().all(|parameter| collect_names(parameter, names))
                 }

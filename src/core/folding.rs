@@ -20,7 +20,7 @@ const MAX_TEXT_BYTES: usize = 256;
 fn known_value(node: &Node) -> Option<&Value> {
     match &node.effective().content {
         NodeContent::Literal(literal) => Some(&literal.value),
-        NodeContent::Parameter(parameter) => known_value(&parameter.expression),
+        NodeContent::Parameter(parameter) if !parameter.spread => known_value(&parameter.expression),
         _ => None,
     }
 }
@@ -98,7 +98,7 @@ pub fn fold_method(
 }
 
 fn known_result(receiver: &Node, method: BuiltinMethodBytecode, parameters: &[Node]) -> Option<Value> {
-    if method.takes_function() || method.modifies_receiver() || method == BuiltinMethodBytecode::RandomChoice {
+    if method.takes_function() || method.modifies_receiver() || crate::utils::constants::is_random_method(method) {
         return None;
     }
     let receiver = known_value(receiver)?;

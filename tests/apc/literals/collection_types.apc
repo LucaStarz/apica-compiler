@@ -1,0 +1,53 @@
+specs { id: "test_collection_types", title: "Test Collection Types", version: "1.0.0", logger: true }
+
+// `[1, 2]` holds `int` wherever a `list<int!>` is expected, so that its elements can be negative.
+
+struct Holder {
+    public var items: list<int!>!
+    public var table: dict<string!, float!>!
+    constructor() {
+        this.items = [1, 2]
+        this.table = ["a": 1]
+    }
+}
+
+func assertTrue(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+func made(): list<int!>! { return [1, 2] }
+
+func below(items: list<int!>!): int! {
+    var copy = items
+    copy[0] -= 5
+    return copy[0]
+}
+
+entry init {
+    var holder = Holder()
+    holder.items[0] -= 3
+    assertTrue(holder.items[0] == -2 && holder.items == [-2, 2], "attribute")
+    holder.table["a"] -= 0.5
+    assertTrue(holder.table["a"] == 0.5, "dict attribute")
+    var items: list<int!>! = [9]
+    items = [1, 2]
+    items[1] -= 3
+    assertTrue(items == [1, -1] && [1, -1] == items && items != [1, 1], "assignment")
+    assertTrue(below(made()) == -4 && below([1]) == -4, "argument and returned value")
+    var rows: list<list<int!>!>! = [[1]]
+    rows[0] = [3]
+    rows[0][0] -= 4
+    assertTrue(rows[0][0] == -1, "element")
+    var count: int = null
+    if (rows.length() == 1) count = 1
+    count = count - 3
+    assertTrue(count == -2, "a variable that was null")
+    const target = &items
+    *target = [4]
+    items[0] -= 5
+    assertTrue(items[0] == -1, "through a reference")
+    APICA::QuitApp()
+}
+
+entry update {}
+entry quit {}

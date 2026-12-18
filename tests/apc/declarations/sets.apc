@@ -1,0 +1,47 @@
+specs {
+    id: "test_sets",
+    title: "Test Sets",
+    version: "1.0.0",
+    logger: true,
+}
+
+func assertTrue(cnd: bool!, msg: string!) {
+    if (!cnd) APICA::LognError("ASSERT FAILED: ", msg)
+}
+
+entry init {
+    var seen: set<int!>! = [3, 1, 3]
+    assertTrue(seen.length() == 2, "length")
+    assertTrue(seen.add(5) && !seen.add(5), "add")
+    assertTrue(seen.contains(5) && !seen.contains(4), "contains")
+    assertTrue(seen.remove(1) && !seen.remove(1), "remove")
+    assertTrue(seen as string == "{3, 5}", "text: " + seen as string)
+    var total = 0
+    foreach (const n in seen) total += n
+    assertTrue(total == 8, "foreach")
+    const others = [5, 7] as set<int!>!
+    assertTrue(seen.union(others) as string == "{3, 5, 7}", "union")
+    assertTrue(seen.intersect(others) == [5] as set<int!>!, "intersect")
+    assertTrue(seen.except(others).isSubsetOf(seen), "except and isSubsetOf")
+    seen.extend([9, 9])
+    const as_list: list<int!>! = seen as list<int!>!
+    assertTrue(as_list as string == "[3, 5, 9]", "as list: " + as_list.serialize() + " " + (as_list as string).length() as string)
+    seen.clear()
+    assertTrue(seen.isEmpty(), "clear")
+    var words: set<string!>! = []
+    words.add("a")
+    assertTrue(words.length() == 1, "strings")
+    // Kept, saved and read back.
+    const saved = [1, 2] as set<uint!>!
+    assertTrue(saved.serialize() == "set<uint!>{1u, 2u}", "serialize: " + saved.serialize())
+    assertTrue(saved.serialize().deserialize() == saved, "deserialize")
+    assertTrue(APICA::ToJSON(saved) == "[1,2]", "ToJSON")
+    var refused = 0
+    const mixed: list<any>! = [1, [2]]
+    try { refused += (mixed as set<int!>!).length() } catch (e: ConversionError) { refused++ }
+    assertTrue(refused == 1, "cast errors")
+    APICA::QuitApp()
+}
+
+entry update {}
+entry quit {}

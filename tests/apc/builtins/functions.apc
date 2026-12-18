@@ -263,26 +263,26 @@ entry init {
     if (APICA::GetClipboardText() != "copied") APICA::LogError("clipboard")
 
     // Colours, read and changed.
-    check(!(APICA::GetColorRed(APICA::ORANGE) != 255 || APICA::GetColorGreen(APICA::ORANGE) != 165 || APICA::GetColorBlue(APICA::ORANGE) != 0), "colour channels")
-    check(!(APICA::GetColorAlpha(APICA::TRANSPARENT) != 0 || APICA::InvertColor(APICA::WHITE) != APICA::BLACK), "InvertColor")
-    check(!(APICA::LightenColor(APICA::BLACK, 1) != APICA::WHITE || APICA::DarkenColor(APICA::RED, 0.5) != APICA::HexColor(0xFF800000)), "LightenColor / DarkenColor")
+    check(!(APICA::GetColorRed(APICA::Color.ORANGE) != 255 || APICA::GetColorGreen(APICA::Color.ORANGE) != 165 || APICA::GetColorBlue(APICA::Color.ORANGE) != 0), "colour channels")
+    check(!(APICA::GetColorAlpha(APICA::Color.TRANSPARENT) != 0 || APICA::InvertColor(APICA::Color.WHITE) != APICA::Color.BLACK), "InvertColor")
+    check(!(APICA::LightenColor(APICA::Color.BLACK, 1) != APICA::Color.WHITE || APICA::DarkenColor(APICA::Color.RED, 0.5) != APICA::HexColor(0xFF800000)), "LightenColor / DarkenColor")
 
     // Drawing: shapes, then a canvas drawn on the screen.
-    APICA::DrawPixelAt(1, 1, APICA::WHITE)
-    APICA::DrawPolygonAt([0.0, 0.0, 40.0, 0.0, 40.0, 40.0, 20.0, 20.0, 0.0, 40.0], APICA::CYAN)
-    APICA::DrawPolygonOutlineAt([0.0, 0.0, 40.0, 0.0, 20.0, 30.0], 2, APICA::YELLOW)
-    APICA::DrawArcAt(100, 100, 30, 0, APICA::PI, 4, APICA::GREEN)
-    APICA::DrawSectorAt(100, 100, 20, -APICA::PI / 2, 0, APICA::PINK)
+    APICA::DrawPixelAt(1, 1, APICA::Color.WHITE)
+    APICA::DrawPolygonAt([0.0, 0.0, 40.0, 0.0, 40.0, 40.0, 20.0, 20.0, 0.0, 40.0], APICA::Color.CYAN)
+    APICA::DrawPolygonOutlineAt([0.0, 0.0, 40.0, 0.0, 20.0, 30.0], 2, APICA::Color.YELLOW)
+    APICA::DrawArcAt(100, 100, 30, 0, APICA::PI, 4, APICA::Color.GREEN)
+    APICA::DrawSectorAt(100, 100, 20, -APICA::PI / 2, 0, APICA::Color.PINK)
     var bad_polygon = false
-    try { APICA::DrawPolygonAt([0.0, 0.0, 10.0, 10.0, 10.0, 0.0, 0.0, 10.0], APICA::RED) } catch (e: ArgumentError) { bad_polygon = true }
+    try { APICA::DrawPolygonAt([0.0, 0.0, 10.0, 10.0, 10.0, 0.0, 0.0, 10.0], APICA::Color.RED) } catch (e: ArgumentError) { bad_polygon = true }
     if (!bad_polygon) APICA::LogError("a polygon crossing itself")
     const canvas: builtin<canvas>! = APICA::CreateCanvas(32, 32)
     APICA::BeginCanvas(canvas)
-    APICA::ClearCanvas(canvas, APICA::TRANSPARENT)
-    APICA::DrawCircleAt(16, 16, 12, APICA::PURPLE)
+    APICA::ClearCanvas(canvas, APICA::Color.TRANSPARENT)
+    APICA::DrawCircleAt(16, 16, 12, APICA::Color.PURPLE)
     APICA::EndCanvas()
     APICA::DrawCanvasAt(canvas, 0, 0)
-    APICA::DrawCanvasExAt(canvas, 50, 50, 64, 64, APICA::PI / 4, true, false, APICA::WHITE)
+    APICA::DrawCanvasExAt(canvas, 50, 50, 64, 64, APICA::PI / 4, true, false, APICA::Color.WHITE)
     APICA::UnloadCanvas(canvas)
 
     // Maths, text and time.
@@ -292,14 +292,14 @@ entry init {
     if ("42".toInt() != 42 || "-1".toUint() != null || " 2.5 ".toFloat() != 2.5 || "x".toInt() != null) APICA::LogError("toInt / toUint / toFloat")
 
     // Text layout, clipping and blending.
-    APICA::DisplayTextAlignedAt(APICA::DEFAULT_FONT, "Title\nsubtitle", 160, 8, 8, APICA::TextAlign.Center, APICA::WHITE)
-    APICA::DisplayTextWrappedAt(APICA::DEFAULT_FONT, "The quick brown fox", 8, 8, 80, 8, APICA::WHITE)
+    APICA::DisplayTextAlignedAt(APICA::DEFAULT_FONT, "Title\nsubtitle", 160, 8, 8, APICA::TextAlign.Center, APICA::Color.WHITE)
+    APICA::DisplayTextWrappedAt(APICA::DEFAULT_FONT, "The quick brown fox", 8, 8, 80, 8, APICA::Color.WHITE)
     if (APICA::MeasureWrappedTextHeight(APICA::DEFAULT_FONT, "The quick brown fox", 80, 10) != APICA::MeasureTextHeight(APICA::DEFAULT_FONT, "The\nquick\nbrown\nfox", 10)) APICA::LogError("MeasureWrappedTextHeight")
     APICA::BeginClip(0, 0, 100, 50)
-    APICA::DrawCircleAt(100, 50, 20, APICA::RED)
+    APICA::DrawCircleAt(100, 50, 20, APICA::Color.RED)
     APICA::EndClip()
     APICA::SetBlendMode(APICA::BlendMode.Additive)
-    APICA::DrawCircleAt(50, 50, 20, APICA::ORANGE)
+    APICA::DrawCircleAt(50, 50, 20, APICA::Color.ORANGE)
     APICA::SetBlendMode(APICA::BlendMode.Subtract)
     APICA::SetBlendMode(APICA::BlendMode.Alpha)
 
@@ -320,7 +320,7 @@ entry init {
     const level: list<int!>! = [0, 1, -1, 2, 3, 0]
     APICA::DrawTilemapAt(tileset, level, 3, 0, 0, 16, 16)
     APICA::DrawSprite2DRegionAt(tileset, 4, 4, 20, 8, 0, 0, 40, 16)
-    APICA::DrawGradientRectangleAt(0, 0, 320, 180, APICA::BLUE, APICA::BLACK, true)
+    APICA::DrawGradientRectangleAt(0, 0, 320, 180, APICA::Color.BLUE, APICA::Color.BLACK, true)
     var bad_map = false
     try { APICA::DrawTilemapAt(tileset, level, 4, 0, 0, 16, 16) } catch (e: ArgumentError) { bad_map = true }
     if (!bad_map) APICA::LogError("DrawTilemapAt with an incomplete row")

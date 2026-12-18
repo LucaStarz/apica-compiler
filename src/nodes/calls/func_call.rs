@@ -21,6 +21,60 @@ pub enum CompiledArg {
         items: Vec<Node>,
         element_type: TypeValue,
     },
+    /// `...values` for the parameters of `types`: the list, unpacked into as many arguments.
+    Spread {
+        list: Box<Node>,
+        types: Vec<TypeValue>,
+    },
+}
+
+impl CompiledArg {
+    /// The arguments this one gives.
+    pub fn count(&self) -> usize {
+        match self {
+            Self::Spread { types, .. } => types.len(),
+            _ => 1,
+        }
+    }
+}
+
+/// `...list` among the items of a list literal: one of the values given to a variadic
+/// parameter.
+fn spread_item(list: &Node) -> Node {
+    let mut item = Node::create(
+        NodeContent::UnaryOp(crate::nodes::operations::unary_op::NodeUnaryOperation {
+            operator: crate::utils::token::TokenKind::Ellipsis,
+            operand: Box::new(list.clone()),
+        }),
+        list.position,
+    );
+    item.info.associated_type = list.effective().info.associated_type.contained.first().cloned()
+        .unwrap_or_else(|| TypeValue::new(TypeBytecode::Any, true));
+    item
+}
+
+/// Emits `...list` for parameters of `types`.
+fn emit_spread(list: &Node, types: &[TypeValue], emitter: &mut Emitter) -> Result<(), InternalError> {
+    list.emit(emitter)?;
+    for ty in types {
+        emitter.write_type_value(ty)?;
+    }
+    emitter.write_op(ApicaBytecode::Unpack)?;
+    emitter.write_u8(types.len() as u8)
+}
+
+/// Emits the values given to a variadic parameter, as a list.
+fn emit_variadic(items: &[Node], element_type: &TypeValue, emitter: &mut Emitter) -> Result<(), InternalError> {
+    if items.iter().any(|item| crate::nodes::literals::list_literal::spread_operand_ref(item).is_some()) {
+        let list = crate::nodes::literals::list_literal::NodeListLiteral { items: items.to_vec(), element_type: element_type.clone() };
+        return list.emit(emitter);
+    }
+    for item in items {
+        item.emit(emitter)?;
+    }
+    emitter.write_op(ApicaBytecode::BuildList)?;
+    emitter.write_u32(items.len() as u32)?;
+    emitter.write_type_value(element_type)
 }
 
 #[derive(Debug, Clone)]
@@ -93,6 +147,9 @@ impl NodeFunctionCall {
             {
                 let name_pos = Position::init(pos.start, pos.start + self.name.len() as u32);
                 analyzer.check_deprecation(&struct_key, name_pos);
+                if self.parameters.iter().any(|p| matches!(&p.content, NodeContent::Parameter(p) if p.spread)) {
+                    analyzer.report_error(pos, "`...` cannot give the arguments of a structure: they choose its constructor");
+                }
                 match analyzer.constructor_for(&struct_key, self.parameters.len()) {
                     Ok(constructor) => {
                         if let Some(symbol) = analyzer.structs.get(&struct_key)
@@ -148,11 +205,71 @@ impl NodeFunctionCall {
         let mut slots: Vec<Option<Node>> = vec![None; func_sym.params.len()];
         let mut variadic_items = Vec::new();
         let mut next_positional = 0;
+        // `...values` for the parameters from the first index to the second.
+        let mut spread: Option<(usize, usize, Node)> = None;
+        let argument_count = self.parameters.len();
 
-        for param_node in &self.parameters {
+        for (argument_index, param_node) in self.parameters.iter().enumerate() {
             let NodeContent::Parameter(param) = &param_node.content else {
                 continue;
             };
+            if param.spread {
+                while next_positional < func_sym.params.len()
+                    && !func_sym.params[next_positional].is_variadic
+                    && slots[next_positional].is_some()
+                {
+                    next_positional += 1;
+                }
+                let element = param.element_type(analyzer);
+                let Some(fp) = func_sym.params.get(next_positional) else {
+                    analyzer.report_error(
+                        param_node.position,
+                        format!("Too many arguments in call to `{}`", display_name(&self.name)),
+                    );
+                    continue;
+                };
+                if fp.is_variadic {
+                    if !Analyzer::is_type_compatible(&fp.param_type, &element) {
+                        analyzer.report_error(
+                            param_node.position,
+                            format!(
+                                "`...` gives elements of type {} where `{}` in `{}` expects {}",
+                                apica_common::operations::repr_type(&element),
+                                fp.name,
+                                display_name(&self.name),
+                                apica_common::operations::repr_type(&fp.param_type)
+                            ),
+                        );
+                    }
+                    variadic_items.push(spread_item(&param.expression));
+                    continue;
+                }
+                // The other parameters before the variadic one, if any.
+                let end = func_sym.params.iter().position(|fp| fp.is_variadic).unwrap_or(func_sym.params.len());
+                if argument_index + 1 != argument_count || slots[next_positional..end].iter().any(Option::is_some) {
+                    analyzer.report_error(
+                        param_node.position,
+                        "`...` gives the last arguments: nothing can follow it, except for a variadic parameter",
+                    );
+                    continue;
+                }
+                // The first parameter that does not take the elements.
+                if let Some(fp) = func_sym.params[next_positional..end].iter().find(|fp| !Analyzer::is_type_compatible(&fp.param_type, &element)) {
+                    analyzer.report_error(
+                        param_node.position,
+                        format!(
+                            "`...` gives elements of type {} where `{}` in `{}` expects {}",
+                            apica_common::operations::repr_type(&element),
+                            fp.name,
+                            display_name(&self.name),
+                            apica_common::operations::repr_type(&fp.param_type)
+                        ),
+                    );
+                }
+                spread = Some((next_positional, end, (*param.expression).clone()));
+                next_positional = end;
+                continue;
+            }
 
             if let Some(arg_name) = &param.name {
                 let Some(target_idx) = func_sym.params.iter().position(|fp| fp.name == *arg_name)
@@ -247,6 +364,15 @@ impl NodeFunctionCall {
 
         let mut final_args = Vec::with_capacity(func_sym.params.len());
         for (idx, fp) in func_sym.params.iter().enumerate() {
+            if let Some((start, end, list)) = &spread
+                && (*start..*end).contains(&idx)
+            {
+                if idx == *start {
+                    let types = func_sym.params[*start..*end].iter().map(|fp| fp.param_type.clone()).collect();
+                    final_args.push(CompiledArg::Spread { list: Box::new(list.clone()), types });
+                }
+                continue;
+            }
             if fp.is_variadic {
                 final_args.push(CompiledArg::Variadic {
                     items: std::mem::take(&mut variadic_items),
@@ -361,6 +487,30 @@ impl NodeFunctionCall {
             let NodeContent::Parameter(param) = &param_node.content else {
                 continue;
             };
+            if param.spread {
+                // The last arguments.
+                let element = param.element_type(analyzer);
+                if idx + 1 != self.parameters.len() || idx >= params.len() {
+                    analyzer.report_error(
+                        param_node.position,
+                        "`...` gives the last arguments of a function value: nothing can follow it",
+                    );
+                    continue;
+                }
+                if let Some((offset, expected)) = params[idx..].iter().enumerate().find(|(_, expected)| !Analyzer::is_type_compatible(expected, &element)) {
+                    analyzer.report_error(
+                        param_node.position,
+                        format!(
+                            "Argument {} of {callee_name} expects {}, but `...` gives {}",
+                            idx + offset + 1,
+                            apica_common::operations::repr_type(expected),
+                            apica_common::operations::repr_type(&element)
+                        ),
+                    );
+                }
+                args.push(CompiledArg::Spread { list: param.expression.clone(), types: params[idx..].to_vec() });
+                continue;
+            }
             if let Some(arg_name) = &param.name {
                 analyzer.report_error(
                     param_node.position,
@@ -399,7 +549,8 @@ impl NodeFunctionCall {
             args.push(CompiledArg::Single(Box::new(arg)));
         }
 
-        if self.parameters.len() < params.len() {
+        let given: usize = args.iter().map(CompiledArg::count).sum();
+        if given < params.len() && self.parameters.len() < params.len() {
             analyzer.report_error(
                 pos,
                 format!(
@@ -421,12 +572,14 @@ impl NodeFunctionCall {
             callee.emit(emitter)?;
             let args = self.compiled_args.as_deref().unwrap_or_default();
             for arg in args {
-                if let CompiledArg::Single(expr) = arg {
-                    expr.emit(emitter)?;
+                match arg {
+                    CompiledArg::Single(expr) => expr.emit(emitter)?,
+                    CompiledArg::Spread { list, types } => emit_spread(list, types, emitter)?,
+                    _ => {}
                 }
             }
             emitter.write_op(ApicaBytecode::CallValue)?;
-            emitter.write_u8(args.len() as u8)?;
+            emitter.write_u8(args.iter().map(CompiledArg::count).sum::<usize>() as u8)?;
             return emitter.write_bool(self.wants_value);
         }
 
@@ -435,17 +588,8 @@ impl NodeFunctionCall {
                 match arg {
                     CompiledArg::Single(expr) => expr.emit(emitter)?,
                     CompiledArg::Default(expr) => emitter.at_current_position(|emitter| expr.emit(emitter))?,
-                    CompiledArg::Variadic {
-                        items,
-                        element_type,
-                    } => {
-                        for item in items {
-                            item.emit(emitter)?;
-                        }
-                        emitter.write_op(ApicaBytecode::BuildList)?;
-                        emitter.write_u32(items.len() as u32)?;
-                        emitter.write_type_value(element_type)?;
-                    }
+                    CompiledArg::Variadic { items, element_type } => emit_variadic(items, element_type, emitter)?,
+                    CompiledArg::Spread { list, types } => emit_spread(list, types, emitter)?,
                 }
             }
             if self.is_error_constructor {
@@ -456,7 +600,8 @@ impl NodeFunctionCall {
             }
             emitter.write_op(ApicaBytecode::Call)?;
             emitter.write_u16(emitter.function_slot(self.func_index.unwrap_or(0)))?;
-            return emitter.write_u8((args.len() + usize::from(self.is_method)) as u8);
+            let count: usize = args.iter().map(CompiledArg::count).sum();
+            return emitter.write_u8((count + usize::from(self.is_method)) as u8);
         }
 
         for param in &self.parameters {

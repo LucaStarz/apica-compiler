@@ -1,13 +1,15 @@
 use std::io::Write;
 use apica_common::bytecodes::{ApicaBytecode, TypeBytecode};
+use apica_common::operations::numbers::{NumberKind, TypedOperator};
 use apica_common::operations::repr_type;
 use apica_common::utils::InternalError;
 use apica_common::values::{TypeValue, Value};
 use crate::core::analyzer::{Analyzer, Symbol};
-use crate::core::fused::InlineOperand;
+use crate::core::fused::{InlineOperand, operator_byte};
 use crate::core::emitter::{Emitter, VariableEntry};
 use crate::core::structures::PlaceRoot;
 use crate::core::walk::span;
+use crate::nodes::literals::literal::NodeLiteral;
 use crate::nodes::node::{Node, NodeContent, NodeInfo};
 use crate::utils::indent::calculate_indent;
 use crate::utils::position::Position;
@@ -97,7 +99,16 @@ impl NodeForeach {
             emitter.write_op(if entry.is_global { ApicaBytecode::LoadGlobal } else { ApicaBytecode::LoadVar })?;
             emitter.write_u16(entry.slot)
         };
-        self.collection.emit(emitter)?;
+        let is_signed = Self::is_signed_range(&self.collection, end);
+        match &self.collection.effective().content {
+            // `0..n` counts in `int` from the start when `n` is one.
+            NodeContent::Literal(NodeLiteral { value: Value::UnsignedInteger(Some(start)) })
+                if is_signed && i64::try_from(*start).is_ok() =>
+            {
+                emitter.write_value(&Value::Integer(Some(*start as i64)))?;
+            }
+            _ => self.collection.emit(emitter)?,
+        }
         end.emit(emitter)?;
         emitter.write_enter_scope()?;
         let last = emitter.store_temporary()?;
@@ -107,7 +118,7 @@ impl NodeForeach {
         let loop_start = emitter.current_offset();
         emitter.push_loop_with_deferred_continue();
         let operands = (InlineOperand::variable(counter), InlineOperand::variable(last));
-        let exit_patch = emitter.write_jump_on_operation(ApicaBytecode::LessThan, operands.0, operands.1, false)?;
+        let exit_patch = emitter.write_jump_on_operation(operator_byte(ApicaBytecode::LessThan, &self.collection, end), operands.0, operands.1, false)?;
 
         for variable in &self.variables {
             load(counter, emitter)?;
@@ -119,13 +130,15 @@ impl NodeForeach {
         emitter.emit_statement(&self.body)?;
 
         emitter.set_loop_continue_target()?;
-        let one = emitter.inline_constant(&if Self::is_signed_range(&self.collection, end) {
+        let one = emitter.inline_constant(&if is_signed {
             Value::Integer(Some(1))
         } else {
             Value::UnsignedInteger(Some(1))
         });
         if let Some(one) = one {
-            emitter.write_update(ApicaBytecode::Add, counter, one)?;
+            let kind = if is_signed { NumberKind::Int } else { NumberKind::Uint };
+            let add = TypedOperator::find(ApicaBytecode::Add, kind, kind).map_or(ApicaBytecode::Add as u8, TypedOperator::to_u8);
+            emitter.write_update(add, counter, one)?;
         }
 
         emitter.emit_loop_back(loop_start)?;
@@ -227,6 +240,7 @@ impl NodeForeach {
         if reference.is_some() {
             let reason = match iterated.kind {
                 TypeBytecode::String => Some("its characters cannot be referenced"),
+                TypeBytecode::Set => Some("its elements cannot be referenced"),
                 TypeBytecode::Dict if self.variables.len() == 1 => {
                     Some("its keys cannot be referenced; use two variables, or the dict itself")
                 }
@@ -248,7 +262,7 @@ impl NodeForeach {
                 analyzer.report_error(
                     self.collection.position,
                     format!(
-                        "Cannot iterate over {}: expected a list, a dict or a string",
+                        "Cannot iterate over {}: expected a list, a dict, a set or a string",
                         repr_type(&collection.associated_type)
                     ),
                 );
@@ -340,6 +354,8 @@ impl NodeForeach {
         let index = || Analyzer::make_simple_type(TypeBytecode::UnsignedInt, false);
         match collection.kind {
             TypeBytecode::List => Some((index(), contained(0))),
+            // In a fixed order, numbered like a list.
+            TypeBytecode::Set => Some((index(), contained(0))),
             TypeBytecode::Dict => {
                 let mut key = contained(0);
                 // A key is never null, whatever the type written in `dict<…>`.

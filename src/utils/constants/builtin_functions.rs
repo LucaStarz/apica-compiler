@@ -82,6 +82,14 @@ pub enum ReturnDetail {
     StringList,
     /// A list of non-null `uint`s: `return_type` is `list`.
     UintList,
+    /// A list of non-null `float`s: `return_type` is `list`.
+    FloatList,
+    /// A list of non-null members of this enumeration: `return_type` is `list`.
+    EnumList(&'static str),
+    /// A list of non-null lists of non-null strings (`APICA::ParseCSV`): `return_type` is `list`.
+    StringTable,
+    /// The type of the argument at this index (`APICA::LoadData` gives the type of its default).
+    SameAsArgument(usize),
     /// Numeric builtin (`APICA::Abs`, `APICA::Min`…): every parameter takes a non-null
     /// `int`, `uint` or `float`, and the result is a `float` if an argument is a
     /// float, else an `int` if one is an int, else a `uint`. `return_type` (`any`) is
@@ -108,6 +116,20 @@ impl BuiltinFunctionInfo {
                 self.is_nullable,
                 vec![TypeValue::new(TypeBytecode::UnsignedInt, false)],
             ),
+            ReturnDetail::FloatList => TypeValue::with_contained(
+                self.return_type,
+                self.is_nullable,
+                vec![TypeValue::new(TypeBytecode::Float, false)],
+            ),
+            ReturnDetail::EnumList(name) => {
+                TypeValue::with_contained(self.return_type, self.is_nullable, vec![TypeValue::enumeration(name, false)])
+            }
+            ReturnDetail::StringTable => {
+                let row = TypeValue::with_contained(TypeBytecode::List, false, vec![TypeValue::new(TypeBytecode::String, false)]);
+                TypeValue::with_contained(self.return_type, self.is_nullable, vec![row])
+            }
+            // Typed after the arguments by the analyzer, see `NodePackageCall`.
+            ReturnDetail::SameAsArgument(_) => TypeValue::new(TypeBytecode::Any, true),
             ReturnDetail::Structure(name) => TypeValue::structure(name.to_string(), self.is_nullable),
             ReturnDetail::StructList(name) => TypeValue::with_contained(
                 self.return_type,
@@ -371,6 +393,154 @@ const fn members(name: &'static str, enum_name: &'static str) -> BuiltinParamInf
 const fn instance(name: &'static str, struct_name: &'static str) -> BuiltinParamInfo {
     BuiltinParamInfo { enum_name: Some(struct_name), ..param(name, TypeBytecode::Struct) }
 }
+
+// Since 0.14.0.
+const P_GET_MONITOR_COUNT: &[BuiltinParamInfo] = &[];
+const P_GET_MONITOR_WIDTH: &[BuiltinParamInfo] = &[param("monitor", TypeBytecode::UnsignedInt)];
+const P_GET_MONITOR_HEIGHT: &[BuiltinParamInfo] = &[param("monitor", TypeBytecode::UnsignedInt)];
+const P_GET_MONITOR_REFRESH_RATE: &[BuiltinParamInfo] = &[param("monitor", TypeBytecode::UnsignedInt)];
+const P_SET_WINDOW_POSITION: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Int), param("y", TypeBytecode::Int)];
+const P_GET_WINDOW_X: &[BuiltinParamInfo] = &[];
+const P_GET_WINDOW_Y: &[BuiltinParamInfo] = &[];
+const P_CENTER_WINDOW: &[BuiltinParamInfo] = &[];
+const P_SET_TARGET_F_P_S: &[BuiltinParamInfo] = &[param("fps", TypeBytecode::UnsignedInt)];
+const P_SET_V_SYNC: &[BuiltinParamInfo] = &[param("enabled", TypeBytecode::Bool)];
+const P_SET_WINDOW_ICON: &[BuiltinParamInfo] = &[param("path", TypeBytecode::String)];
+const P_MINIMIZE_WINDOW: &[BuiltinParamInfo] = &[];
+const P_MAXIMIZE_WINDOW: &[BuiltinParamInfo] = &[];
+const P_RESTORE_WINDOW: &[BuiltinParamInfo] = &[];
+const P_IS_WINDOW_MINIMIZED: &[BuiltinParamInfo] = &[];
+const P_IS_WINDOW_MAXIMIZED: &[BuiltinParamInfo] = &[];
+const P_REQUEST_WINDOW_ATTENTION: &[BuiltinParamInfo] = &[];
+const P_SET_RENDERER_SIZE: &[BuiltinParamInfo] = &[param("width", TypeBytecode::UnsignedInt), param("height", TypeBytecode::UnsignedInt)];
+const P_SET_SCALING_MODE: &[BuiltinParamInfo] = &[member("mode", "APICA::ScalingMode")];
+const P_SET_KEEP_SCREEN_ON: &[BuiltinParamInfo] = &[param("enabled", TypeBytecode::Bool)];
+const P_GET_D_P_I_SCALE: &[BuiltinParamInfo] = &[];
+const P_FLASH_SCREEN: &[BuiltinParamInfo] = &[handle("color", HandleType::Color), param("duration", TypeBytecode::Float)];
+const P_FADE_SCREEN: &[BuiltinParamInfo] = &[handle("color", HandleType::Color), param("duration", TypeBytecode::Float)];
+const P_CREATE_EMITTER: &[BuiltinParamInfo] = &[instance("config", "APICA::ParticleConfig"), param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("rate", TypeBytecode::Float)];
+const P_MOVE_EMITTER: &[BuiltinParamInfo] = &[handle("emitter", HandleType::Emitter), param("x", TypeBytecode::Float), param("y", TypeBytecode::Float)];
+const P_STOP_EMITTER: &[BuiltinParamInfo] = &[handle("emitter", HandleType::Emitter)];
+const P_IS_KEY_REPEATED: &[BuiltinParamInfo] = &[member("key", "APICA::Key")];
+const P_GET_TYPED_TEXT: &[BuiltinParamInfo] = &[];
+const P_GET_PRESSED_KEYS: &[BuiltinParamInfo] = &[];
+const P_GET_KEY_HOLD_TIME: &[BuiltinParamInfo] = &[member("key", "APICA::Key")];
+const P_IS_ANY_KEY_PRESSED: &[BuiltinParamInfo] = &[];
+const P_SET_MOUSE_POSITION: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float)];
+const P_SET_MOUSE_LOCKED: &[BuiltinParamInfo] = &[param("locked", TypeBytecode::Bool)];
+const P_SET_CURSOR: &[BuiltinParamInfo] = &[member("shape", "APICA::CursorShape")];
+const P_SET_CURSOR_IMAGE: &[BuiltinParamInfo] = &[BuiltinParamInfo { is_nullable: true, ..handle("spritesheet", HandleType::Spritesheet) }, param("frame", TypeBytecode::UnsignedInt)];
+const P_IS_MOUSE_IN_WINDOW: &[BuiltinParamInfo] = &[];
+const P_IS_DOUBLE_CLICKED: &[BuiltinParamInfo] = &[member("button", "APICA::MouseButton")];
+const P_IS_MOUSE_DRAGGING: &[BuiltinParamInfo] = &[member("button", "APICA::MouseButton")];
+const P_GET_DRAG_START_X: &[BuiltinParamInfo] = &[];
+const P_GET_DRAG_START_Y: &[BuiltinParamInfo] = &[];
+const P_GET_MOUSE_WHEEL_X: &[BuiltinParamInfo] = &[];
+const P_GET_GAMEPAD_NAME: &[BuiltinParamInfo] = &[param("pad", TypeBytecode::UnsignedInt)];
+const P_GET_GAMEPAD_COUNT: &[BuiltinParamInfo] = &[];
+const P_SET_GAMEPAD_DEADZONE: &[BuiltinParamInfo] = &[param("deadzone", TypeBytecode::Float)];
+const P_GET_LAST_GAMEPAD_BUTTON: &[BuiltinParamInfo] = &[param("pad", TypeBytecode::UnsignedInt)];
+const P_GET_LAST_INPUT_DEVICE: &[BuiltinParamInfo] = &[];
+const P_PARSE_COLOR: &[BuiltinParamInfo] = &[param("text", TypeBytecode::String)];
+const P_COLOR_TO_HEX: &[BuiltinParamInfo] = &[handle("color", HandleType::Color)];
+const P_DRAW_POLYLINE_AT: &[BuiltinParamInfo] = &[list_of("points", TypeBytecode::Float), param("thickness", TypeBytecode::Float), handle("color", HandleType::Color), param("closed", TypeBytecode::Bool)];
+const P_DRAW_DASHED_LINE_AT: &[BuiltinParamInfo] = &[param("x1", TypeBytecode::Float), param("y1", TypeBytecode::Float), param("x2", TypeBytecode::Float), param("y2", TypeBytecode::Float), param("thickness", TypeBytecode::Float), param("dash", TypeBytecode::Float), param("gap", TypeBytecode::Float), handle("color", HandleType::Color)];
+const P_DRAW_BEZIER_AT: &[BuiltinParamInfo] = &[param("x1", TypeBytecode::Float), param("y1", TypeBytecode::Float), param("control_x", TypeBytecode::Float), param("control_y", TypeBytecode::Float), param("x2", TypeBytecode::Float), param("y2", TypeBytecode::Float), param("thickness", TypeBytecode::Float), handle("color", HandleType::Color)];
+const P_DRAW_SPLINE_AT: &[BuiltinParamInfo] = &[list_of("points", TypeBytecode::Float), param("thickness", TypeBytecode::Float), handle("color", HandleType::Color)];
+const P_DRAW_RING_AT: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("inner_radius", TypeBytecode::Float), param("outer_radius", TypeBytecode::Float), param("start_angle", TypeBytecode::Float), param("end_angle", TypeBytecode::Float), handle("color", HandleType::Color)];
+const P_DRAW_ARROW_AT: &[BuiltinParamInfo] = &[param("x1", TypeBytecode::Float), param("y1", TypeBytecode::Float), param("x2", TypeBytecode::Float), param("y2", TypeBytecode::Float), param("thickness", TypeBytecode::Float), param("head_size", TypeBytecode::Float), handle("color", HandleType::Color)];
+const P_DRAW_GRID: &[BuiltinParamInfo] = &[param("cell", TypeBytecode::Float), handle("color", HandleType::Color)];
+const P_DRAW_GRADIENT_CIRCLE_AT: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("radius", TypeBytecode::Float), handle("inner_color", HandleType::Color), handle("outer_color", HandleType::Color)];
+const P_DRAW_NINE_SLICE_AT: &[BuiltinParamInfo] = &[handle("spritesheet", HandleType::Spritesheet), param("frame", TypeBytecode::UnsignedInt), param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("width", TypeBytecode::Float), param("height", TypeBytecode::Float), param("border", TypeBytecode::Float)];
+const P_DRAW_TEXTURED_POLYGON_AT: &[BuiltinParamInfo] = &[handle("spritesheet", HandleType::Spritesheet), param("frame", TypeBytecode::UnsignedInt), list_of("points", TypeBytecode::Float), handle("tint", HandleType::Color)];
+const P_DRAW_SPRITE_BATCH: &[BuiltinParamInfo] = &[handle("spritesheet", HandleType::Spritesheet), list_of("sprites", TypeBytecode::Float)];
+const P_SET_GLOBAL_TINT: &[BuiltinParamInfo] = &[handle("color", HandleType::Color)];
+const P_DRAW_TILED_BACKGROUND: &[BuiltinParamInfo] = &[handle("spritesheet", HandleType::Spritesheet), param("frame", TypeBytecode::UnsignedInt), param("offset_x", TypeBytecode::Float), param("offset_y", TypeBytecode::Float)];
+const P_SET_AMBIENT_LIGHT: &[BuiltinParamInfo] = &[handle("color", HandleType::Color)];
+const P_DRAW_LIGHT: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("radius", TypeBytecode::Float), handle("color", HandleType::Color)];
+const P_GET_PIXEL_COLOR: &[BuiltinParamInfo] = &[handle("spritesheet", HandleType::Spritesheet), param("x", TypeBytecode::UnsignedInt), param("y", TypeBytecode::UnsignedInt)];
+const P_GET_CANVAS_PIXEL_COLOR: &[BuiltinParamInfo] = &[handle("canvas", HandleType::Canvas), param("x", TypeBytecode::UnsignedInt), param("y", TypeBytecode::UnsignedInt)];
+const P_SAVE_CANVAS: &[BuiltinParamInfo] = &[handle("canvas", HandleType::Canvas), param("path", TypeBytecode::String)];
+const P_CREATE_IMAGE: &[BuiltinParamInfo] = &[param("width", TypeBytecode::UnsignedInt), param("height", TypeBytecode::UnsignedInt)];
+const P_SET_IMAGE_PIXEL: &[BuiltinParamInfo] = &[handle("image", HandleType::Spritesheet), param("x", TypeBytecode::UnsignedInt), param("y", TypeBytecode::UnsignedInt), handle("color", HandleType::Color)];
+const P_UPDATE_IMAGE: &[BuiltinParamInfo] = &[handle("image", HandleType::Spritesheet)];
+const P_SET_TEXTURE_FILTER: &[BuiltinParamInfo] = &[handle("spritesheet", HandleType::Spritesheet), param("smooth", TypeBytecode::Bool)];
+const P_PAUSE_TIMER: &[BuiltinParamInfo] = &[handle("timer", HandleType::Timer)];
+const P_RESUME_TIMER: &[BuiltinParamInfo] = &[handle("timer", HandleType::Timer)];
+const P_GET_TIMER_REMAINING: &[BuiltinParamInfo] = &[handle("timer", HandleType::Timer)];
+const P_SET_TIME_SCALE: &[BuiltinParamInfo] = &[param("scale", TypeBytecode::Float)];
+const P_DISPLAY_OUTLINED_TEXT_AT: &[BuiltinParamInfo] = &[handle("font", HandleType::Font), param("text", TypeBytecode::String), param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("size", TypeBytecode::Float), handle("color", HandleType::Color), handle("outline_color", HandleType::Color), param("thickness", TypeBytecode::Float)];
+const P_DISPLAY_TEXT_EX_AT: &[BuiltinParamInfo] = &[handle("font", HandleType::Font), param("text", TypeBytecode::String), param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("size", TypeBytecode::Float), param("angle", TypeBytecode::Float), param("scale", TypeBytecode::Float), handle("color", HandleType::Color)];
+const P_TRUNCATE_TEXT: &[BuiltinParamInfo] = &[param("text", TypeBytecode::String), handle("font", HandleType::Font), param("size", TypeBytecode::Float), param("width", TypeBytecode::Float)];
+const P_BUTTON: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("width", TypeBytecode::Float), param("height", TypeBytecode::Float), param("text", TypeBytecode::String)];
+const P_CHECKBOX: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("text", TypeBytecode::String), param("checked", TypeBytecode::Bool)];
+const P_SLIDER: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("width", TypeBytecode::Float), param("value", TypeBytecode::Float), param("min", TypeBytecode::Float), param("max", TypeBytecode::Float)];
+const P_PROGRESS_BAR: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("width", TypeBytecode::Float), param("height", TypeBytecode::Float), param("value", TypeBytecode::Float)];
+const P_TEXT_INPUT: &[BuiltinParamInfo] = &[param("id", TypeBytecode::String), param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("width", TypeBytecode::Float), BuiltinParamInfo { element: Some(TypeBytecode::String), ..param("text", TypeBytecode::Reference) }];
+const P_DROPDOWN: &[BuiltinParamInfo] = &[param("id", TypeBytecode::String), param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("width", TypeBytecode::Float), list_of("options", TypeBytecode::String), param("selected", TypeBytecode::UnsignedInt)];
+const P_TAB_BAR: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("width", TypeBytecode::Float), list_of("tabs", TypeBytecode::String), param("selected", TypeBytecode::UnsignedInt)];
+const P_BEGIN_SCROLL_AREA: &[BuiltinParamInfo] = &[param("id", TypeBytecode::String), param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("width", TypeBytecode::Float), param("height", TypeBytecode::Float), param("content_height", TypeBytecode::Float)];
+const P_END_SCROLL_AREA: &[BuiltinParamInfo] = &[];
+const P_TOOLTIP: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("width", TypeBytecode::Float), param("height", TypeBytecode::Float), param("text", TypeBytecode::String)];
+const P_MESSAGE_BOX: &[BuiltinParamInfo] = &[member("kind", "APICA::MessageBoxKind"), param("title", TypeBytecode::String), param("text", TypeBytecode::String)];
+const P_GET_MUSIC_VOLUME: &[BuiltinParamInfo] = &[];
+const P_GET_SOUND_VOLUME: &[BuiltinParamInfo] = &[handle("sound", HandleType::Sound)];
+const P_SET_SOUND_VOLUME: &[BuiltinParamInfo] = &[handle("sound", HandleType::Sound), param("volume", TypeBytecode::Float)];
+const P_SET_SOUND_GROUP: &[BuiltinParamInfo] = &[handle("sound", HandleType::Sound), member("group", "APICA::SoundGroup")];
+const P_SET_GROUP_VOLUME: &[BuiltinParamInfo] = &[member("group", "APICA::SoundGroup"), param("volume", TypeBytecode::Float)];
+const P_GET_GROUP_VOLUME: &[BuiltinParamInfo] = &[member("group", "APICA::SoundGroup")];
+const P_CROSSFADE_MUSIC: &[BuiltinParamInfo] = &[handle("sound", HandleType::Sound), param("seconds", TypeBytecode::Float), param("looping", TypeBytecode::Bool)];
+const P_PLAY_SOUND_AT: &[BuiltinParamInfo] = &[handle("sound", HandleType::Sound), param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("range", TypeBytecode::Float)];
+const P_PLAY_SOUND_RANDOM_PITCH: &[BuiltinParamInfo] = &[handle("sound", HandleType::Sound), param("min_pitch", TypeBytecode::Float), param("max_pitch", TypeBytecode::Float)];
+const P_SET_MUSIC_LOOP: &[BuiltinParamInfo] = &[param("start", TypeBytecode::Float), param("end", TypeBytecode::Float)];
+const P_PLAY_TONE: &[BuiltinParamInfo] = &[param("frequency", TypeBytecode::Float), param("seconds", TypeBytecode::Float), member("wave", "APICA::Wave"), param("volume", TypeBytecode::Float)];
+const P_SET_AUDIO_EFFECT: &[BuiltinParamInfo] = &[member("effect", "APICA::AudioEffect"), param("amount", TypeBytecode::Float)];
+const P_GET_MUSIC_SPECTRUM: &[BuiltinParamInfo] = &[param("bands", TypeBytecode::UnsignedInt)];
+const P_RAYCAST: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("direction_x", TypeBytecode::Float), param("direction_y", TypeBytecode::Float), list_of("rects", TypeBytecode::Float)];
+const P_RAYCAST_TILEMAP: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("direction_x", TypeBytecode::Float), param("direction_y", TypeBytecode::Float), list_of("tiles", TypeBytecode::Int), param("columns", TypeBytecode::UnsignedInt), param("tile_width", TypeBytecode::Float), param("tile_height", TypeBytecode::Float), list_of("solid", TypeBytecode::Int)];
+const P_HAS_LINE_OF_SIGHT: &[BuiltinParamInfo] = &[param("x1", TypeBytecode::Float), param("y1", TypeBytecode::Float), param("x2", TypeBytecode::Float), param("y2", TypeBytecode::Float), list_of("tiles", TypeBytecode::Int), param("columns", TypeBytecode::UnsignedInt), param("tile_width", TypeBytecode::Float), param("tile_height", TypeBytecode::Float), list_of("solid", TypeBytecode::Int)];
+const P_DO_POLYGONS_COLLIDE: &[BuiltinParamInfo] = &[list_of("first", TypeBytecode::Float), list_of("second", TypeBytecode::Float)];
+const P_CHECK_CIRCLE_POLYGON_COLLISION: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("radius", TypeBytecode::Float), list_of("points", TypeBytecode::Float)];
+const P_GET_RECT_OVERLAP: &[BuiltinParamInfo] = &[param("x1", TypeBytecode::Float), param("y1", TypeBytecode::Float), param("width1", TypeBytecode::Float), param("height1", TypeBytecode::Float), param("x2", TypeBytecode::Float), param("y2", TypeBytecode::Float), param("width2", TypeBytecode::Float), param("height2", TypeBytecode::Float)];
+const P_GET_CLOSEST_POINT_ON_LINE: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("x1", TypeBytecode::Float), param("y1", TypeBytecode::Float), param("x2", TypeBytecode::Float), param("y2", TypeBytecode::Float)];
+const P_DISTANCE_TO_LINE: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("x1", TypeBytecode::Float), param("y1", TypeBytecode::Float), param("x2", TypeBytecode::Float), param("y2", TypeBytecode::Float)];
+const P_DISTANCE_TO_RECT: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("rect_x", TypeBytecode::Float), param("rect_y", TypeBytecode::Float), param("width", TypeBytecode::Float), param("height", TypeBytecode::Float)];
+const P_DO_SPRITES_COLLIDE: &[BuiltinParamInfo] = &[handle("first", HandleType::Spritesheet), param("first_frame", TypeBytecode::UnsignedInt), param("x1", TypeBytecode::Float), param("y1", TypeBytecode::Float), handle("second", HandleType::Spritesheet), param("second_frame", TypeBytecode::UnsignedInt), param("x2", TypeBytecode::Float), param("y2", TypeBytecode::Float)];
+const P_CREATE_SPATIAL_GRID: &[BuiltinParamInfo] = &[param("cell", TypeBytecode::Float)];
+const P_GRID_INSERT: &[BuiltinParamInfo] = &[handle("grid", HandleType::Grid), param("id", TypeBytecode::UnsignedInt), param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("width", TypeBytecode::Float), param("height", TypeBytecode::Float)];
+const P_GRID_REMOVE: &[BuiltinParamInfo] = &[handle("grid", HandleType::Grid), param("id", TypeBytecode::UnsignedInt)];
+const P_GRID_CLEAR: &[BuiltinParamInfo] = &[handle("grid", HandleType::Grid)];
+const P_QUERY_GRID: &[BuiltinParamInfo] = &[handle("grid", HandleType::Grid), param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("width", TypeBytecode::Float), param("height", TypeBytecode::Float)];
+const P_MOVE_CIRCLE: &[BuiltinParamInfo] = &[param("x", TypeBytecode::Float), param("y", TypeBytecode::Float), param("radius", TypeBytecode::Float), param("dx", TypeBytecode::Float), param("dy", TypeBytecode::Float), list_of("rects", TypeBytecode::Float)];
+const P_BOUNCE_VECTOR: &[BuiltinParamInfo] = &[param("vx", TypeBytecode::Float), param("vy", TypeBytecode::Float), param("normal_x", TypeBytecode::Float), param("normal_y", TypeBytecode::Float), param("bounciness", TypeBytecode::Float)];
+const P_SAVE_DATA: &[BuiltinParamInfo] = &[param("key", TypeBytecode::String), BuiltinParamInfo { is_nullable: true, ..param("value", TypeBytecode::Any) }];
+const P_LOAD_DATA: &[BuiltinParamInfo] = &[param("key", TypeBytecode::String), BuiltinParamInfo { is_nullable: true, ..param("default", TypeBytecode::Any) }];
+const P_DELETE_DATA: &[BuiltinParamInfo] = &[param("key", TypeBytecode::String)];
+const P_HAS_DATA: &[BuiltinParamInfo] = &[param("key", TypeBytecode::String)];
+const P_LIST_DATA: &[BuiltinParamInfo] = &[];
+const P_READ_ALL_TEXT: &[BuiltinParamInfo] = &[param("path", TypeBytecode::String)];
+const P_WRITE_ALL_TEXT: &[BuiltinParamInfo] = &[param("path", TypeBytecode::String), param("text", TypeBytecode::String)];
+const P_APPEND_TEXT: &[BuiltinParamInfo] = &[param("path", TypeBytecode::String), param("text", TypeBytecode::String)];
+const P_READ_LINES: &[BuiltinParamInfo] = &[param("path", TypeBytecode::String)];
+const P_READ_BYTES: &[BuiltinParamInfo] = &[param("path", TypeBytecode::String)];
+const P_WRITE_BYTES: &[BuiltinParamInfo] = &[param("path", TypeBytecode::String), list_of("bytes", TypeBytecode::UnsignedInt)];
+const P_DELETE_DIRECTORY: &[BuiltinParamInfo] = &[param("path", TypeBytecode::String), param("recursive", TypeBytecode::Bool)];
+const P_GET_FILE_MODIFIED_TIME: &[BuiltinParamInfo] = &[param("path", TypeBytecode::String)];
+const P_JOIN_PATH: &[BuiltinParamInfo] = &[BuiltinParamInfo { is_variadic: true, ..param("parts", TypeBytecode::String) }];
+const P_GET_FILE_NAME: &[BuiltinParamInfo] = &[param("path", TypeBytecode::String)];
+const P_GET_FILE_EXTENSION: &[BuiltinParamInfo] = &[param("path", TypeBytecode::String)];
+const P_GET_PARENT_PATH: &[BuiltinParamInfo] = &[param("path", TypeBytecode::String)];
+const P_PARSE_J_S_O_N: &[BuiltinParamInfo] = &[param("text", TypeBytecode::String)];
+const P_TO_J_S_O_N: &[BuiltinParamInfo] = &[BuiltinParamInfo { is_nullable: true, ..param("value", TypeBytecode::Any) }];
+const P_PARSE_C_S_V: &[BuiltinParamInfo] = &[param("text", TypeBytecode::String), param("separator", TypeBytecode::String)];
+const P_COMPRESS: &[BuiltinParamInfo] = &[param("text", TypeBytecode::String)];
+const P_DECOMPRESS: &[BuiltinParamInfo] = &[param("text", TypeBytecode::String)];
+const P_ENCODE_BASE64: &[BuiltinParamInfo] = &[param("text", TypeBytecode::String)];
+const P_DECODE_BASE64: &[BuiltinParamInfo] = &[param("text", TypeBytecode::String)];
+const P_HASH_TEXT: &[BuiltinParamInfo] = &[param("text", TypeBytecode::String)];
+const P_FROM_CODE_POINT: &[BuiltinParamInfo] = &[param("code", TypeBytecode::UnsignedInt)];
+const P_SHOW_NOTIFICATION: &[BuiltinParamInfo] = &[param("title", TypeBytecode::String), param("text", TypeBytecode::String)];
+const P_FORMAT_NUMBER: &[BuiltinParamInfo] = &[param("value", TypeBytecode::Float), param("decimals", TypeBytecode::UnsignedInt)];
 
 const P_AFTER: &[BuiltinParamInfo] = &[param("delay", TypeBytecode::Float), param("action", TypeBytecode::Function)];
 const P_EVERY: &[BuiltinParamInfo] = &[param("interval", TypeBytecode::Float), param("action", TypeBytecode::Function)];
@@ -1133,6 +1303,153 @@ pub fn lookup_builtin_function(name: &str) -> Option<BuiltinFunctionInfo> {
         "IsActionJustPressed" => plain(B::IsActionJustPressed, T::Bool, false, P_ACTION),
         "IsActionJustReleased" => plain(B::IsActionJustReleased, T::Bool, false, P_ACTION),
         "IsActionReleased" => plain(B::IsActionReleased, T::Bool, false, P_ACTION),
+        "GetMonitorCount" => BuiltinFunctionInfo { bytecode: B::GetMonitorCount, return_type: T::UnsignedInt, is_nullable: false, params: P_GET_MONITOR_COUNT, return_detail: R::Plain },
+        "GetMonitorWidth" => BuiltinFunctionInfo { bytecode: B::GetMonitorWidth, return_type: T::UnsignedInt, is_nullable: false, params: P_GET_MONITOR_WIDTH, return_detail: R::Plain },
+        "GetMonitorHeight" => BuiltinFunctionInfo { bytecode: B::GetMonitorHeight, return_type: T::UnsignedInt, is_nullable: false, params: P_GET_MONITOR_HEIGHT, return_detail: R::Plain },
+        "GetMonitorRefreshRate" => BuiltinFunctionInfo { bytecode: B::GetMonitorRefreshRate, return_type: T::UnsignedInt, is_nullable: false, params: P_GET_MONITOR_REFRESH_RATE, return_detail: R::Plain },
+        "SetWindowPosition" => BuiltinFunctionInfo { bytecode: B::SetWindowPosition, return_type: T::Null, is_nullable: true, params: P_SET_WINDOW_POSITION, return_detail: R::Plain },
+        "GetWindowX" => BuiltinFunctionInfo { bytecode: B::GetWindowX, return_type: T::Int, is_nullable: false, params: P_GET_WINDOW_X, return_detail: R::Plain },
+        "GetWindowY" => BuiltinFunctionInfo { bytecode: B::GetWindowY, return_type: T::Int, is_nullable: false, params: P_GET_WINDOW_Y, return_detail: R::Plain },
+        "CenterWindow" => BuiltinFunctionInfo { bytecode: B::CenterWindow, return_type: T::Null, is_nullable: true, params: P_CENTER_WINDOW, return_detail: R::Plain },
+        "SetTargetFPS" => BuiltinFunctionInfo { bytecode: B::SetTargetFPS, return_type: T::Null, is_nullable: true, params: P_SET_TARGET_F_P_S, return_detail: R::Plain },
+        "SetVSync" => BuiltinFunctionInfo { bytecode: B::SetVSync, return_type: T::Null, is_nullable: true, params: P_SET_V_SYNC, return_detail: R::Plain },
+        "SetWindowIcon" => BuiltinFunctionInfo { bytecode: B::SetWindowIcon, return_type: T::Null, is_nullable: true, params: P_SET_WINDOW_ICON, return_detail: R::Plain },
+        "MinimizeWindow" => BuiltinFunctionInfo { bytecode: B::MinimizeWindow, return_type: T::Null, is_nullable: true, params: P_MINIMIZE_WINDOW, return_detail: R::Plain },
+        "MaximizeWindow" => BuiltinFunctionInfo { bytecode: B::MaximizeWindow, return_type: T::Null, is_nullable: true, params: P_MAXIMIZE_WINDOW, return_detail: R::Plain },
+        "RestoreWindow" => BuiltinFunctionInfo { bytecode: B::RestoreWindow, return_type: T::Null, is_nullable: true, params: P_RESTORE_WINDOW, return_detail: R::Plain },
+        "IsWindowMinimized" => BuiltinFunctionInfo { bytecode: B::IsWindowMinimized, return_type: T::Bool, is_nullable: false, params: P_IS_WINDOW_MINIMIZED, return_detail: R::Plain },
+        "IsWindowMaximized" => BuiltinFunctionInfo { bytecode: B::IsWindowMaximized, return_type: T::Bool, is_nullable: false, params: P_IS_WINDOW_MAXIMIZED, return_detail: R::Plain },
+        "RequestWindowAttention" => BuiltinFunctionInfo { bytecode: B::RequestWindowAttention, return_type: T::Null, is_nullable: true, params: P_REQUEST_WINDOW_ATTENTION, return_detail: R::Plain },
+        "SetRendererSize" => BuiltinFunctionInfo { bytecode: B::SetRendererSize, return_type: T::Null, is_nullable: true, params: P_SET_RENDERER_SIZE, return_detail: R::Plain },
+        "SetScalingMode" => BuiltinFunctionInfo { bytecode: B::SetScalingMode, return_type: T::Null, is_nullable: true, params: P_SET_SCALING_MODE, return_detail: R::Plain },
+        "SetKeepScreenOn" => BuiltinFunctionInfo { bytecode: B::SetKeepScreenOn, return_type: T::Null, is_nullable: true, params: P_SET_KEEP_SCREEN_ON, return_detail: R::Plain },
+        "GetDPIScale" => BuiltinFunctionInfo { bytecode: B::GetDPIScale, return_type: T::Float, is_nullable: false, params: P_GET_D_P_I_SCALE, return_detail: R::Plain },
+        "FlashScreen" => BuiltinFunctionInfo { bytecode: B::FlashScreen, return_type: T::Null, is_nullable: true, params: P_FLASH_SCREEN, return_detail: R::Plain },
+        "FadeScreen" => BuiltinFunctionInfo { bytecode: B::FadeScreen, return_type: T::Null, is_nullable: true, params: P_FADE_SCREEN, return_detail: R::Plain },
+        "CreateEmitter" => BuiltinFunctionInfo { bytecode: B::CreateEmitter, return_type: T::UnsignedInt, is_nullable: false, params: P_CREATE_EMITTER, return_detail: R::Handle(HandleType::Emitter) },
+        "MoveEmitter" => BuiltinFunctionInfo { bytecode: B::MoveEmitter, return_type: T::Null, is_nullable: true, params: P_MOVE_EMITTER, return_detail: R::Plain },
+        "StopEmitter" => BuiltinFunctionInfo { bytecode: B::StopEmitter, return_type: T::Null, is_nullable: true, params: P_STOP_EMITTER, return_detail: R::Plain },
+        "IsKeyRepeated" => BuiltinFunctionInfo { bytecode: B::IsKeyRepeated, return_type: T::Bool, is_nullable: false, params: P_IS_KEY_REPEATED, return_detail: R::Plain },
+        "GetTypedText" => BuiltinFunctionInfo { bytecode: B::GetTypedText, return_type: T::String, is_nullable: false, params: P_GET_TYPED_TEXT, return_detail: R::Plain },
+        "GetPressedKeys" => BuiltinFunctionInfo { bytecode: B::GetPressedKeys, return_type: T::List, is_nullable: false, params: P_GET_PRESSED_KEYS, return_detail: R::EnumList("APICA::Key") },
+        "GetKeyHoldTime" => BuiltinFunctionInfo { bytecode: B::GetKeyHoldTime, return_type: T::Float, is_nullable: false, params: P_GET_KEY_HOLD_TIME, return_detail: R::Plain },
+        "IsAnyKeyPressed" => BuiltinFunctionInfo { bytecode: B::IsAnyKeyPressed, return_type: T::Bool, is_nullable: false, params: P_IS_ANY_KEY_PRESSED, return_detail: R::Plain },
+        "SetMousePosition" => BuiltinFunctionInfo { bytecode: B::SetMousePosition, return_type: T::Null, is_nullable: true, params: P_SET_MOUSE_POSITION, return_detail: R::Plain },
+        "SetMouseLocked" => BuiltinFunctionInfo { bytecode: B::SetMouseLocked, return_type: T::Null, is_nullable: true, params: P_SET_MOUSE_LOCKED, return_detail: R::Plain },
+        "SetCursor" => BuiltinFunctionInfo { bytecode: B::SetCursor, return_type: T::Null, is_nullable: true, params: P_SET_CURSOR, return_detail: R::Plain },
+        "SetCursorImage" => BuiltinFunctionInfo { bytecode: B::SetCursorImage, return_type: T::Null, is_nullable: true, params: P_SET_CURSOR_IMAGE, return_detail: R::Plain },
+        "IsMouseInWindow" => BuiltinFunctionInfo { bytecode: B::IsMouseInWindow, return_type: T::Bool, is_nullable: false, params: P_IS_MOUSE_IN_WINDOW, return_detail: R::Plain },
+        "IsDoubleClicked" => BuiltinFunctionInfo { bytecode: B::IsDoubleClicked, return_type: T::Bool, is_nullable: false, params: P_IS_DOUBLE_CLICKED, return_detail: R::Plain },
+        "IsMouseDragging" => BuiltinFunctionInfo { bytecode: B::IsMouseDragging, return_type: T::Bool, is_nullable: false, params: P_IS_MOUSE_DRAGGING, return_detail: R::Plain },
+        "GetDragStartX" => BuiltinFunctionInfo { bytecode: B::GetDragStartX, return_type: T::Float, is_nullable: false, params: P_GET_DRAG_START_X, return_detail: R::Plain },
+        "GetDragStartY" => BuiltinFunctionInfo { bytecode: B::GetDragStartY, return_type: T::Float, is_nullable: false, params: P_GET_DRAG_START_Y, return_detail: R::Plain },
+        "GetMouseWheelX" => BuiltinFunctionInfo { bytecode: B::GetMouseWheelX, return_type: T::Float, is_nullable: false, params: P_GET_MOUSE_WHEEL_X, return_detail: R::Plain },
+        "GetGamepadName" => BuiltinFunctionInfo { bytecode: B::GetGamepadName, return_type: T::String, is_nullable: true, params: P_GET_GAMEPAD_NAME, return_detail: R::Plain },
+        "GetGamepadCount" => BuiltinFunctionInfo { bytecode: B::GetGamepadCount, return_type: T::UnsignedInt, is_nullable: false, params: P_GET_GAMEPAD_COUNT, return_detail: R::Plain },
+        "SetGamepadDeadzone" => BuiltinFunctionInfo { bytecode: B::SetGamepadDeadzone, return_type: T::Null, is_nullable: true, params: P_SET_GAMEPAD_DEADZONE, return_detail: R::Plain },
+        "GetLastGamepadButton" => BuiltinFunctionInfo { bytecode: B::GetLastGamepadButton, return_type: T::UnsignedInt, is_nullable: true, params: P_GET_LAST_GAMEPAD_BUTTON, return_detail: R::Enumeration("APICA::GamepadButton") },
+        "GetLastInputDevice" => BuiltinFunctionInfo { bytecode: B::GetLastInputDevice, return_type: T::UnsignedInt, is_nullable: false, params: P_GET_LAST_INPUT_DEVICE, return_detail: R::Enumeration("APICA::InputDevice") },
+        "ParseColor" => BuiltinFunctionInfo { bytecode: B::ParseColor, return_type: T::UnsignedInt, is_nullable: true, params: P_PARSE_COLOR, return_detail: R::Handle(HandleType::Color) },
+        "ColorToHex" => BuiltinFunctionInfo { bytecode: B::ColorToHex, return_type: T::String, is_nullable: false, params: P_COLOR_TO_HEX, return_detail: R::Plain },
+        "DrawPolylineAt" => BuiltinFunctionInfo { bytecode: B::DrawPolylineAt, return_type: T::Null, is_nullable: true, params: P_DRAW_POLYLINE_AT, return_detail: R::Plain },
+        "DrawDashedLineAt" => BuiltinFunctionInfo { bytecode: B::DrawDashedLineAt, return_type: T::Null, is_nullable: true, params: P_DRAW_DASHED_LINE_AT, return_detail: R::Plain },
+        "DrawBezierAt" => BuiltinFunctionInfo { bytecode: B::DrawBezierAt, return_type: T::Null, is_nullable: true, params: P_DRAW_BEZIER_AT, return_detail: R::Plain },
+        "DrawSplineAt" => BuiltinFunctionInfo { bytecode: B::DrawSplineAt, return_type: T::Null, is_nullable: true, params: P_DRAW_SPLINE_AT, return_detail: R::Plain },
+        "DrawRingAt" => BuiltinFunctionInfo { bytecode: B::DrawRingAt, return_type: T::Null, is_nullable: true, params: P_DRAW_RING_AT, return_detail: R::Plain },
+        "DrawArrowAt" => BuiltinFunctionInfo { bytecode: B::DrawArrowAt, return_type: T::Null, is_nullable: true, params: P_DRAW_ARROW_AT, return_detail: R::Plain },
+        "DrawGrid" => BuiltinFunctionInfo { bytecode: B::DrawGrid, return_type: T::Null, is_nullable: true, params: P_DRAW_GRID, return_detail: R::Plain },
+        "DrawGradientCircleAt" => BuiltinFunctionInfo { bytecode: B::DrawGradientCircleAt, return_type: T::Null, is_nullable: true, params: P_DRAW_GRADIENT_CIRCLE_AT, return_detail: R::Plain },
+        "DrawNineSliceAt" => BuiltinFunctionInfo { bytecode: B::DrawNineSliceAt, return_type: T::Null, is_nullable: true, params: P_DRAW_NINE_SLICE_AT, return_detail: R::Plain },
+        "DrawTexturedPolygonAt" => BuiltinFunctionInfo { bytecode: B::DrawTexturedPolygonAt, return_type: T::Null, is_nullable: true, params: P_DRAW_TEXTURED_POLYGON_AT, return_detail: R::Plain },
+        "DrawSpriteBatch" => BuiltinFunctionInfo { bytecode: B::DrawSpriteBatch, return_type: T::Null, is_nullable: true, params: P_DRAW_SPRITE_BATCH, return_detail: R::Plain },
+        "SetGlobalTint" => BuiltinFunctionInfo { bytecode: B::SetGlobalTint, return_type: T::Null, is_nullable: true, params: P_SET_GLOBAL_TINT, return_detail: R::Plain },
+        "DrawTiledBackground" => BuiltinFunctionInfo { bytecode: B::DrawTiledBackground, return_type: T::Null, is_nullable: true, params: P_DRAW_TILED_BACKGROUND, return_detail: R::Plain },
+        "SetAmbientLight" => BuiltinFunctionInfo { bytecode: B::SetAmbientLight, return_type: T::Null, is_nullable: true, params: P_SET_AMBIENT_LIGHT, return_detail: R::Plain },
+        "DrawLight" => BuiltinFunctionInfo { bytecode: B::DrawLight, return_type: T::Null, is_nullable: true, params: P_DRAW_LIGHT, return_detail: R::Plain },
+        "GetPixelColor" => BuiltinFunctionInfo { bytecode: B::GetPixelColor, return_type: T::UnsignedInt, is_nullable: true, params: P_GET_PIXEL_COLOR, return_detail: R::Handle(HandleType::Color) },
+        "GetCanvasPixelColor" => BuiltinFunctionInfo { bytecode: B::GetCanvasPixelColor, return_type: T::UnsignedInt, is_nullable: true, params: P_GET_CANVAS_PIXEL_COLOR, return_detail: R::Handle(HandleType::Color) },
+        "SaveCanvas" => BuiltinFunctionInfo { bytecode: B::SaveCanvas, return_type: T::Null, is_nullable: true, params: P_SAVE_CANVAS, return_detail: R::Plain },
+        "CreateImage" => BuiltinFunctionInfo { bytecode: B::CreateImage, return_type: T::UnsignedInt, is_nullable: false, params: P_CREATE_IMAGE, return_detail: R::Handle(HandleType::Spritesheet) },
+        "SetImagePixel" => BuiltinFunctionInfo { bytecode: B::SetImagePixel, return_type: T::Null, is_nullable: true, params: P_SET_IMAGE_PIXEL, return_detail: R::Plain },
+        "UpdateImage" => BuiltinFunctionInfo { bytecode: B::UpdateImage, return_type: T::Null, is_nullable: true, params: P_UPDATE_IMAGE, return_detail: R::Plain },
+        "SetTextureFilter" => BuiltinFunctionInfo { bytecode: B::SetTextureFilter, return_type: T::Null, is_nullable: true, params: P_SET_TEXTURE_FILTER, return_detail: R::Plain },
+        "PauseTimer" => BuiltinFunctionInfo { bytecode: B::PauseTimer, return_type: T::Null, is_nullable: true, params: P_PAUSE_TIMER, return_detail: R::Plain },
+        "ResumeTimer" => BuiltinFunctionInfo { bytecode: B::ResumeTimer, return_type: T::Null, is_nullable: true, params: P_RESUME_TIMER, return_detail: R::Plain },
+        "GetTimerRemaining" => BuiltinFunctionInfo { bytecode: B::GetTimerRemaining, return_type: T::Float, is_nullable: true, params: P_GET_TIMER_REMAINING, return_detail: R::Plain },
+        "SetTimeScale" => BuiltinFunctionInfo { bytecode: B::SetTimeScale, return_type: T::Null, is_nullable: true, params: P_SET_TIME_SCALE, return_detail: R::Plain },
+        "MeasureText" => BuiltinFunctionInfo { bytecode: B::MeasureText, return_type: T::Struct, is_nullable: false, params: P_MEASURE_TEXT, return_detail: R::Structure("APICA::Size") },
+        "DisplayOutlinedTextAt" => BuiltinFunctionInfo { bytecode: B::DisplayOutlinedTextAt, return_type: T::Null, is_nullable: true, params: P_DISPLAY_OUTLINED_TEXT_AT, return_detail: R::Plain },
+        "DisplayTextExAt" => BuiltinFunctionInfo { bytecode: B::DisplayTextExAt, return_type: T::Null, is_nullable: true, params: P_DISPLAY_TEXT_EX_AT, return_detail: R::Plain },
+        "TruncateText" => BuiltinFunctionInfo { bytecode: B::TruncateText, return_type: T::String, is_nullable: false, params: P_TRUNCATE_TEXT, return_detail: R::Plain },
+        "Button" => BuiltinFunctionInfo { bytecode: B::Button, return_type: T::Bool, is_nullable: false, params: P_BUTTON, return_detail: R::Plain },
+        "Checkbox" => BuiltinFunctionInfo { bytecode: B::Checkbox, return_type: T::Bool, is_nullable: false, params: P_CHECKBOX, return_detail: R::Plain },
+        "Slider" => BuiltinFunctionInfo { bytecode: B::Slider, return_type: T::Float, is_nullable: false, params: P_SLIDER, return_detail: R::Plain },
+        "ProgressBar" => BuiltinFunctionInfo { bytecode: B::ProgressBar, return_type: T::Null, is_nullable: true, params: P_PROGRESS_BAR, return_detail: R::Plain },
+        "TextInput" => BuiltinFunctionInfo { bytecode: B::TextInput, return_type: T::Bool, is_nullable: false, params: P_TEXT_INPUT, return_detail: R::Plain },
+        "Dropdown" => BuiltinFunctionInfo { bytecode: B::Dropdown, return_type: T::UnsignedInt, is_nullable: false, params: P_DROPDOWN, return_detail: R::Plain },
+        "TabBar" => BuiltinFunctionInfo { bytecode: B::TabBar, return_type: T::UnsignedInt, is_nullable: false, params: P_TAB_BAR, return_detail: R::Plain },
+        "BeginScrollArea" => BuiltinFunctionInfo { bytecode: B::BeginScrollArea, return_type: T::Float, is_nullable: false, params: P_BEGIN_SCROLL_AREA, return_detail: R::Plain },
+        "EndScrollArea" => BuiltinFunctionInfo { bytecode: B::EndScrollArea, return_type: T::Null, is_nullable: true, params: P_END_SCROLL_AREA, return_detail: R::Plain },
+        "Tooltip" => BuiltinFunctionInfo { bytecode: B::Tooltip, return_type: T::Null, is_nullable: true, params: P_TOOLTIP, return_detail: R::Plain },
+        "MessageBox" => BuiltinFunctionInfo { bytecode: B::MessageBox, return_type: T::Bool, is_nullable: false, params: P_MESSAGE_BOX, return_detail: R::Plain },
+        "GetMusicVolume" => BuiltinFunctionInfo { bytecode: B::GetMusicVolume, return_type: T::Float, is_nullable: false, params: P_GET_MUSIC_VOLUME, return_detail: R::Plain },
+        "GetSoundVolume" => BuiltinFunctionInfo { bytecode: B::GetSoundVolume, return_type: T::Float, is_nullable: false, params: P_GET_SOUND_VOLUME, return_detail: R::Plain },
+        "SetSoundVolume" => BuiltinFunctionInfo { bytecode: B::SetSoundVolume, return_type: T::Null, is_nullable: true, params: P_SET_SOUND_VOLUME, return_detail: R::Plain },
+        "SetSoundGroup" => BuiltinFunctionInfo { bytecode: B::SetSoundGroup, return_type: T::Null, is_nullable: true, params: P_SET_SOUND_GROUP, return_detail: R::Plain },
+        "SetGroupVolume" => BuiltinFunctionInfo { bytecode: B::SetGroupVolume, return_type: T::Null, is_nullable: true, params: P_SET_GROUP_VOLUME, return_detail: R::Plain },
+        "GetGroupVolume" => BuiltinFunctionInfo { bytecode: B::GetGroupVolume, return_type: T::Float, is_nullable: false, params: P_GET_GROUP_VOLUME, return_detail: R::Plain },
+        "CrossfadeMusic" => BuiltinFunctionInfo { bytecode: B::CrossfadeMusic, return_type: T::Null, is_nullable: true, params: P_CROSSFADE_MUSIC, return_detail: R::Plain },
+        "PlaySoundAt" => BuiltinFunctionInfo { bytecode: B::PlaySoundAt, return_type: T::Null, is_nullable: true, params: P_PLAY_SOUND_AT, return_detail: R::Plain },
+        "PlaySoundRandomPitch" => BuiltinFunctionInfo { bytecode: B::PlaySoundRandomPitch, return_type: T::Null, is_nullable: true, params: P_PLAY_SOUND_RANDOM_PITCH, return_detail: R::Plain },
+        "SetMusicLoop" => BuiltinFunctionInfo { bytecode: B::SetMusicLoop, return_type: T::Null, is_nullable: true, params: P_SET_MUSIC_LOOP, return_detail: R::Plain },
+        "PlayTone" => BuiltinFunctionInfo { bytecode: B::PlayTone, return_type: T::Null, is_nullable: true, params: P_PLAY_TONE, return_detail: R::Plain },
+        "SetAudioEffect" => BuiltinFunctionInfo { bytecode: B::SetAudioEffect, return_type: T::Null, is_nullable: true, params: P_SET_AUDIO_EFFECT, return_detail: R::Plain },
+        "GetMusicSpectrum" => BuiltinFunctionInfo { bytecode: B::GetMusicSpectrum, return_type: T::List, is_nullable: false, params: P_GET_MUSIC_SPECTRUM, return_detail: R::FloatList },
+        "Raycast" => BuiltinFunctionInfo { bytecode: B::Raycast, return_type: T::Struct, is_nullable: true, params: P_RAYCAST, return_detail: R::Structure("APICA::RayHit") },
+        "RaycastTilemap" => BuiltinFunctionInfo { bytecode: B::RaycastTilemap, return_type: T::Struct, is_nullable: true, params: P_RAYCAST_TILEMAP, return_detail: R::Structure("APICA::RayHit") },
+        "HasLineOfSight" => BuiltinFunctionInfo { bytecode: B::HasLineOfSight, return_type: T::Bool, is_nullable: false, params: P_HAS_LINE_OF_SIGHT, return_detail: R::Plain },
+        "DoPolygonsCollide" => BuiltinFunctionInfo { bytecode: B::DoPolygonsCollide, return_type: T::Bool, is_nullable: false, params: P_DO_POLYGONS_COLLIDE, return_detail: R::Plain },
+        "CheckCirclePolygonCollision" => BuiltinFunctionInfo { bytecode: B::CheckCirclePolygonCollision, return_type: T::Bool, is_nullable: false, params: P_CHECK_CIRCLE_POLYGON_COLLISION, return_detail: R::Plain },
+        "GetRectOverlap" => BuiltinFunctionInfo { bytecode: B::GetRectOverlap, return_type: T::Struct, is_nullable: true, params: P_GET_RECT_OVERLAP, return_detail: R::Structure("APICA::Rect") },
+        "GetClosestPointOnLine" => BuiltinFunctionInfo { bytecode: B::GetClosestPointOnLine, return_type: T::Struct, is_nullable: false, params: P_GET_CLOSEST_POINT_ON_LINE, return_detail: R::Structure("APICA::Point") },
+        "DistanceToLine" => BuiltinFunctionInfo { bytecode: B::DistanceToLine, return_type: T::Float, is_nullable: false, params: P_DISTANCE_TO_LINE, return_detail: R::Plain },
+        "DistanceToRect" => BuiltinFunctionInfo { bytecode: B::DistanceToRect, return_type: T::Float, is_nullable: false, params: P_DISTANCE_TO_RECT, return_detail: R::Plain },
+        "DoSpritesCollide" => BuiltinFunctionInfo { bytecode: B::DoSpritesCollide, return_type: T::Bool, is_nullable: false, params: P_DO_SPRITES_COLLIDE, return_detail: R::Plain },
+        "CreateSpatialGrid" => BuiltinFunctionInfo { bytecode: B::CreateSpatialGrid, return_type: T::UnsignedInt, is_nullable: false, params: P_CREATE_SPATIAL_GRID, return_detail: R::Handle(HandleType::Grid) },
+        "GridInsert" => BuiltinFunctionInfo { bytecode: B::GridInsert, return_type: T::Null, is_nullable: true, params: P_GRID_INSERT, return_detail: R::Plain },
+        "GridRemove" => BuiltinFunctionInfo { bytecode: B::GridRemove, return_type: T::Null, is_nullable: true, params: P_GRID_REMOVE, return_detail: R::Plain },
+        "GridClear" => BuiltinFunctionInfo { bytecode: B::GridClear, return_type: T::Null, is_nullable: true, params: P_GRID_CLEAR, return_detail: R::Plain },
+        "QueryGrid" => BuiltinFunctionInfo { bytecode: B::QueryGrid, return_type: T::List, is_nullable: false, params: P_QUERY_GRID, return_detail: R::UintList },
+        "MoveCircle" => BuiltinFunctionInfo { bytecode: B::MoveCircle, return_type: T::Struct, is_nullable: false, params: P_MOVE_CIRCLE, return_detail: R::Structure("APICA::MoveResult") },
+        "BounceVector" => BuiltinFunctionInfo { bytecode: B::BounceVector, return_type: T::Struct, is_nullable: false, params: P_BOUNCE_VECTOR, return_detail: R::Structure("APICA::Point") },
+        "SaveData" => BuiltinFunctionInfo { bytecode: B::SaveData, return_type: T::Null, is_nullable: true, params: P_SAVE_DATA, return_detail: R::Plain },
+        "LoadData" => BuiltinFunctionInfo { bytecode: B::LoadData, return_type: T::Any, is_nullable: true, params: P_LOAD_DATA, return_detail: R::SameAsArgument(1) },
+        "DeleteData" => BuiltinFunctionInfo { bytecode: B::DeleteData, return_type: T::Null, is_nullable: true, params: P_DELETE_DATA, return_detail: R::Plain },
+        "HasData" => BuiltinFunctionInfo { bytecode: B::HasData, return_type: T::Bool, is_nullable: false, params: P_HAS_DATA, return_detail: R::Plain },
+        "ListData" => BuiltinFunctionInfo { bytecode: B::ListData, return_type: T::List, is_nullable: false, params: P_LIST_DATA, return_detail: R::StringList },
+        "ReadAllText" => BuiltinFunctionInfo { bytecode: B::ReadAllText, return_type: T::String, is_nullable: false, params: P_READ_ALL_TEXT, return_detail: R::Plain },
+        "WriteAllText" => BuiltinFunctionInfo { bytecode: B::WriteAllText, return_type: T::Null, is_nullable: true, params: P_WRITE_ALL_TEXT, return_detail: R::Plain },
+        "AppendText" => BuiltinFunctionInfo { bytecode: B::AppendText, return_type: T::Null, is_nullable: true, params: P_APPEND_TEXT, return_detail: R::Plain },
+        "ReadLines" => BuiltinFunctionInfo { bytecode: B::ReadLines, return_type: T::List, is_nullable: false, params: P_READ_LINES, return_detail: R::StringList },
+        "ReadBytes" => BuiltinFunctionInfo { bytecode: B::ReadBytes, return_type: T::List, is_nullable: false, params: P_READ_BYTES, return_detail: R::UintList },
+        "WriteBytes" => BuiltinFunctionInfo { bytecode: B::WriteBytes, return_type: T::Null, is_nullable: true, params: P_WRITE_BYTES, return_detail: R::Plain },
+        "DeleteDirectory" => BuiltinFunctionInfo { bytecode: B::DeleteDirectory, return_type: T::Null, is_nullable: true, params: P_DELETE_DIRECTORY, return_detail: R::Plain },
+        "GetFileModifiedTime" => BuiltinFunctionInfo { bytecode: B::GetFileModifiedTime, return_type: T::UnsignedInt, is_nullable: false, params: P_GET_FILE_MODIFIED_TIME, return_detail: R::Plain },
+        "JoinPath" => BuiltinFunctionInfo { bytecode: B::JoinPath, return_type: T::String, is_nullable: false, params: P_JOIN_PATH, return_detail: R::Plain },
+        "GetFileName" => BuiltinFunctionInfo { bytecode: B::GetFileName, return_type: T::String, is_nullable: false, params: P_GET_FILE_NAME, return_detail: R::Plain },
+        "GetFileExtension" => BuiltinFunctionInfo { bytecode: B::GetFileExtension, return_type: T::String, is_nullable: false, params: P_GET_FILE_EXTENSION, return_detail: R::Plain },
+        "GetParentPath" => BuiltinFunctionInfo { bytecode: B::GetParentPath, return_type: T::String, is_nullable: false, params: P_GET_PARENT_PATH, return_detail: R::Plain },
+        "ParseJSON" => BuiltinFunctionInfo { bytecode: B::ParseJSON, return_type: T::Any, is_nullable: true, params: P_PARSE_J_S_O_N, return_detail: R::Plain },
+        "ToJSON" => BuiltinFunctionInfo { bytecode: B::ToJSON, return_type: T::String, is_nullable: false, params: P_TO_J_S_O_N, return_detail: R::Plain },
+        "ParseCSV" => BuiltinFunctionInfo { bytecode: B::ParseCSV, return_type: T::List, is_nullable: false, params: P_PARSE_C_S_V, return_detail: R::StringTable },
+        "Compress" => BuiltinFunctionInfo { bytecode: B::Compress, return_type: T::String, is_nullable: false, params: P_COMPRESS, return_detail: R::Plain },
+        "Decompress" => BuiltinFunctionInfo { bytecode: B::Decompress, return_type: T::String, is_nullable: true, params: P_DECOMPRESS, return_detail: R::Plain },
+        "EncodeBase64" => BuiltinFunctionInfo { bytecode: B::EncodeBase64, return_type: T::String, is_nullable: false, params: P_ENCODE_BASE64, return_detail: R::Plain },
+        "DecodeBase64" => BuiltinFunctionInfo { bytecode: B::DecodeBase64, return_type: T::String, is_nullable: true, params: P_DECODE_BASE64, return_detail: R::Plain },
+        "HashText" => BuiltinFunctionInfo { bytecode: B::HashText, return_type: T::String, is_nullable: false, params: P_HASH_TEXT, return_detail: R::Plain },
+        "FromCodePoint" => BuiltinFunctionInfo { bytecode: B::FromCodePoint, return_type: T::Char, is_nullable: true, params: P_FROM_CODE_POINT, return_detail: R::Plain },
+        "ShowNotification" => BuiltinFunctionInfo { bytecode: B::ShowNotification, return_type: T::Null, is_nullable: true, params: P_SHOW_NOTIFICATION, return_detail: R::Plain },
+        "FormatNumber" => BuiltinFunctionInfo { bytecode: B::FormatNumber, return_type: T::String, is_nullable: false, params: P_FORMAT_NUMBER, return_detail: R::Plain },
         _ => return None,
     };
     Some(info)
@@ -1176,6 +1493,8 @@ const fn numeric(bytecode: BuiltinFunctionBytecode, params: &'static [BuiltinPar
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BuiltinConstant {
     Float(f64),
+    Int(i64),
+    Uint(u64),
     /// A resource given by the system (`APICA::DEFAULT_FONT`).
     Handle(HandleType, u64),
 }
@@ -1185,6 +1504,8 @@ impl BuiltinConstant {
         use apica_common::values::Value;
         match self {
             Self::Float(f) => Value::Float(Some(f)),
+            Self::Int(i) => Value::Integer(Some(i)),
+            Self::Uint(u) => Value::UnsignedInteger(Some(u)),
             Self::Handle(_, id) => Value::UnsignedInteger(Some(id)),
         }
     }
@@ -1192,6 +1513,8 @@ impl BuiltinConstant {
     pub fn type_value(self) -> TypeValue {
         match self {
             Self::Float(_) => TypeValue::new(TypeBytecode::Float, false),
+            Self::Int(_) => TypeValue::new(TypeBytecode::Int, false),
+            Self::Uint(_) => TypeValue::new(TypeBytecode::UnsignedInt, false),
             Self::Handle(handle, _) => TypeValue::handle(handle, false),
         }
     }
@@ -1200,6 +1523,8 @@ impl BuiltinConstant {
     pub fn repr(self) -> String {
         match self {
             Self::Float(f) => f.to_string(),
+            Self::Int(i) => i.to_string(),
+            Self::Uint(u) => u.to_string(),
             Self::Handle(HandleType::Color, argb) => format!("0x{argb:08X}"),
             Self::Handle(_, id) => id.to_string(),
         }
@@ -1212,23 +1537,16 @@ pub const BUILTIN_CONSTANTS: &[(&str, BuiltinConstant)] = &[
     ("TAU", BuiltinConstant::Float(std::f64::consts::TAU)),
     // The built-in 8×8 font: the renderer draws any unknown font with it.
     ("DEFAULT_FONT", BuiltinConstant::Handle(HandleType::Font, 0)),
-    // Colours, `0xAARRGGBB`.
-    ("WHITE", BuiltinConstant::Handle(HandleType::Color, 0xFFFF_FFFF)),
-    ("BLACK", BuiltinConstant::Handle(HandleType::Color, 0xFF00_0000)),
-    ("TRANSPARENT", BuiltinConstant::Handle(HandleType::Color, 0x0000_0000)),
-    ("GRAY", BuiltinConstant::Handle(HandleType::Color, 0xFF80_8080)),
-    ("LIGHT_GRAY", BuiltinConstant::Handle(HandleType::Color, 0xFFC0_C0C0)),
-    ("DARK_GRAY", BuiltinConstant::Handle(HandleType::Color, 0xFF40_4040)),
-    ("RED", BuiltinConstant::Handle(HandleType::Color, 0xFFFF_0000)),
-    ("GREEN", BuiltinConstant::Handle(HandleType::Color, 0xFF00_FF00)),
-    ("BLUE", BuiltinConstant::Handle(HandleType::Color, 0xFF00_00FF)),
-    ("YELLOW", BuiltinConstant::Handle(HandleType::Color, 0xFFFF_FF00)),
-    ("CYAN", BuiltinConstant::Handle(HandleType::Color, 0xFF00_FFFF)),
-    ("MAGENTA", BuiltinConstant::Handle(HandleType::Color, 0xFFFF_00FF)),
-    ("ORANGE", BuiltinConstant::Handle(HandleType::Color, 0xFFFF_A500)),
-    ("PURPLE", BuiltinConstant::Handle(HandleType::Color, 0xFF80_0080)),
-    ("PINK", BuiltinConstant::Handle(HandleType::Color, 0xFFFF_C0CB)),
-    ("BROWN", BuiltinConstant::Handle(HandleType::Color, 0xFF8B_4513)),
+    // Since 0.14.0: limits of the numbers, and mathematical constants.
+    ("INT_MIN", BuiltinConstant::Int(i64::MIN)),
+    ("INT_MAX", BuiltinConstant::Int(i64::MAX)),
+    ("UINT_MAX", BuiltinConstant::Uint(u64::MAX)),
+    ("FLOAT_MAX", BuiltinConstant::Float(f64::MAX)),
+    ("EPSILON", BuiltinConstant::Float(f64::EPSILON)),
+    ("INFINITY", BuiltinConstant::Float(f64::INFINITY)),
+    ("NAN", BuiltinConstant::Float(f64::NAN)),
+    ("E", BuiltinConstant::Float(std::f64::consts::E)),
+    ("SQRT2", BuiltinConstant::Float(std::f64::consts::SQRT_2)),
 ];
 
 pub fn lookup_builtin_constant(name: &str) -> Option<BuiltinConstant> {
@@ -1483,6 +1801,153 @@ pub const ALL_BUILTIN_NAMES: &[&str] = &[
     "IsActionJustPressed",
     "IsActionJustReleased",
     "IsActionReleased",
+    "GetMonitorCount",
+    "GetMonitorWidth",
+    "GetMonitorHeight",
+    "GetMonitorRefreshRate",
+    "SetWindowPosition",
+    "GetWindowX",
+    "GetWindowY",
+    "CenterWindow",
+    "SetTargetFPS",
+    "SetVSync",
+    "SetWindowIcon",
+    "MinimizeWindow",
+    "MaximizeWindow",
+    "RestoreWindow",
+    "IsWindowMinimized",
+    "IsWindowMaximized",
+    "RequestWindowAttention",
+    "SetRendererSize",
+    "SetScalingMode",
+    "SetKeepScreenOn",
+    "GetDPIScale",
+    "FlashScreen",
+    "FadeScreen",
+    "CreateEmitter",
+    "MoveEmitter",
+    "StopEmitter",
+    "IsKeyRepeated",
+    "GetTypedText",
+    "GetPressedKeys",
+    "GetKeyHoldTime",
+    "IsAnyKeyPressed",
+    "SetMousePosition",
+    "SetMouseLocked",
+    "SetCursor",
+    "SetCursorImage",
+    "IsMouseInWindow",
+    "IsDoubleClicked",
+    "IsMouseDragging",
+    "GetDragStartX",
+    "GetDragStartY",
+    "GetMouseWheelX",
+    "GetGamepadName",
+    "GetGamepadCount",
+    "SetGamepadDeadzone",
+    "GetLastGamepadButton",
+    "GetLastInputDevice",
+    "ParseColor",
+    "ColorToHex",
+    "DrawPolylineAt",
+    "DrawDashedLineAt",
+    "DrawBezierAt",
+    "DrawSplineAt",
+    "DrawRingAt",
+    "DrawArrowAt",
+    "DrawGrid",
+    "DrawGradientCircleAt",
+    "DrawNineSliceAt",
+    "DrawTexturedPolygonAt",
+    "DrawSpriteBatch",
+    "SetGlobalTint",
+    "DrawTiledBackground",
+    "SetAmbientLight",
+    "DrawLight",
+    "GetPixelColor",
+    "GetCanvasPixelColor",
+    "SaveCanvas",
+    "CreateImage",
+    "SetImagePixel",
+    "UpdateImage",
+    "SetTextureFilter",
+    "PauseTimer",
+    "ResumeTimer",
+    "GetTimerRemaining",
+    "SetTimeScale",
+    "MeasureText",
+    "DisplayOutlinedTextAt",
+    "DisplayTextExAt",
+    "TruncateText",
+    "Button",
+    "Checkbox",
+    "Slider",
+    "ProgressBar",
+    "TextInput",
+    "Dropdown",
+    "TabBar",
+    "BeginScrollArea",
+    "EndScrollArea",
+    "Tooltip",
+    "MessageBox",
+    "GetMusicVolume",
+    "GetSoundVolume",
+    "SetSoundVolume",
+    "SetSoundGroup",
+    "SetGroupVolume",
+    "GetGroupVolume",
+    "CrossfadeMusic",
+    "PlaySoundAt",
+    "PlaySoundRandomPitch",
+    "SetMusicLoop",
+    "PlayTone",
+    "SetAudioEffect",
+    "GetMusicSpectrum",
+    "Raycast",
+    "RaycastTilemap",
+    "HasLineOfSight",
+    "DoPolygonsCollide",
+    "CheckCirclePolygonCollision",
+    "GetRectOverlap",
+    "GetClosestPointOnLine",
+    "DistanceToLine",
+    "DistanceToRect",
+    "DoSpritesCollide",
+    "CreateSpatialGrid",
+    "GridInsert",
+    "GridRemove",
+    "GridClear",
+    "QueryGrid",
+    "MoveCircle",
+    "BounceVector",
+    "SaveData",
+    "LoadData",
+    "DeleteData",
+    "HasData",
+    "ListData",
+    "ReadAllText",
+    "WriteAllText",
+    "AppendText",
+    "ReadLines",
+    "ReadBytes",
+    "WriteBytes",
+    "DeleteDirectory",
+    "GetFileModifiedTime",
+    "JoinPath",
+    "GetFileName",
+    "GetFileExtension",
+    "GetParentPath",
+    "ParseJSON",
+    "ToJSON",
+    "ParseCSV",
+    "Compress",
+    "Decompress",
+    "EncodeBase64",
+    "DecodeBase64",
+    "HashText",
+    "FromCodePoint",
+    "ShowNotification",
+    "FormatNumber",
 ];
 
 /// Name of the builtin error constructor: `error(name: string!, details: string = null): error!`.

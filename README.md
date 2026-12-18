@@ -338,6 +338,11 @@ None of this changes what a program does:
 - a `foreach` over a small constant range, with a short body and no `break` or `continue`, is
   written turn by turn, without the loop;
 - with `--release`, a function called only once is replaced with its body;
+- a `switch` with at least four literal cases (integers, characters or texts) goes straight to the
+  right one, however many there are;
+- reading and changing an attribute or an element (`enemies[i].x += dx`), the operations between
+  numbers of known types and the end of a loop are one instruction each;
+- the whole `.apb` file is compressed;
 - `x as int!` on an `int!` is `x`, and the scopes of the blocks no longer cost an instruction.
 
 ### Leaving a `try`
@@ -461,8 +466,8 @@ compile error). `ColorWithAlpha(color, alpha)` is folded the same way; `HSVColor
 `LerpColor` build colours from a hue or between two colours. Every builtin taking a
 colour (shapes, tints, text, `SetWindowClearColor(color)`) expects a `builtin<color>`:
 a plain number needs `HexColor` or `as builtin<color>`. Named colours are constants:
-`APICA::WHITE`, `BLACK`, `TRANSPARENT`, `GRAY`, `LIGHT_GRAY`, `DARK_GRAY`, `RED`,
-`GREEN`, `BLUE`, `YELLOW`, `CYAN`, `MAGENTA`, `ORANGE`, `PURPLE`, `PINK` and `BROWN`.
+the members of `APICA::Color`, from `WHITE`, `BLACK` and `TRANSPARENT` to `SKY_BLUE` or
+`PASTEL_PINK`; the editor lists them all.
 `GetColorRed` / `Green` / `Blue` / `Alpha` read a channel (`uint!`); `LightenColor`,
 `DarkenColor` and `InvertColor` return a new colour.
 
@@ -486,8 +491,8 @@ entry update {
     const move: float! = APICA::GetGamepadAxis(0, APICA::GamepadAxis.LeftX)
 
     APICA::BeginCanvas(minimap)                      // minimap: builtin<canvas>!
-    APICA::ClearCanvas(minimap, APICA::TRANSPARENT)
-    APICA::DrawPolygonAt([0.0, 0.0, 30.0, 0.0, 15.0, 20.0], APICA::GREEN)
+    APICA::ClearCanvas(minimap, APICA::Color.TRANSPARENT)
+    APICA::DrawPolygonAt([0.0, 0.0, 30.0, 0.0, 15.0, 20.0], APICA::Color.GREEN)
     APICA::EndCanvas()
     APICA::DrawCanvasAt(minimap, 8, 8)
 }
@@ -513,7 +518,7 @@ entry init {
     APICA::Tween(&x, 100.0, 0.5, APICA::Easing.Bounce)          // x goes to 100 in half a second
 
     sparks.count = 40
-    sparks.color_end = APICA::RED
+    sparks.color_end = APICA::Color.RED
     APICA::BindAction("jump", [APICA::Key.Space, APICA::Key.Up], [APICA::GamepadButton.South])
 }
 
@@ -532,7 +537,7 @@ global variable, or an attribute or an element of one. A local is a compile erro
 ### Text, clipping and blending
 
 ```apica
-const WHITE_TEXT: builtin<color>! = APICA::WHITE
+const WHITE_TEXT: builtin<color>! = APICA::Color.WHITE
 APICA::DisplayTextAlignedAt(font, "GAME OVER", 160, 40, 16, APICA::TextAlign.Center, WHITE_TEXT)
 APICA::DisplayTextWrappedAt(font, description, 8, 8, 120, 8, WHITE_TEXT)   // at most 120 wide
 const height: float! = APICA::MeasureWrappedTextHeight(font, description, 120, 8)
@@ -541,12 +546,35 @@ APICA::BeginClip(8, 8, 120, 60)                  // draws stay in this rectangle
 APICA::EndClip()
 
 APICA::SetBlendMode(APICA::BlendMode.Additive)   // lights add up
-APICA::DrawCircleAt(x, y, 12, APICA::ORANGE)
+APICA::DrawCircleAt(x, y, 12, APICA::Color.ORANGE)
 APICA::SetBlendMode(APICA::BlendMode.Alpha)
 ```
 
 `APICA::TextAlign` (`Left`, `Center`, `Right`) and `APICA::BlendMode` (`Alpha`,
-`Additive`, `Subtract`) are builtin enumerations.
+`Additive`, `Subtract`, `Multiply`) are builtin enumerations.
+
+### Builtin enumerations and structures
+
+| Enumeration            | Members                                                                  |
+| ---------------------- | ------------------------------------------------------------------------ |
+| `APICA::Color`         | named colours: their values are `builtin<color>`s                        |
+| `APICA::ScalingMode`   | `Fit`, `Stretch`, `Integer`                                              |
+| `APICA::CursorShape`   | `Default`, `Pointer`, `Text`, `Crosshair`, `Move`, `ResizeHorizontal`, `ResizeVertical`, `NotAllowed`, `Wait` |
+| `APICA::InputDevice`   | `Keyboard`, `Mouse`, `Gamepad`                                           |
+| `APICA::MessageBoxKind` | `Info`, `Warning`, `Error`, `Confirmation`                              |
+| `APICA::SoundGroup`    | `Music`, `Effects`, `Voice`                                              |
+| `APICA::Wave`          | `Sine`, `Square`, `Triangle`, `Sawtooth`, `Noise`                        |
+| `APICA::AudioEffect`   | `NoEffect`, `LowPass`, `Echo`, `Reverb`                                  |
+| `APICA::Direction`     | `Up`, `Right`, `Down`, `Left`                                            |
+| `APICA::Weekday`       | `Monday` (1) to `Sunday` (7)                                             |
+| `APICA::Month`         | `January` (1) to `December` (12)                                         |
+
+`APICA::Size` (`width`, `height`), `APICA::Point` (`x`, `y`), `APICA::Rect` (`x`, `y`, `width`,
+`height`) and `APICA::RayHit` (`x`, `y`, `normal_x`, `normal_y`, `distance`, `index`) are the
+structures some builtin functions return: `struct<APICA::Size>!`.
+
+The README of [apica-system](https://github.com/LucaStarz/apica-system#builtins) lists every builtin
+function and what it does.
 
 ### Collection methods
 
@@ -556,9 +584,10 @@ These methods read the list, string or dictionary they are called on (`length` a
 | Receiver        | Method                                                                         |
 | --------------- | ------------------------------------------------------------------------------ |
 | any of them     | `length(): uint!`, `isEmpty(): bool!`                                         |
-| `string`        | `contains(text): bool!`, `startsWith(text)`, `endsWith(text)`, `indexOf(text): uint` and `lastIndexOf(text): uint` (a character index, `null` if absent), `count(text): uint!`, `toUpper()`, `toLower()`, `trim()`, `trimStart()`, `trimEnd()`, `replace(from, to)`, `substring(start, end)`, `split(separator): list<string!>!`, `repeat(count)`, `padLeft(width, fill)`, `padRight(width, fill)`, `charAt(index): char!`, `chars(): list<char!>!` |
-| `string`, `char` | `isDigit(): bool!`, `isAlpha()`, `isWhitespace()` (on a string: every character, and at least one) |
-| `list<T>`       | `contains(value: T): bool!`, `indexOf(value: T): uint` and `lastIndexOf(value: T): uint` (`null` if absent), `count(value: T): uint!`, `randomChoice(): T`, `first(): T`, `last(): T`, `min(): T`, `max(): T` (`null` for an empty list), `sum()` (a list of numbers: their type, `0` when empty), `slice(start, end): list<T>!`, `distinct(): list<T>!` (without the repeated elements, in the order of the first ones), `join(separator): string!` |
+| `string`        | `contains(text): bool!`, `startsWith(text)`, `endsWith(text)`, `indexOf(text): uint` and `lastIndexOf(text): uint` (a character index, `null` if absent), `count(text): uint!`, `toUpper()`, `toLower()`, `trim()`, `trimStart()`, `trimEnd()`, `replace(from, to)`, `substring(start, end)`, `split(separator): list<string!>!`, `repeat(count)`, `padLeft(width, fill)`, `padRight(width, fill)`, `center(width, fill)`, `charAt(index): char!`, `chars(): list<char!>!`, `lines(): list<string!>!`, `words(): list<string!>!`, `capitalize()`, `toTitleCase()`, `reversed()`, `removePrefix(text)`, `removeSuffix(text)`, `replaceFirst(from, to)`, `truncate(length)`, `equalsIgnoreCase(text): bool!`, `compare(text): int!` (negative when it comes before `text`), `matches(pattern): bool!` and `findAll(pattern): list<string!>!` (regular expressions) |
+| `string`, `char` | `isDigit(): bool!`, `isAlpha()`, `isAlphanumeric()`, `isUpper()`, `isLower()`, `isWhitespace()` (on a string: every character, and at least one) |
+| `char`          | `codePoint(): uint!` (`APICA::FromCodePoint` does the opposite)               |
+| `list<T>`       | `contains(value: T): bool!`, `indexOf(value: T): uint` and `lastIndexOf(value: T): uint` (`null` if absent), `count(value: T): uint!`, `randomChoice(): T`, `first(): T`, `last(): T`, `min(): T`, `max(): T` (`null` for an empty list), `sum()` (a list of numbers: their type, `0` when empty), `slice(start, end): list<T>!`, `distinct(): list<T>!` (without the repeated elements, in the order of the first ones), `join(separator): string!`, `getOr(index, default: T): T` (the default out of bounds), `reversed()`, `sorted()`, `shuffled()` (a new list), `union(other)`, `intersect(other)`, `except(other)` (without repeated elements) |
 | `dict<K, V>`    | `keys(): list<K!>!` (sorted), `values(): list<V>!` (in the order of the keys), `hasKey(key: K): bool!`, `get(key: K, default: V): V` |
 
 These methods of a `list<T>` call a function on each element, in order. The function (a
@@ -571,6 +600,11 @@ named one or a lambda) takes one element:
 | `find(f: function<bool!, T>): T`          | the first element `f` accepts, `null` without one  |
 | `any(f: function<bool!, T>): bool!`       | whether `f` accepts an element (`false` when empty) |
 | `all(f: function<bool!, T>): bool!`       | whether `f` accepts every element (`true` when empty) |
+| `findLast(f: function<bool!, T>): T`      | the last element `f` accepts, `null` without one   |
+| `findIndex(f: function<bool!, T>): uint`  | the index of the first element `f` accepts, `null` without one |
+| `count(f: function<bool!, T>): uint!`     | how many elements `f` accepts                      |
+| `removeWhere(f: function<bool!, T>): uint!` | removes the elements `f` accepts, and returns how many |
+| `sort(f: function<int!, T, T>)`           | nothing: sorts the list, `f(a, b)` being negative when `a` comes first |
 | `sortBy(f: function<K, T>)`              | nothing: sorts the list by the key `f` returns     |
 | `reduce(start: R, f: function<R, R, T>): R` | what `f` returns for the result so far and each element: `start` first, then what it returned (`start` when empty) |
 | `zip(other: list<U>, f: function<R, T, U>): list<R>!` | what `f` returns for each pair of elements at the same index, up to the end of the shorter list |
@@ -604,8 +638,8 @@ These methods modify the list, string or dictionary they are called on:
 
 | Receiver        | Method                                                                         |
 | --------------- | ------------------------------------------------------------------------------ |
-| `list<T>`       | `push(value: T)`, `insert(index, value: T)`, `pop(): T`, `removeAt(index): T`, `clear()`, `reverse()`, `sort()`, `shuffle()`, `extend(other: list<T>)`, `fill(value: T)` |
-| `string`        | `push(text)` (a `string` or a `char`), `pop(): char!`, `clear()`               |
+| `list<T>`       | `push(value: T)`, `insert(index, value: T)`, `pop(): T`, `removeAt(index): T`, `clear()`, `reverse()`, `sort()`, `shuffle()`, `extend(other: list<T>)`, `fill(value: T)`, `swap(i, j)`, `removeValue(value: T): bool!` (the first one; whether there was one), `removeRange(start, end)`, `insertAll(index, other: list<T>)`, `resize(length, value: T)` (`value` fills the new places) |
+| `string`        | `push(text)` (a `string` or a `char`), `insert(index, text)`, `pop(): char!`, `clear()` |
 | `dict<K, V>`    | `remove(key: K): V` (`null` for a missing key), `clear()`, `merge(other: dict<K, V>)` (its entries replace those with the same key) |
 
 `sort()` orders numbers, strings, characters or booleans, `null` first; `shuffle()`
@@ -717,6 +751,9 @@ An `enum<Color>` only accepts values of `Color` (use `as` to convert a number); 
 `Color` value is a plain `uint` everywhere else. Keyboard keys are the builtin
 enumeration `APICA::Key`, mouse buttons `APICA::MouseButton`.
 
+`Color.values()` is the list of the members, and `next()` and `previous()` on a value give the
+member after or before it, the first one following the last one.
+
 ### Flags
 
 A flag names bits that combine: its members are 1, 2, 4… (or the value given, then the next
@@ -748,6 +785,25 @@ func cell(grid: typealias<Grid>, x: uint!, y: uint!): int! { return grid[y][x] }
 expected. `typealias<Name>!` excludes null even when the type does not. An alias cannot stand for
 itself, and `export typealias` makes it usable from the files importing this one.
 
+### Sets
+
+```apica
+var seen: set<int!>! = [3, 1, 3]                 // {1, 3}
+if (seen.add(5)) APICA::LognInfo("5 is new")
+foreach (const n in seen) APICA::LognInfo(n)
+const ids = [4, 4, 7] as set<int!>!
+```
+
+A `set<T>` holds each value once, and finds one at the same speed whatever its size. `T` is one of
+the types of the keys of a `dict`. A list literal becomes a set where one is expected, and `as`
+converts between lists and sets. `foreach`, `as string` and the conversion to a list go through it
+in increasing order.
+
+Its methods are `contains(value)`, `length()`, `isEmpty()`, `isSubsetOf(other)`,
+`union(other)`, `intersect(other)`, `except(other)` (new sets), and, to modify it, `add(value): bool!`
+(whether it was not there), `remove(value): bool!` (whether it was there), `extend(values)` and
+`clear()`.
+
 ### Spreading a list
 
 ```apica
@@ -755,7 +811,18 @@ const first = [1, 2]
 const all = [...first, 3, ...[4, 5]]             // [1, 2, 3, 4, 5]
 ```
 
-`...list` in a list literal puts the elements of a list there.
+`...list` in a list literal puts the elements of a list there. In a call, they become arguments:
+
+```apica
+const position: list<float!>! = [3.0, 4.0]
+move(player, ...position)                        // move(player, 3.0, 4.0)
+APICA::JoinPath("maps", ...parts)
+```
+
+Only a function taking any number of arguments accepts something after a spread, or several of them;
+for the others, the spread comes last. The elements are converted to the types of the parameters,
+and a list of the wrong length throws `ArgumentError`. `APICA::Min`, `Max` and `Clamp` take no spread:
+use `list.min()` and `list.max()`.
 
 ### Functions computed at compile time
 

@@ -3,6 +3,7 @@ use crate::core::docs::model::{Documentation, check_documentation};
 use crate::core::program::Program;
 use crate::utils::constants::cmd;
 use crate::utils::options::{ApicOptionKind, ApicOptions};
+use apica_common::bytecodes::format::compress;
 use apica_common::utils::InternalError;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -187,7 +188,7 @@ pub fn build_bytecode_file(
         let output_path = Path::new(options.option(ApicOptionKind::OutputPath).unwrap_or(DEFAULT_OUTPUT_PATH));
         // A release build leaves out the debug information too.
         let with_debug_info = !options.has(ApicOptionKind::NoDebugInfo) && !options.has(ApicOptionKind::Release);
-        let bytecode = program.emit(with_debug_info)?;
+        let bytecode = compress(program.emit(with_debug_info)?);
         if !write_output(output_path, &bytecode, stderr)? {
             return Ok(false);
         }
@@ -471,12 +472,12 @@ mod tests {
         err("var l: list<int!>! = []\nl.push(\"a\")", "Argument 1 of `push` expects <int!>, got <string!>");
         err("var l: list<int!>! = []\nl.push()", "Method `push` takes 1 argument(s), got 0");
         err("var l: list<int!>! = []\nl.insert(\"a\", 1)", "Argument 1 of `insert` expects <int> or <uint>");
-        err("var l: list<int!>! = []\nl.remove(1)", "Method `remove` is only available on dict, not on <list<int!>!>");
+        err("var l: list<int!>! = []\nl.remove(1)", "Method `remove` is only available on dict or set, not on <list<int!>!>");
         err("var l: list<int!>! = []\nl?.push(1)", "`?.push` cannot be used");
         err("var l: list<int!>! = []\nconst s: string! = l.pop()", "Cannot assign");
         err("var l: list<int!>! = []\nAPICA::LognInfo(l.push)", "Unknown member property `push`");
         err("var s: string! = \"\"\ns.push(1)", "Argument 1 of `push` expects <string> or <char>");
-        err("var s: string! = \"\"\ns.insert(0, \"a\")", "Method `insert` is only available on list");
+        err("var d: dict<string!, int!>! = [:]\nd.insert(0, \"a\")", "Method `insert` is only available on string or list");
         err("var n: int! = 1\nn.push(1)", "Method `push` is only available on list, string or dict");
         err("make().push(1)", "call it on a variable, not on a temporary value");
         err("var b = Bag()\nb.fixed.push(1)", "Cannot modify the constant attribute `fixed` with `push`");
@@ -525,7 +526,7 @@ mod tests {
         err("APICA::LognInfo(APICA::RandomInt(1.5, 2))", "Parameter `min` of `APICA::RandomInt` expects <int!>, got <float!>");
         err("APICA::LognInfo(APICA::IsMouseButtonPressed(1))", "expects <enum<APICA::MouseButton>!>, got <uint!>");
         err("APICA::LognInfo(APICA::MouseButton.Side)", "has no member `Side`");
-        err("APICA::LognInfo(APICA::E)", "Unknown builtin constant `APICA::E`");
+        err("APICA::LognInfo(APICA::F)", "Unknown builtin constant `APICA::F`");
         err("APICA::PI = 3", "Cannot modify the builtin constant `APICA::PI`");
         err("APICA::TAU += 1", "Cannot modify the builtin constant `APICA::TAU`");
         err("APICA::PI++", "Cannot modify the builtin constant `APICA::PI`");
@@ -709,7 +710,7 @@ mod tests {
         ok("const fl: list<float!>! = [0.5, 1.5]\nconst t: float! = fl.sum()\nAPICA::LognInfo(t)");
         ok("const d: dict<string!, int!>! = [\"a\": 1]\nconst v: int! = d.get(\"b\", 0)\nAPICA::LognInfo(v)");
         ok("var l: list<int!>! = [1]\nl.extend([2, 3])\nl.fill(0)\nvar d: dict<string!, int!>! = [\"a\": 1]\nd.merge([\"b\": 2])\nAPICA::LognInfo(l, d)");
-        ok("const c: builtin<color>! = APICA::ORANGE\nAPICA::SetWindowClearColor(APICA::BLACK)\nAPICA::LognInfo(c, APICA::TRANSPARENT)");
+        ok("const c: builtin<color>! = APICA::Color.ORANGE\nAPICA::SetWindowClearColor(APICA::Color.BLACK)\nAPICA::LognInfo(c, APICA::Color.TRANSPARENT)");
 
         let err = |body: &str, expected: &str| {
             let errors = analyzer_errors(&format!("entry init {{\n{body}\n}}"));
@@ -723,7 +724,7 @@ mod tests {
         err("const l: list<int!>! = [1]\nl.extend([2])", "Cannot modify the constant `l` with `extend`");
         err("var l: list<int!>! = [1]\nl.extend([\"x\"])", "Argument 1 of `extend`");
         err("var l: list<int!>! = [1]\nl.merge([\"a\": 1])", "Method `merge` is only available on dict");
-        err("const c: builtin<color>! = 0xFF000000\\nAPICA::LognInfo(c, APICA::RED)", "builtin<color>");
+        err("const c: builtin<color>! = 0xFF000000\\nAPICA::LognInfo(c, APICA::Color.RED)", "builtin<color>");
     }
 
     #[test]
@@ -735,9 +736,9 @@ mod tests {
         ok("const c: char = APICA::GetCharPressed()\nconst pad: bool! = APICA::IsGamepadConnected(0)\nconst a: bool! = APICA::IsGamepadButtonPressed(0, APICA::GamepadButton.South) || APICA::IsGamepadButtonJustPressed(1, APICA::GamepadButton.DpadUp)\nconst x: float! = APICA::GetGamepadAxis(0, APICA::GamepadAxis.LeftX)\nAPICA::LognInfo(c, pad, a, x)");
         ok("APICA::SetFullscreen(!APICA::IsFullscreen())\nAPICA::SetCursorVisible(false)\nAPICA::SetClipboardText(\"hi\")\nconst t: string = APICA::GetClipboardText()\nAPICA::LognInfo(t)");
         ok("const s: builtin<sound>! = APICA::LoadSound(\"a.wav\")\nAPICA::SetSoundPitch(s, 1.5)\nAPICA::PlaySound(s, 1)\nAPICA::StopSound(s)\nconst p: bool! = APICA::IsSoundPlaying(s) || APICA::IsMusicPlaying()\nAPICA::SeekMusic(APICA::GetMusicPosition() + 2)\nAPICA::LognInfo(p)");
-        ok("const r: uint! = APICA::GetColorRed(APICA::ORANGE) + APICA::GetColorGreen(APICA::ORANGE) + APICA::GetColorBlue(APICA::RED) + APICA::GetColorAlpha(APICA::RED)\nconst c: builtin<color>! = APICA::InvertColor(APICA::DarkenColor(APICA::LightenColor(APICA::BLUE, 0.2), 0.5))\nAPICA::LognInfo(r, c)");
-        ok("APICA::DrawPixelAt(1, 2, APICA::WHITE)\nAPICA::DrawPolygonAt([0.0, 0.0, 10.0, 0.0, 5.0, 8.0], APICA::RED)\nAPICA::DrawPolygonOutlineAt([0.0, 0.0, 10.0, 0.0, 5.0, 8.0], 2, APICA::RED)\nAPICA::DrawArcAt(50, 50, 20, 0, APICA::PI, 3, APICA::GREEN)\nAPICA::DrawSectorAt(50, 50, 20, 0, APICA::PI / 2, APICA::BLUE)");
-        ok("const canvas: builtin<canvas>! = APICA::CreateCanvas(64, 64)\nAPICA::BeginCanvas(canvas)\nAPICA::ClearCanvas(canvas, APICA::TRANSPARENT)\nAPICA::EndCanvas()\nAPICA::DrawCanvasAt(canvas, 0, 0)\nAPICA::DrawCanvasExAt(canvas, 0, 0, 128, 128, 0, false, true, APICA::WHITE)\nAPICA::UnloadCanvas(canvas)");
+        ok("const r: uint! = APICA::GetColorRed(APICA::Color.ORANGE) + APICA::GetColorGreen(APICA::Color.ORANGE) + APICA::GetColorBlue(APICA::Color.RED) + APICA::GetColorAlpha(APICA::Color.RED)\nconst c: builtin<color>! = APICA::InvertColor(APICA::DarkenColor(APICA::LightenColor(APICA::Color.BLUE, 0.2), 0.5))\nAPICA::LognInfo(r, c)");
+        ok("APICA::DrawPixelAt(1, 2, APICA::Color.WHITE)\nAPICA::DrawPolygonAt([0.0, 0.0, 10.0, 0.0, 5.0, 8.0], APICA::Color.RED)\nAPICA::DrawPolygonOutlineAt([0.0, 0.0, 10.0, 0.0, 5.0, 8.0], 2, APICA::Color.RED)\nAPICA::DrawArcAt(50, 50, 20, 0, APICA::PI, 3, APICA::Color.GREEN)\nAPICA::DrawSectorAt(50, 50, 20, 0, APICA::PI / 2, APICA::Color.BLUE)");
+        ok("const canvas: builtin<canvas>! = APICA::CreateCanvas(64, 64)\nAPICA::BeginCanvas(canvas)\nAPICA::ClearCanvas(canvas, APICA::Color.TRANSPARENT)\nAPICA::EndCanvas()\nAPICA::DrawCanvasAt(canvas, 0, 0)\nAPICA::DrawCanvasExAt(canvas, 0, 0, 128, 128, 0, false, true, APICA::Color.WHITE)\nAPICA::UnloadCanvas(canvas)");
         ok("const f: float! = APICA::SmoothStep(0, 1, 0.5) + APICA::Fract(1.25) + APICA::Hypot(3, 4) + APICA::Remap(5, 0, 10, 0, 100)\nconst s: string! = APICA::FormatFloat(f, 2)\nconst now: uint! = APICA::GetActualTimestamp()\nconst i: int = \"12\".toInt()\nconst u: uint = \"12\".toUint()\nconst fl: float = \"1.5\".toFloat()\nAPICA::LognInfo(s, now, i, u, fl)");
 
         let err = |body: &str, expected: &str| {
@@ -746,7 +747,7 @@ mod tests {
         };
         err("APICA::LognInfo(APICA::IsGamepadButtonPressed(0, APICA::MouseButton.Left))", "button");
         err("APICA::LognInfo(APICA::GetGamepadAxis(0, 1))", "axis");
-        err("APICA::DrawPolygonAt([\"a\"], APICA::RED)", "points");
+        err("APICA::DrawPolygonAt([\"a\"], APICA::Color.RED)", "points");
         err("APICA::DrawCanvasAt(APICA::LoadFont(\"f.png\"), 0, 0)", "canvas");
         err("APICA::LognInfo(3.toInt())", "Method `toInt` is only available on string");
     }
@@ -828,7 +829,8 @@ mod tests {
         err("make().shuffle()", "call it on a variable, not on a temporary value");
         err("var l: list<list<int!>!>! = []\nl.sort()", "Method `sort` cannot order elements of type <list<int!>!>");
         err("var s: string! = \"ab\"\ns.reverse()", "Method `reverse` is only available on list, not on <string!>");
-        err("var l: list<int!>! = []\nl.sort(1)", "Method `sort` takes 0 argument(s), got 1");
+        err("var l: list<int!>! = []\nl.sort(1)", "Argument 1 of `sort` expects a function taking two <int!> and returning a number, got <uint!>");
+        err("var l: list<int!>! = []\nl.sort(1, 2)", "Method `sort` takes 1 argument(s), got 2");
         err("APICA::LognInfo(\"a\".contains(text: \"a\"))", "Arguments of `contains` are positional");
         err("APICA::LognInfo(\"a\".toUpper)", "Unknown member property `toUpper`");
         err("APICA::LognInfo(1.binRepr)", "Unknown member property `binRepr`");
@@ -878,7 +880,7 @@ mod tests {
             let errors = body_errors(body);
             assert!(errors.is_empty(), "{body}: {errors:?}");
         };
-        ok("APICA::DisplayTextAlignedAt(APICA::DEFAULT_FONT, \"Hi\", 160, 8, 8, APICA::TextAlign.Center, APICA::WHITE)\nAPICA::DisplayTextWrappedAt(APICA::DEFAULT_FONT, \"Hello world\", 0, 0, 64, 8, APICA::WHITE)\nconst h: float! = APICA::MeasureWrappedTextHeight(APICA::DEFAULT_FONT, \"Hello world\", 64, 8)\nAPICA::BeginClip(0, 0, 10, h)\nAPICA::EndClip()");
+        ok("APICA::DisplayTextAlignedAt(APICA::DEFAULT_FONT, \"Hi\", 160, 8, 8, APICA::TextAlign.Center, APICA::Color.WHITE)\nAPICA::DisplayTextWrappedAt(APICA::DEFAULT_FONT, \"Hello world\", 0, 0, 64, 8, APICA::Color.WHITE)\nconst h: float! = APICA::MeasureWrappedTextHeight(APICA::DEFAULT_FONT, \"Hello world\", 64, 8)\nAPICA::BeginClip(0, 0, 10, h)\nAPICA::EndClip()");
         ok("APICA::UninstallApp(\"Game\")\nconst focused: bool! = APICA::IsWindowFocused()\nconst name: string! = APICA::GetAppName()\nconst version: string! = APICA::GetOwnVersion()\nAPICA::LognInfo(focused, name, version)");
         ok("const a: bool! = APICA::CheckLinesCollision(0, 0, 4, 4, 0, 4, 4, 0) || APICA::CheckLineRectCollision(0, 0, 4, 4, 1, 1, 2, 2) || APICA::IsPointInPolygon(1, 1, [0.0, 0.0, 4.0, 0.0, 0.0, 4.0])\nconst d: float! = APICA::GetMouseDeltaX() + APICA::GetMouseDeltaY()\nAPICA::LognInfo(a, d)");
         ok("APICA::VibrateGamepad(0, 0.5, 0.2)\nconst mode: enum<APICA::BlendMode>! = APICA::BlendMode.Additive\nAPICA::SetBlendMode(mode)\nAPICA::SetBlendMode(APICA::BlendMode.Alpha)");
@@ -890,7 +892,7 @@ mod tests {
         };
         err("APICA::SetBlendMode(2)", "Parameter `mode` of `APICA::SetBlendMode` expects <enum<APICA::BlendMode>!>, got <uint!>");
         err("APICA::SetBlendMode(APICA::BlendMode.Screen)", "has no member `Screen`");
-        err("APICA::DisplayTextAlignedAt(APICA::DEFAULT_FONT, \"Hi\", 0, 0, 8, APICA::BlendMode.Alpha, APICA::WHITE)", "align");
+        err("APICA::DisplayTextAlignedAt(APICA::DEFAULT_FONT, \"Hi\", 0, 0, 8, APICA::BlendMode.Alpha, APICA::Color.WHITE)", "align");
         err("APICA::CopyFile(\"a.txt\")", "CopyFile");
     }
 
@@ -943,9 +945,9 @@ mod tests {
     fn shader_map_move_and_fade_builtins_are_type_checked() {
         let errors = |body: &str| analyzer_errors(&format!("entry init {{\n{body}\n}}"));
         let ok = |body: &str| assert_eq!(errors(body), Vec::<String>::new(), "{body}");
-        ok("const s: builtin<shader>! = APICA::LoadShader(null, \"a.wgsl\")\nAPICA::SetShaderFloat(s, 0, 0.5)\nAPICA::SetShaderColor(s, 1, APICA::RED)");
+        ok("const s: builtin<shader>! = APICA::LoadShader(null, \"a.wgsl\")\nAPICA::SetShaderFloat(s, 0, 0.5)\nAPICA::SetShaderColor(s, 1, APICA::Color.RED)");
         ok("const t: builtin<spritesheet>! = APICA::LoadSpritesheet2D(\"t.png\", 4, 4)\nAPICA::DrawTilemapAt(t, [0, 1, -1, 3], 2, 0, 0, 16, 16)\nconst level: list<uint!>! = [0, 1]\nAPICA::DrawTilemapAt(t, level, 2, 0, 0, 16, 16)\nAPICA::DrawSprite2DRegionAt(t, 0, 0, 8, 8, 1, 2, 16, 16)");
-        ok("APICA::DrawGradientRectangleAt(0, 0, 320, 180, APICA::BLUE, APICA::BLACK, true)\nAPICA::SaveScreenshot(\"shots/a.png\")");
+        ok("APICA::DrawGradientRectangleAt(0, 0, 320, 180, APICA::Color.BLUE, APICA::Color.BLACK, true)\nAPICA::SaveScreenshot(\"shots/a.png\")");
         ok("const key: enum<APICA::Key> = APICA::GetLastKeyPressed()\nif (key != null) APICA::LognInfo(APICA::GetKeyName(key as enum<APICA::Key>!))\nAPICA::LognInfo(APICA::GetKeyName(APICA::Key.A))");
         ok("const m: struct<APICA::MoveResult>! = APICA::MoveRect(0, 0, 8, 8, 1, 2, [0.0, 16.0, 8.0, 8.0])\nconst x: float! = m.x\nconst ground: bool! = m.hit_bottom\nAPICA::LognInfo(x, ground)");
         ok("const s: builtin<sound>! = APICA::LoadSound(\"a.wav\")\nAPICA::SetSoundPan(s, -0.5)\nAPICA::FadeMusic(0, 2)\nconst l: float = APICA::GetMusicLength()\nAPICA::LognInfo(l)");
@@ -1609,6 +1611,54 @@ mod tests {
     }
 
     #[test]
+    fn places_and_numbers_have_their_instructions() {
+        use apica_common::bytecodes::ApicaBytecode as A;
+        use apica_common::operations::numbers::{NumberKind, TypedOperator};
+        let structures = "struct P {\npublic var x: int! = 0\npublic var next: list<int!>! = [1]\nconstructor() {}\npublic func move(by: int!) { this.x += by; this.next[0] = by }\n}";
+        let emit = |body: &str| program(structures, &format!("var p = P()\np.move(2)\nvar l: list<struct<P>!>! = [p]\nvar i: int! = APICA::RandomInt(0, 1)\nvar f: float! = 0.5\nl.push(p)\ni += 0\nf += 1\n{body}\nAPICA::LognInfo(i, f, l)"));
+        let typed = |operator, kind| TypedOperator::find(operator, kind, kind).unwrap().to_u8();
+        let contains = |code: &[u8], bytes: &[u8]| code.windows(bytes.len()).any(|window| window == bytes);
+
+        // `l[i].x`: 7 bytes of place, 2 steps from the local variable 1.
+        let place = |op: A| [op as u8, 9, 0x02, 1, 0, 1, 2, 0, 0x10, 0, 0];
+        assert!(contains(&emit("APICA::LognInfo(l[i].x)"), &place(A::LoadPlace)));
+        assert!(contains(&emit("l[i].x = 4"), &place(A::StorePlace)));
+        assert!(contains(&emit("l[i].x += 4"), &[A::UpdatePlace as u8, A::Add as u8, 9, 0x02, 1, 0, 1, 2, 0, 0x10, 0, 0]));
+        // An index to evaluate is on the stack.
+        assert!(contains(&emit("l[i * 2 + 1].x = 4"), &[A::StorePlace as u8, 7, 0x12, 1, 0, 0, 0x10, 0, 0]));
+        // The index is read before the value can change it.
+        assert!(contains(&emit("l[i].x = i++"), &[A::StorePlace as u8, 7, 0x12, 1, 0, 0, 0x10, 0, 0]));
+
+        let add = typed(A::Add, NumberKind::Int);
+        let less = typed(A::LessThan, NumberKind::Int);
+        assert!(contains(&emit("const d = i + i\nAPICA::LognInfo(d, d)"), &[A::Compute as u8, add]));
+        assert!(contains(&emit("f = f * f"), &[A::UpdateVariable as u8, typed(A::Multiply, NumberKind::Float)]));
+        // The end of a loop, where nothing else lands.
+        let step = [A::StepLoop as u8, add, 2, 0, less];
+        assert!(contains(&emit("while (i < 9) { APICA::LognInfo(i); i++ }"), &step));
+        assert!(contains(&emit("for (var k: int! = 0; k < i; k++) { if (k == 2) continue; APICA::LognInfo(k) }"), &[A::StepLoop as u8, add]));
+        assert!(!contains(&emit("while (i < 9) { APICA::LognInfo(i); if (f > 2) i++ }"), &step));
+    }
+
+    #[test]
+    fn switches_on_many_literals_use_a_table() {
+        use apica_common::bytecodes::ApicaBytecode as A;
+        let uses_table = |switch: &str| {
+            program("", &format!("const x: int! = APICA::RandomInt(0, 9)\nconst c = ?(x > 4) : 'a' : 'b'\nconst s = x as string!\n{switch}")).contains(&(A::SwitchTable as u8))
+        };
+        let cases = |value: &str, keys: [&str; 4]| {
+            format!("switch ({value}) {{\n{}default: APICA::LognInfo(0)\n}}", keys.iter().map(|k| format!("case {k}: APICA::LognInfo({k})\n")).collect::<String>())
+        };
+        assert!(uses_table(&cases("x", ["1", "2", "3", "40"])));
+        assert!(uses_table(&cases("c", ["'a'", "'b'", "'c'", "'d'"])));
+        assert!(uses_table(&cases("s", ["\"1\"", "\"2\"", "\"3\"", "\"4\""])));
+        // Too few tested values: the comparison chain is shorter.
+        assert!(!uses_table("switch (x) {\ncase 1: APICA::LognInfo(1)\ncase 2: APICA::LognInfo(2)\ncase 3: APICA::LognInfo(3)\n}"));
+        // A value that is not a literal must be compared.
+        assert!(!uses_table(&cases("x", ["1", "2", "3", "APICA::RandomInt(5, 6)"])));
+    }
+
+    #[test]
     fn functions_only_dead_code_uses_are_not_emitted() {
         let dead = "func dead() { APICA::LognInfo(1); deeper() }\nfunc deeper() { APICA::LognInfo(2) }\n";
         assert_eq!(program(dead, "if (false) dead()\nAPICA::QuitApp()"), program("", "APICA::QuitApp()"));
@@ -1787,7 +1837,7 @@ mod tests {
         err("var n = 1\nforeach (const k in &n) {}", "Cannot iterate over <reference<uint!>!>");
         err("foreach (const x in &[1, 2]) {}", "Only a variable, an attribute, an element of a list or a value of a dict can be referenced");
         err("foreach (const x in null) {}", "Cannot iterate over <null>");
-        err("foreach (const x in 12) {}", "Cannot iterate over <uint!>: expected a list, a dict or a string");
+        err("foreach (const x in 12) {}", "Cannot iterate over <uint!>: expected a list, a dict, a set or a string");
         err("foreach (const x in APICA::LognInfo(1)) {}", "The collection of `foreach` has no value");
         err("foreach (const x in [1]) { x = 2 }", "const");
         err("foreach (x in [1]) {}", "Expected 'const'");
@@ -2254,6 +2304,17 @@ entry quit {}
 
         assert_diagnostics("const _A = [1, 2]\nconst _B: list<uint!>! = [..._A, 3]", &[]);
         assert_diagnostics("const _B = [...3]", &["E: `...` spreads a list, not a value of type"]);
+    }
+
+    #[test]
+    fn spread_arguments_are_checked() {
+        let code = |body: &str| format!("func add(a: int!, b: int!): int! {{ return a + b }}\nfunc sum(rest<int!>): int! {{ return rest.length() }}\nfunc _f(l: list<int!>!, s: list<string!>!, n: list<int!>) {{\n{body}\n}}");
+        assert_diagnostics(&code("APICA::LogInfo(add(...l), add(1, ...l), sum(1, ...l, ...l), APICA::JoinPath(...s))"), &[]);
+        assert_diagnostics(&code("APICA::LogInfo(add(...s))"), &["E: `...` gives elements of type <string!> where `a`"]);
+        assert_diagnostics(&code("APICA::LogInfo(add(...l, 2))"), &["E: `...` gives the last arguments", "E: Missing required argument"]);
+        assert_diagnostics(&code("APICA::LogInfo(add(...n))"), &["E: `...` needs a list that cannot be null"]);
+        assert_diagnostics(&code("APICA::LogInfo(APICA::Max(...l))"), &["E: `...` cannot give the arguments of `APICA::Max`"]);
+        assert_diagnostics(&code("l.push(...l)"), &["E: `...` cannot give the arguments of `push`", "E: Argument 1 of `push`"]);
     }
 
     #[test]

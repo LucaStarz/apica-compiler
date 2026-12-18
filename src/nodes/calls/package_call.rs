@@ -22,6 +22,11 @@ pub struct NodePackageCall {
     pub package_name: String,
     pub next: Box<Node>,
     pub builtin_id: Option<BuiltinFunctionBytecode>,
+    /// `APICA::Name(…, ...values)`: the last argument stands for its elements.
+    pub spread: bool,
+    /// The types of the parameters the elements are given to, when the function is not
+    /// variadic: they are unpacked; a variadic function takes the list itself.
+    pub spread_types: Vec<TypeValue>,
 }
 
 impl NodePackageCall {
@@ -121,6 +126,67 @@ impl NodePackageCall {
                 let is_numeric = b_info.return_detail == ReturnDetail::Numeric;
                 let is_variadic = b_info.params.first().is_some_and(|p| p.is_variadic);
 
+                // `...values`: the last arguments.
+                let spread_at = fn_call.parameters.iter().position(|p| matches!(&p.content, NodeContent::Parameter(p) if p.spread));
+                if let Some(index) = spread_at {
+                    self.spread = true;
+                    let NodeContent::Parameter(param) = &fn_call.parameters[index].content else { unreachable!() };
+                    let element = param.element_type(analyzer);
+                    let position = fn_call.parameters[index].position;
+                    let named = fn_call.parameters.iter().any(|p| matches!(&p.content, NodeContent::Parameter(p) if p.name.is_some()));
+                    if is_numeric {
+                        analyzer.report_error(
+                            position,
+                            format!("`...` cannot give the arguments of `APICA::{}`: the type of its result depends on them", fn_call.name),
+                        );
+                    } else if index + 1 != fn_call.parameters.len() || named {
+                        analyzer.report_error(
+                            position,
+                            format!("`...` gives the last arguments of `APICA::{}`, all of them positional", fn_call.name),
+                        );
+                    } else if is_variadic {
+                        let expected = b_info.params[0].type_value();
+                        if !Analyzer::is_type_compatible(&expected, &element) {
+                            analyzer.report_error(
+                                position,
+                                format!(
+                                    "`...` gives elements of type {} where `APICA::{}` expects {}",
+                                    apica_common::operations::repr_type(&element),
+                                    fn_call.name,
+                                    apica_common::operations::repr_type(&expected)
+                                ),
+                            );
+                        }
+                    } else if index >= b_info.params.len() {
+                        analyzer.report_error(
+                            position,
+                            format!("Builtin function `APICA::{}` expects {} argument(s)", fn_call.name, b_info.params.len()),
+                        );
+                    } else {
+                        if let Some(expected_param) = b_info.params[index..].iter().find(|p| !Analyzer::is_type_compatible(&p.type_value(), &element)) {
+                            let expected = expected_param.type_value();
+                            analyzer.report_error(
+                                position,
+                                format!(
+                                    "Parameter `{}` of `APICA::{}` expects {}, but `...` gives {}",
+                                    expected_param.name,
+                                    fn_call.name,
+                                    apica_common::operations::repr_type(&expected),
+                                    apica_common::operations::repr_type(&element)
+                                ),
+                            );
+                        }
+                        self.spread_types = b_info.params[index..].iter().map(|p| p.type_value()).collect();
+                    }
+                    let ret_type = match b_info.return_detail {
+                        ReturnDetail::SameAsArgument(_) | ReturnDetail::Numeric => Analyzer::make_simple_type(TypeBytecode::Any, true),
+                        _ => b_info.return_type_value(),
+                    };
+                    self.next.info.associated_type = ret_type.clone();
+                    info.associated_type = ret_type;
+                    return Ok(());
+                }
+
                 if !is_variadic && fn_call.parameters.len() != b_info.params.len() {
                     analyzer.report_error(
                         next_pos,
@@ -187,7 +253,7 @@ impl NodePackageCall {
                                     ),
                                 );
                             }
-                        } else if expected_type.kind == TypeBytecode::Reference {
+                        } else if expected_type.kind == TypeBytecode::Reference && expected_param.element.is_none() {
                             check_tween_target(&param.expression, param_node.position, analyzer);
                         } else if !Analyzer::is_type_compatible(&expected_type, actual_type) {
                             analyzer.report_error(
@@ -210,10 +276,14 @@ impl NodePackageCall {
                     }
                 }
 
-                let ret_type = if is_numeric {
-                    numeric_result_type(&fn_call.parameters)
-                } else {
-                    b_info.return_type_value()
+                let ret_type = match b_info.return_detail {
+                    ReturnDetail::Numeric => numeric_result_type(&fn_call.parameters),
+                    // `APICA::LoadData(key, default)` has the type of its default.
+                    ReturnDetail::SameAsArgument(index) => match fn_call.parameters.get(index).map(|p| &p.content) {
+                        Some(NodeContent::Parameter(p)) => p.expression.effective().info.associated_type.clone(),
+                        _ => b_info.return_type_value(),
+                    },
+                    _ => b_info.return_type_value(),
                 };
                 self.next.info.associated_type = ret_type.clone();
                 info.associated_type = ret_type.clone();
@@ -251,6 +321,8 @@ impl NodePackageCall {
                 let message = if let Some(enumeration) = analyzer.enums.get(&full_name) {
                     let example = enumeration.members.first().map_or("", |m| m.name.as_str());
                     format!("Enumeration `{full_name}` is not a value: use one of its members, such as `{full_name}.{example}`")
+                } else if apica_common::constants::enums::ApicaColor::ALL.iter().any(|(name, _)| *name == vc.name) {
+                    format!("Unknown builtin constant `{full_name}`: the colours are now members of `APICA::Color`, such as `APICA::Color.{}`", vc.name)
                 } else {
                     let constants = BUILTIN_CONSTANTS.iter().map(|(name, _)| *name);
                     format!("Unknown builtin constant `{full_name}`{}", suggest::hint(&vc.name, constants))
@@ -270,9 +342,23 @@ impl NodePackageCall {
                 for param in &fn_call.parameters {
                     param.emit(emitter)?;
                 }
+                if self.spread && self.spread_types.is_empty() {
+                    emitter.write_op(ApicaBytecode::BuiltinFunctionCallSpread)?;
+                    emitter.write_u32(id as u32)?;
+                    return emitter.write_u8(fn_call.parameters.len() as u8);
+                }
+                let mut count = fn_call.parameters.len();
+                if self.spread {
+                    for ty in &self.spread_types {
+                        emitter.write_type_value(ty)?;
+                    }
+                    emitter.write_op(ApicaBytecode::Unpack)?;
+                    emitter.write_u8(self.spread_types.len() as u8)?;
+                    count += self.spread_types.len() - 1;
+                }
                 emitter.write_op(ApicaBytecode::BuiltinFunctionCall)?;
                 emitter.write_u32(id as u32)?;
-                return emitter.write_u8(fn_call.parameters.len() as u8);
+                return emitter.write_u8(count as u8);
             }
 
         emitter.write_op(ApicaBytecode::MemberAccess)?;

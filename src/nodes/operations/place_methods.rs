@@ -24,6 +24,10 @@ pub(crate) enum Expected {
     Text,
     /// A function called with each `element` of a list.
     Callback { element: TypeValue, result: CallbackResult },
+    /// A function comparing two elements of a list, returning a number (`sort`).
+    Comparator(TypeValue),
+    /// One or the other (`count` takes a value or a function).
+    Either(Box<Expected>, Box<Expected>),
 }
 
 /// What the function given to a list method must return.
@@ -48,6 +52,19 @@ impl Expected {
             }
             Self::Text => {
                 matches!(actual.kind, TypeBytecode::String | TypeBytecode::Char | TypeBytecode::Any)
+            }
+            Self::Either(first, second) => first.accepts(actual) || second.accepts(actual),
+            Self::Comparator(element) => {
+                if actual.kind == TypeBytecode::Any {
+                    return true;
+                }
+                let (TypeBytecode::Function, [returned, first, second]) = (actual.kind, actual.contained.as_slice())
+                else {
+                    return false;
+                };
+                first.can_collect(element)
+                    && second.can_collect(element)
+                    && matches!(returned.kind, TypeBytecode::Int | TypeBytecode::UnsignedInt | TypeBytecode::Float | TypeBytecode::Any)
             }
             Self::Callback { element, result } => {
                 if actual.kind == TypeBytecode::Any {
@@ -74,6 +91,10 @@ impl Expected {
             Self::Type(ty) => repr_type(ty),
             Self::Index => "<int> or <uint>".to_string(),
             Self::Text => "<string> or <char>".to_string(),
+            Self::Either(first, second) => format!("{} or {}", first.describe(), second.describe()),
+            Self::Comparator(element) => {
+                format!("a function taking two {} and returning a number", repr_type(element))
+            }
             Self::Callback { element, result } => format!(
                 "a function taking one {} and returning {}",
                 repr_type(element),
@@ -100,7 +121,7 @@ impl NodeBinaryOperation {
         if call.callee.is_some() || call.is_method {
             return None;
         }
-        crate::utils::constants::lookup_builtin_method(&call.name)
+        crate::utils::constants::lookup_method_call(&call.name, &call.parameters)
             .map(|info| info.bytecode)
             .filter(|method| method.modifies_receiver())
     }
@@ -143,7 +164,20 @@ impl NodeBinaryOperation {
             (TypeBytecode::List, M::Insert) => Some((vec![Expected::Index, Expected::Type(element(0))], nothing)),
             (TypeBytecode::List, M::Pop) => Some((vec![], element(0))),
             (TypeBytecode::List, M::RemoveAt) => Some((vec![Expected::Index], element(0))),
-            (TypeBytecode::List | TypeBytecode::String | TypeBytecode::Dict, M::Clear) => Some((vec![], nothing)),
+            (TypeBytecode::List | TypeBytecode::String | TypeBytecode::Dict | TypeBytecode::Set, M::Clear) => {
+                Some((vec![], nothing))
+            }
+            // Whether the set changed.
+            (TypeBytecode::Set, M::Add | M::Remove) => {
+                Some((vec![Expected::Type(element(0))], Analyzer::make_simple_type(TypeBytecode::Bool, false)))
+            }
+            // Its elements, from another set or from a list.
+            (TypeBytecode::Set, M::Extend) => {
+                let mut set = receiver.clone();
+                set.is_nullable = false;
+                let list = TypeValue::with_contained(TypeBytecode::List, false, vec![element(0)]);
+                Some((vec![Expected::Either(Box::new(Expected::Type(set)), Box::new(Expected::Type(list)))], nothing))
+            }
             (TypeBytecode::List, M::Reverse | M::Shuffle) => Some((vec![], nothing)),
             (TypeBytecode::List | TypeBytecode::Dict, M::Extend | M::Merge)
                 if (receiver.kind == TypeBytecode::List) == (method == M::Extend) =>
@@ -166,6 +200,22 @@ impl NodeBinaryOperation {
             (TypeBytecode::List, M::SortBy) => {
                 Some((vec![Expected::Callback { element: element(0), result: CallbackResult::Key }], nothing))
             }
+            (TypeBytecode::List, M::SortWith) => Some((vec![Expected::Comparator(element(0))], nothing)),
+            (TypeBytecode::List, M::RemoveWhere) => Some((
+                vec![Expected::Callback { element: element(0), result: CallbackResult::Bool }],
+                Analyzer::make_simple_type(TypeBytecode::UnsignedInt, false),
+            )),
+            (TypeBytecode::List, M::RemoveValue) => {
+                Some((vec![Expected::Type(element(0))], Analyzer::make_simple_type(TypeBytecode::Bool, false)))
+            }
+            (TypeBytecode::List, M::Swap | M::RemoveRange) => Some((vec![Expected::Index, Expected::Index], nothing)),
+            (TypeBytecode::List, M::InsertAll) => {
+                let mut other = receiver.clone();
+                other.is_nullable = false;
+                Some((vec![Expected::Index, Expected::Type(other)], nothing))
+            }
+            (TypeBytecode::List, M::Resize) => Some((vec![Expected::Index, Expected::Type(element(0))], nothing)),
+            (TypeBytecode::String, M::Insert) => Some((vec![Expected::Index, Expected::Text], nothing)),
             (TypeBytecode::String, M::Push) => Some((vec![Expected::Text], nothing)),
             (TypeBytecode::String, M::Pop) => Some((vec![], Analyzer::make_simple_type(TypeBytecode::Char, false))),
             (TypeBytecode::Dict, M::Remove) => {
@@ -294,6 +344,9 @@ pub(crate) fn check_method_arguments(
         };
         if p.name.is_some() {
             analyzer.report_error(param.position, format!("Arguments of `{name}` are positional"));
+        }
+        if p.spread {
+            analyzer.report_error(param.position, format!("`...` cannot give the arguments of `{name}`"));
         }
         actuals.push((param.position, p.expression.effective().info.associated_type.clone()));
     }

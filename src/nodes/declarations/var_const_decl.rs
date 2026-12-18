@@ -54,6 +54,19 @@ impl NodeVarConstDeclaration {
             return Ok(());
         }
 
+        // `const d = a - b`: the operation stores its result itself. Only a reference could tell
+        // that the variable is not marked as constant.
+        if let Some(expr) = &self.expression
+            && !emitter.is_global_scope
+            && !(self.is_const && emitter.is_referenced(&self.name))
+            // The name exists after the expression, which can use an outer one.
+            && emitter.emit_computed(&expr.effective().info.associated_type, expr, |emitter| {
+                emitter.declare_variable(&self.name)
+            })?
+        {
+            return Ok(());
+        }
+
         if let Some(expr) = &self.expression {
             expr.emit(emitter)?;
         } else {
@@ -111,7 +124,12 @@ impl NodeVarConstDeclaration {
             if is_void {
                 analyzer.report_error(expr.position, "Cannot assign result of void function");
             } else {
-                let expr_type = expr.effective().info.associated_type.clone();
+                let mut expr_type = expr.effective().info.associated_type.clone();
+                if let Some(dt) = &declared_type
+                    && Analyzer::list_literal_as_set(expr, dt)
+                {
+                    expr_type = expr.info.associated_type.clone();
+                }
                 if let Some(dt) = &declared_type {
                     if !Analyzer::is_type_compatible(dt, &expr_type) {
                         analyzer.report_error(
@@ -123,28 +141,7 @@ impl NodeVarConstDeclaration {
                             ),
                         );
                     } else {
-                        match &mut expr.content {
-                            NodeContent::DictLiteral(dict_lit)
-                            if dt.kind == TypeBytecode::Dict =>
-                                {
-                                    if let Some(kt) = dt.contained.first() {
-                                        dict_lit.key_type = kt.clone();
-                                    }
-                                    if let Some(vt) = dt.contained.get(1) {
-                                        dict_lit.value_type = vt.clone();
-                                    }
-                                    expr.info.associated_type = dt.clone();
-                                }
-                            NodeContent::ListLiteral(list_lit)
-                            if dt.kind == TypeBytecode::List =>
-                                {
-                                    if let Some(et) = dt.contained.first() {
-                                        list_lit.element_type = et.clone();
-                                    }
-                                    expr.info.associated_type = dt.clone();
-                                }
-                            _ => Analyzer::coerce(expr, dt),
-                        }
+                        Analyzer::coerce(expr, dt);
                     }
                 } else {
                     inferred_type = expr_type;

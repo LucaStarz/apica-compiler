@@ -67,6 +67,36 @@ pub fn is_value_method(method: BuiltinMethodBytecode) -> bool {
             | M::Reduce
             | M::Zip
             | M::GroupBy
+            | M::FindIndex
+            | M::FindLast
+            | M::CountWhere
+            | M::GetOr
+            | M::Reversed
+            | M::Sorted
+            | M::Shuffled
+            | M::Union
+            | M::Intersect
+            | M::Except
+            | M::Capitalize
+            | M::ToTitleCase
+            | M::Lines
+            | M::Words
+            | M::RemovePrefix
+            | M::RemoveSuffix
+            | M::ReplaceFirst
+            | M::IsAlphanumeric
+            | M::IsUpper
+            | M::IsLower
+            | M::EqualsIgnoreCase
+            | M::Compare
+            | M::CodePoint
+            | M::Truncate
+            | M::Center
+            | M::Matches
+            | M::FindAll
+            | M::Next
+            | M::Previous
+            | M::IsSubsetOf
     )
 }
 
@@ -105,7 +135,10 @@ fn signature(receiver: &TypeValue, method: BuiltinMethodBytecode) -> Option<(Vec
         (T::List, M::Contains) => (vec![Expected::Type(contained(0))], simple(T::Bool)),
         (T::List, M::IndexOf) => (vec![Expected::Type(contained(0))], position),
         (T::List, M::RandomChoice) => (vec![], contained(0)),
-        (T::List, M::Count) => (vec![Expected::Type(contained(0))], simple(T::UnsignedInt)),
+        (T::List, M::Count) => {
+            let condition = Expected::Callback { element: contained(0), result: CallbackResult::Bool };
+            (vec![Expected::Either(Box::new(Expected::Type(contained(0))), Box::new(condition))], simple(T::UnsignedInt))
+        }
         (T::List, M::LastIndexOf) => (vec![Expected::Type(contained(0))], position),
         (T::List, M::Join) => (vec![Expected::Text], simple(T::String)),
         (T::List, M::Slice) => {
@@ -163,6 +196,59 @@ fn signature(receiver: &TypeValue, method: BuiltinMethodBytecode) -> Option<(Vec
         (T::Dict, M::Values) => (vec![], list_of(contained(1))),
         (T::Dict, M::HasKey) => (vec![Expected::Type(contained(0))], simple(T::Bool)),
         (T::Dict, M::Get) => (vec![Expected::Type(contained(0)), Expected::Type(contained(1))], contained(1)),
+        (T::String, M::Capitalize | M::ToTitleCase) => (vec![], simple(T::String)),
+        (T::String, M::Lines | M::Words) => (vec![], list_of(simple(T::String))),
+        (T::String, M::RemovePrefix | M::RemoveSuffix | M::EqualsIgnoreCase | M::Compare) => {
+            let result = match method {
+                M::EqualsIgnoreCase => T::Bool,
+                M::Compare => T::Int,
+                _ => T::String,
+            };
+            (vec![Expected::Text], simple(result))
+        }
+        (T::String, M::ReplaceFirst) => (vec![Expected::Text, Expected::Text], simple(T::String)),
+        (T::String | T::Char, M::IsAlphanumeric | M::IsUpper | M::IsLower) => (vec![], simple(T::Bool)),
+        (T::Char, M::CodePoint) => (vec![], simple(T::UnsignedInt)),
+        (T::String, M::Truncate) => (vec![Expected::Index], simple(T::String)),
+        (T::String, M::Center) => (vec![Expected::Index, Expected::Text], simple(T::String)),
+        (T::String, M::Matches) => (vec![Expected::Text], simple(T::Bool)),
+        (T::String, M::FindAll) => (vec![Expected::Text], list_of(simple(T::String))),
+        (T::String, M::Reversed) => (vec![], simple(T::String)),
+        (T::List, M::Reversed | M::Sorted | M::Shuffled) => {
+            if method == M::Sorted && !is_sortable(&contained(0)) {
+                return None;
+            }
+            let mut list = receiver.clone();
+            list.is_nullable = false;
+            (vec![], list)
+        }
+        (T::Set, M::Contains) => (vec![Expected::Type(contained(0))], simple(T::Bool)),
+        // With another set, or a list of its elements.
+        (T::Set, M::Union | M::Intersect | M::Except | M::IsSubsetOf) => {
+            let mut set = receiver.clone();
+            set.is_nullable = false;
+            let list = list_of(contained(0));
+            let other = Expected::Either(Box::new(Expected::Type(set.clone())), Box::new(Expected::Type(list)));
+            (vec![other], if method == M::IsSubsetOf { simple(T::Bool) } else { set })
+        }
+        (T::List, M::Union | M::Intersect | M::Except) => {
+            let mut list = receiver.clone();
+            list.is_nullable = false;
+            (vec![Expected::Type(list.clone())], list)
+        }
+        (T::List, M::GetOr) => (vec![Expected::Index, Expected::Type(contained(0))], contained(0)),
+        (T::List, M::FindIndex) => (
+            vec![Expected::Callback { element: contained(0), result: CallbackResult::Bool }],
+            position,
+        ),
+        (T::List, M::FindLast) => (
+            vec![Expected::Callback { element: contained(0), result: CallbackResult::Bool }],
+            nullable(contained(0)),
+        ),
+        (T::List, M::CountWhere) => (
+            vec![Expected::Callback { element: contained(0), result: CallbackResult::Bool }],
+            simple(T::UnsignedInt),
+        ),
         (T::Function | T::Reference | T::Type | T::Error, M::Serialize) => return None,
         (_, M::Serialize) => (vec![], simple(T::String)),
         // Any value: `as …` gives it its type back (`text.deserialize() as struct<Save>`).
@@ -194,6 +280,11 @@ impl NodeBinaryOperation {
             // Checked when the program runs.
             check_method_arguments(name, &mut call.parameters, right.position, None, analyzer)?;
             info.associated_type = Analyzer::make_simple_type(TypeBytecode::Any, true);
+            return Ok(());
+        }
+        if matches!(method, BuiltinMethodBytecode::Next | BuiltinMethodBytecode::Previous) {
+            analyze_member_step(&receiver, method, call, right.position, pos, info, analyzer);
+            info.associated_type.is_nullable |= conditional;
             return Ok(());
         }
         let Some((expected, mut result)) = signature(&receiver, method) else {
@@ -323,4 +414,57 @@ fn paired_result(
         );
     }
     returned
+}
+
+/// `member.next()` and `member.previous()` on a member of an enumeration (not of a flag): the
+/// members of the enumeration are added as the argument the virtual machine needs.
+fn analyze_member_step(
+    receiver: &TypeValue,
+    method: BuiltinMethodBytecode,
+    call: &mut crate::nodes::calls::func_call::NodeFunctionCall,
+    call_position: Position,
+    pos: Position,
+    info: &mut NodeInfo,
+    analyzer: &mut Analyzer,
+) {
+    let name = method.source_name();
+    let enumeration = receiver.enum_name.as_deref().and_then(|enum_name| analyzer.enums.get(enum_name)).cloned();
+    let Some(enumeration) = enumeration.filter(|enumeration| !enumeration.is_flag) else {
+        analyzer.report_error(
+            pos,
+            format!("Method `{name}` is only available on a member of an enumeration, not on {}", repr_type(receiver)),
+        );
+        info.associated_type = Analyzer::make_simple_type(TypeBytecode::Any, true);
+        return;
+    };
+    let added = matches!(
+        call.parameters.as_slice(),
+        [Node { content: NodeContent::Parameter(p), .. }] if matches!(p.expression.content, NodeContent::Literal(_))
+    );
+    if !added {
+        if !call.parameters.is_empty() {
+            analyzer.report_error(call_position, format!("Method `{name}` takes 0 arguments"));
+        }
+        let mut members = Node::create(
+            NodeContent::Literal(crate::nodes::literals::literal::NodeLiteral {
+                value: crate::nodes::operations::binary_op::enum_members_list(&enumeration),
+            }),
+            call_position,
+        );
+        members.info.associated_type =
+            TypeValue::with_contained(TypeBytecode::List, false, vec![Analyzer::make_simple_type(TypeBytecode::UnsignedInt, false)]);
+        let mut parameter = Node::create(
+            NodeContent::Parameter(crate::nodes::declarations::parameter::NodeParameter {
+                expression: Box::new(members.clone()),
+                name: None,
+                spread: false,
+            }),
+            call_position,
+        );
+        parameter.info.associated_type = members.info.associated_type;
+        call.parameters = vec![parameter];
+    }
+    let mut result = receiver.clone();
+    result.is_nullable = false;
+    info.associated_type = result;
 }

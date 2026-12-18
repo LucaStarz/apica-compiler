@@ -3,6 +3,7 @@
 //! collection without copying it.
 
 use apica_common::bytecodes::{ApicaBytecode, BuiltinMethodBytecode, OperandKind, TypeBytecode};
+use apica_common::operations::numbers::{NumberKind, TypedOperator};
 use apica_common::utils::InternalError;
 use apica_common::values::{TypeValue, Value};
 use crate::core::analyzer::Analyzer;
@@ -14,23 +15,36 @@ use crate::nodes::operations::binary_op::NodeBinaryOperation;
 use crate::utils::token::TokenKind;
 
 /// An operand written in the instruction that uses it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct InlineOperand {
     kind: OperandKind,
-    bits: u64,
+    bytes: Vec<u8>,
 }
 
 impl InlineOperand {
     /// An operand taken from the stack.
-    const STACK: Self = Self { kind: OperandKind::Stack, bits: 0 };
+    pub const STACK: Self = Self { kind: OperandKind::Stack, bytes: Vec::new() };
+
+    pub const fn new(kind: OperandKind, bytes: Vec<u8>) -> Self {
+        Self { kind, bytes }
+    }
 
     pub fn variable(entry: VariableEntry) -> Self {
         let kind = if entry.is_global { OperandKind::Global } else { OperandKind::Local };
-        Self { kind, bits: entry.slot.into() }
+        Self { kind, bytes: entry.slot.to_le_bytes().to_vec() }
     }
 
-    const fn is_variable(self) -> bool {
-        matches!(self.kind, OperandKind::Local | OperandKind::Global)
+    pub const fn kind(&self) -> OperandKind {
+        self.kind
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Whether it is read from a variable, which can change before the instruction runs.
+    pub const fn is_variable(&self) -> bool {
+        matches!(self.kind, OperandKind::Local | OperandKind::Global | OperandKind::Place)
     }
 }
 
@@ -63,7 +77,7 @@ const fn comparison_opcode(operator: TokenKind) -> Option<ApicaBytecode> {
     })
 }
 
-fn type_of(node: &Node) -> &TypeValue {
+pub fn type_of(node: &Node) -> &TypeValue {
     &node.effective().info.associated_type
 }
 
@@ -71,8 +85,46 @@ fn is_number(ty: &TypeValue) -> bool {
     !ty.is_nullable && matches!(ty.kind, TypeBytecode::Int | TypeBytecode::UnsignedInt | TypeBytecode::Float)
 }
 
+/// Kind of the number that `node` gives, when it is known and not null.
+fn number_kind(node: &Node) -> Option<NumberKind> {
+    let ty = node.info.coerce_to.as_ref().unwrap_or_else(|| type_of(node));
+    kind_of(ty)
+}
+
+fn kind_of(ty: &TypeValue) -> Option<NumberKind> {
+    match ty.kind {
+        _ if ty.is_nullable => None,
+        TypeBytecode::Int => Some(NumberKind::Int),
+        TypeBytecode::UnsignedInt => Some(NumberKind::Uint),
+        TypeBytecode::Float => Some(NumberKind::Float),
+        _ => None,
+    }
+}
+
+/// The typed form of `left operator right`, when the types of the operands give one.
+fn typed_operator(operator: ApicaBytecode, left: &Node, right: &Node) -> Option<TypedOperator> {
+    let (mut left_kind, mut right_kind) = (number_kind(left)?, number_kind(right)?);
+    // A literal that both types can hold is of the type of the other operand.
+    let fits_int = |node: &Node| {
+        node.info.coerce_to.is_none()
+            && matches!(&node.effective().content, NodeContent::Literal(literal)
+                if matches!(literal.value, Value::UnsignedInteger(Some(value)) if i64::try_from(value).is_ok()))
+    };
+    if right_kind == NumberKind::Int && fits_int(left) {
+        left_kind = NumberKind::Int;
+    } else if left_kind == NumberKind::Int && fits_int(right) {
+        right_kind = NumberKind::Int;
+    }
+    TypedOperator::find(operator, left_kind, right_kind)
+}
+
+/// How `left operator right` is written in a fused instruction.
+pub fn operator_byte(operator: ApicaBytecode, left: &Node, right: &Node) -> u8 {
+    typed_operator(operator, left, right).map_or(operator as u8, TypedOperator::to_u8)
+}
+
 /// Whether evaluating `node` modifies nothing: what is read before or after it is the same.
-fn changes_nothing(node: &Node) -> bool {
+pub fn changes_nothing(node: &Node) -> bool {
     effects::is_inert(node) || is_repeatable(node)
 }
 
@@ -97,9 +149,9 @@ pub fn is_readable_in_place(node: &Node) -> bool {
 }
 
 impl Emitter<'_> {
-    /// `node` as an operand written in an instruction: a variable, or a number or a text known
-    /// at compile time.
-    fn inline_operand(&mut self, node: &Node) -> Option<InlineOperand> {
+    /// `node` as an operand written in an instruction: a variable, an attribute or an element
+    /// reached from one, or a number or a text known at compile time.
+    pub fn inline_operand(&mut self, node: &Node) -> Option<InlineOperand> {
         if node.info.coerce_to.is_some() {
             return None;
         }
@@ -112,28 +164,32 @@ impl Emitter<'_> {
                 Some(InlineOperand::variable(self.get_variable(&call.name)))
             }
             NodeContent::Literal(literal) => self.inline_constant(&literal.value),
+            NodeContent::BinaryOp(_) | NodeContent::UnaryOp(_) => {
+                self.read_place(node).filter(|place| place.stacked.is_empty()).map(InlineOperand::from)
+            }
             _ => None,
         }
     }
 
     pub fn inline_constant(&mut self, value: &Value) -> Option<InlineOperand> {
-        let (kind, bits) = match value {
-            Value::UnsignedInteger(Some(value)) if *value <= u16::MAX.into() => (OperandKind::SmallUint, *value),
-            Value::UnsignedInteger(Some(value)) => (OperandKind::Uint, *value),
-            Value::Integer(Some(value)) => (OperandKind::Int, *value as u64),
-            Value::Float(Some(value)) => (OperandKind::Float, value.to_bits()),
-            Value::String(Some(text)) => (OperandKind::Text, self.intern(text)?.into()),
+        let (kind, bytes) = match value {
+            Value::UnsignedInteger(Some(value)) => match u16::try_from(*value) {
+                Ok(value) => (OperandKind::SmallUint, value.to_le_bytes().to_vec()),
+                Err(_) => (OperandKind::Uint, value.to_le_bytes().to_vec()),
+            },
+            Value::Integer(Some(value)) if i16::try_from(*value).is_ok() => {
+                (OperandKind::SmallInt, (*value as i16).to_le_bytes().to_vec())
+            }
+            Value::Integer(Some(value)) => (OperandKind::Int, value.to_le_bytes().to_vec()),
+            Value::Float(Some(value)) => (OperandKind::Float, value.to_bits().to_le_bytes().to_vec()),
+            Value::String(Some(text)) => (OperandKind::Text, self.intern(text)?.to_le_bytes().to_vec()),
             _ => return None,
         };
-        Some(InlineOperand { kind, bits })
+        Some(InlineOperand { kind, bytes })
     }
 
-    fn write_inline_operand(&mut self, operand: InlineOperand) -> Result<(), InternalError> {
-        match operand.kind.size() {
-            0 => Ok(()),
-            2 => self.write_u16(operand.bits as u16),
-            _ => self.write_u64(operand.bits),
-        }
+    pub fn write_inline_operand(&mut self, operand: &InlineOperand) -> Result<(), InternalError> {
+        operand.bytes.iter().try_for_each(|&byte| self.write_u8(byte))
     }
 
     /// The operands `left` and `right` as they are written in an instruction, after emitting
@@ -155,18 +211,19 @@ impl Emitter<'_> {
 
     fn write_operands(&mut self, left: InlineOperand, right: InlineOperand) -> Result<(), InternalError> {
         self.write_u8(left.kind as u8 | (right.kind as u8) << 4)?;
-        self.write_inline_operand(left)?;
-        self.write_inline_operand(right)
+        self.write_inline_operand(&left)?;
+        self.write_inline_operand(&right)
     }
 
     /// Emits `left operator right`, leaving the result on the stack.
     pub fn emit_operation(&mut self, operator: ApicaBytecode, left: &Node, right: &Node) -> Result<(), InternalError> {
+        let written = operator_byte(operator, left, right);
         let (left, right) = self.emit_operands(left, right)?;
         if left.kind == OperandKind::Stack && right.kind == OperandKind::Stack {
             return self.write_op(operator);
         }
         self.write_op(ApicaBytecode::Operation)?;
-        self.write_u8(operator as u8)?;
+        self.write_u8(written)?;
         self.write_operands(left, right)
     }
 
@@ -179,19 +236,20 @@ impl Emitter<'_> {
         right: &Node,
         when: bool,
     ) -> Result<u64, InternalError> {
+        let operator = operator_byte(operator, left, right);
         let (left, right) = self.emit_operands(left, right)?;
         self.write_jump_on_operation(operator, left, right, when)
     }
 
     pub fn write_jump_on_operation(
         &mut self,
-        operator: ApicaBytecode,
+        operator: u8,
         left: InlineOperand,
         right: InlineOperand,
         when: bool,
     ) -> Result<u64, InternalError> {
         self.write_op(ApicaBytecode::JumpOnOperation)?;
-        self.write_u8(operator as u8)?;
+        self.write_u8(operator)?;
         self.write_bool(when)?;
         self.write_operands(left, right)?;
         self.emit_jump_placeholder()
@@ -216,7 +274,7 @@ impl Emitter<'_> {
                 InlineOperand::STACK
             }
         };
-        self.write_jump_on_operation(ApicaBytecode::Equals, InlineOperand::STACK, right, true)
+        self.write_jump_on_operation(ApicaBytecode::Equals as u8, InlineOperand::STACK, right, true)
     }
 
     /// Jump taken when `stored operator value` is `when`, for a comparison operator.
@@ -235,7 +293,7 @@ impl Emitter<'_> {
                 InlineOperand::STACK
             }
         };
-        self.write_jump_on_operation(opcode, InlineOperand::variable(stored), right, when)
+        self.write_jump_on_operation(opcode as u8, InlineOperand::variable(stored), right, when)
     }
 
     /// Jump taken when `stored == value` is `when`.
@@ -252,7 +310,7 @@ impl Emitter<'_> {
                 InlineOperand::STACK
             }
         };
-        self.write_jump_on_operation(ApicaBytecode::Equals, InlineOperand::variable(stored), right, when)
+        self.write_jump_on_operation(ApicaBytecode::Equals as u8, InlineOperand::variable(stored), right, when)
     }
 
     /// Emits the jumps taken when the truth of `condition` is `when`; otherwise the code goes on,
@@ -332,16 +390,16 @@ impl Emitter<'_> {
     /// `variable = variable operator operand`, leaving nothing on the stack.
     pub fn write_update(
         &mut self,
-        operator: ApicaBytecode,
+        operator: u8,
         variable: VariableEntry,
         operand: InlineOperand,
     ) -> Result<(), InternalError> {
         self.write_op(ApicaBytecode::UpdateVariable)?;
-        self.write_u8(operator as u8)?;
+        self.write_u8(operator)?;
         self.write_bool(variable.is_global)?;
         self.write_u16(variable.slot)?;
         self.write_u8(operand.kind as u8)?;
-        self.write_inline_operand(operand)
+        self.write_inline_operand(&operand)
     }
 
     /// Emits a statement that only assigns a variable, without leaving the value on the stack:
@@ -362,6 +420,10 @@ impl Emitter<'_> {
             (TokenKind::PlusPlus | TokenKind::MinusMinus, None) if is_known_number => {
                 let operator =
                     if operator == TokenKind::PlusPlus { ApicaBytecode::Add } else { ApicaBytecode::Subtract };
+                // The literal is an `uint`, which an `int` or a `float` takes.
+                let operator = number_kind(place)
+                    .and_then(|kind| TypedOperator::find(operator, kind, NumberKind::Uint))
+                    .map_or(operator as u8, TypedOperator::to_u8);
                 let Some(one) = self.inline_constant(&one) else {
                     return Ok(false);
                 };
@@ -381,8 +443,11 @@ impl Emitter<'_> {
                         && comparison_opcode(op.operator).is_none()
                         && !Analyzer::is_assignment_operator(op.operator)
                         && let Some(operator) = operation_opcode(op.operator)
-                        && emitter.emit_update(operator, entry, operand)?
+                        && emitter.emit_update(operator, place, entry, operand)?
                     {
+                        return Ok(());
+                    }
+                    if !entry.is_global && emitter.emit_computed(&place.info.associated_type, right, |_| entry)? {
                         return Ok(());
                     }
                     right.emit(emitter)?;
@@ -399,10 +464,49 @@ impl Emitter<'_> {
                 let Some(operator) = operation_opcode(operator) else {
                     return Ok(false);
                 };
-                self.at_position(node.position, |emitter| emitter.emit_update(operator, entry, right))
+                self.at_position(node.position, |emitter| emitter.emit_update(operator, place, entry, right))
             }
             _ => Ok(false),
         }
+    }
+
+    /// Emits `variable = value` when the value is an operation on two numbers that gives one of the
+    /// type `ty` of the variable. `variable` gives it, a local one, once the operands are emitted.
+    /// `false`, without emitting anything, for another value.
+    pub fn emit_computed(
+        &mut self,
+        ty: &TypeValue,
+        value: &Node,
+        variable: impl FnOnce(&mut Self) -> VariableEntry,
+    ) -> Result<bool, InternalError> {
+        let target = value.effective();
+        let NodeContent::BinaryOp(op) = &target.content else {
+            return Ok(false);
+        };
+        let Some(right) = op.right.as_deref() else {
+            return Ok(false);
+        };
+        if value.info.coerce_to.is_some()
+            || op.simplified().is_some()
+            || comparison_opcode(op.operator).is_some()
+            || Analyzer::is_assignment_operator(op.operator)
+            || self.hoisted_entry(target).is_some()
+        {
+            return Ok(false);
+        }
+        let typed = operation_opcode(op.operator).and_then(|operator| typed_operator(operator, &op.left, right));
+        let Some(typed) = typed.filter(|typed| kind_of(ty) == Some(typed.kind)) else {
+            return Ok(false);
+        };
+        self.at_position(target.position, |emitter| {
+            let (left, right) = emitter.emit_operands(&op.left, right)?;
+            let slot = variable(emitter).slot;
+            emitter.write_op(ApicaBytecode::Compute)?;
+            emitter.write_u8(typed.to_u8())?;
+            emitter.write_u16(slot)?;
+            emitter.write_operands(left, right)
+        })?;
+        Ok(true)
     }
 
     /// Emits `variable = variable operator operand`. `false`, without emitting anything, when the
@@ -410,9 +514,11 @@ impl Emitter<'_> {
     fn emit_update(
         &mut self,
         operator: ApicaBytecode,
+        place: &Node,
         variable: VariableEntry,
         operand: &Node,
     ) -> Result<bool, InternalError> {
+        let operator = operator_byte(operator, place, operand);
         let operand = match self.inline_operand(operand) {
             Some(operand) => operand,
             None if changes_nothing(operand) => {
@@ -427,12 +533,22 @@ impl Emitter<'_> {
 
     /// Emits `collection[index]`, without copying the collection when it is where a reference can
     /// designate it.
-    pub fn emit_element(&mut self, collection: &Node, index: &Node) -> Result<(), InternalError> {
-        let is_variable = self.inline_operand(collection).is_some();
+    pub fn emit_element(&mut self, access: &NodeBinaryOperation) -> Result<(), InternalError> {
+        let collection = &*access.left;
+        let Some(index) = access.right.as_deref() else {
+            return Ok(());
+        };
+        let is_variable = matches!(
+            self.inline_operand(collection).map(|operand| operand.kind),
+            Some(OperandKind::Local | OperandKind::Global | OperandKind::Text)
+        );
         let is_collection =
             matches!(type_of(collection).kind, TypeBytecode::List | TypeBytecode::Dict | TypeBytecode::String);
         if is_variable || !is_collection || !is_readable_in_place(collection) || !changes_nothing(index) {
             return self.emit_operation(ApicaBytecode::IndexAccess, collection, index);
+        }
+        if let Some(place) = self.read_access(access) {
+            return self.load_place(&place);
         }
         self.emit_place_ref(collection)?;
         index.emit(self)?;
@@ -466,6 +582,9 @@ impl Emitter<'_> {
 
     /// Emits `instance.attribute` without copying the instance, when a reference can designate it.
     pub fn emit_attribute(&mut self, access: &NodeBinaryOperation, field: u16) -> Result<(), InternalError> {
+        if let Some(place) = self.read_access(access) {
+            return self.load_place(&place);
+        }
         if type_of(&access.left).kind == TypeBytecode::Struct && is_readable_in_place(&access.left) {
             self.emit_place_ref(&access.left)?;
         } else {

@@ -92,7 +92,9 @@ pub fn live_children<'n>(node: &'n Node, visit: &mut dyn FnMut(&'n Node)) {
             };
             for arg in args {
                 match arg {
-                    CompiledArg::Single(value) | CompiledArg::Default(value) => visit(value),
+                    CompiledArg::Single(value) | CompiledArg::Default(value) | CompiledArg::Spread { list: value, .. } => {
+                        visit(value)
+                    }
                     CompiledArg::Variadic { items, .. } => items.iter().for_each(&mut *visit),
                 }
             }
@@ -314,7 +316,9 @@ pub fn children_mut(node: &mut Node, visit: &mut dyn FnMut(&mut Node)) {
                 Some(args) => {
                     for arg in args {
                         match arg {
-                            CompiledArg::Single(value) | CompiledArg::Default(value) => visit(value),
+                            CompiledArg::Single(value)
+                            | CompiledArg::Default(value)
+                            | CompiledArg::Spread { list: value, .. } => visit(value),
                             CompiledArg::Variadic { items, .. } => items.iter_mut().for_each(&mut *visit),
                         }
                     }

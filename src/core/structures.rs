@@ -121,6 +121,9 @@ impl StructSymbol {
             Self::builtin(PARTICLE_CONFIG_STRUCT_NAME, true, particles),
         ]
         .into_iter()
+        .chain(apica_common::constants::shapes::BUILTIN_SHAPES.iter().map(|&(name, fields)| {
+            Self::builtin(name, false, fields.iter().map(|&(field, kind)| (field, TypeValue::new(kind, false))))
+        }))
         .map(|symbol| (symbol.name.clone(), symbol))
         .collect()
     }

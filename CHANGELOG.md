@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0]
+
+Requires `apica-common` 0.14.0. The applications need `apica-system` 0.14.0.
+
+### Added
+
+- `set<T>`: values held once each.
+- A list spread into the arguments of a call: `move(player, ...position)`.
+- 147 builtin functions: interface, window, inputs, drawings, lights, images, sounds, rays, grids,
+  saved data, JSON, CSV… The README of `apica-system` describes them.
+- List methods `findIndex`, `findLast`, `count(f)`, `sort(f)`, `removeWhere`, `removeValue`, `swap`,
+  `getOr`, `removeRange`, `insertAll`, `resize`, `reversed`, `sorted`, `shuffled`, `union`,
+  `intersect` and `except`.
+- Text methods `insert`, `capitalize`, `toTitleCase`, `reversed`, `lines`, `words`, `removePrefix`,
+  `removeSuffix`, `replaceFirst`, `isAlphanumeric`, `isUpper`, `isLower`, `equalsIgnoreCase`,
+  `compare`, `codePoint`, `truncate`, `center`, `matches` and `findAll`.
+- `Enum.values()`, and `next()` and `previous()` on a member.
+- The enumerations `APICA::Color`, `ScalingMode`, `CursorShape`, `InputDevice`, `MessageBoxKind`,
+  `SoundGroup`, `Wave`, `AudioEffect`, `Direction`, `Weekday` and `Month`, `BlendMode.Multiply`, and
+  the structures `APICA::Size`, `Point`, `Rect` and `RayHit`.
+
+### Changed
+
+- **Breaking**: the named colours are the members of `APICA::Color`: `APICA::WHITE` is now
+  `APICA::Color.WHITE`.
+- A `switch` with at least four literal cases goes straight to the right one.
+- Attributes, elements, operations on numbers and loops take fewer instructions.
+- `.apb` files are compressed: about half the size.
+
+### Fixed
+
+- A list, dict or set literal always takes the type of what receives it. In a `list<int!>` assigned
+  after its declaration, the elements were `uint`s, and `list[0] -= 3` could give
+  18446744073709551614.
+- A null `int` variable given a literal holds an `int`, not a `uint`.
+- `list == [1, 2]` compares the elements with the type of the list.
+
 ## [0.13.4]
 
 Requires `apica-common` 0.13.0. The bytecode does not change.
